@@ -1,0 +1,1865 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>PROTOTYPE — Courtyard Majlis Density & 5-Prayer Atmosphere (#10)</title>
+  <!--
+    THROWAWAY UI PROTOTYPE — Wayfinder Ticket #10
+    Three structurally distinct Courtyard Majlis density variants, switchable via ?variant=A|B|C,
+    the floating bottom bar, or Left/Right arrow keys:
+      ?variant=A  Intimate 16 (4×4 — 4 Majlis × 4 seats, wide airy courtyard)
+      ?variant=B  Balanced Hex 24 (6×4 — 6 hexagonal Majlis × 4 seats, foreground-framed player Majlis)
+      ?variant=C  Lively Hex 30 (6×5 — 6 hexagonal Majlis × 5 seats, bustling Ramadan courtyard)
+
+    Implements the Ticket #9 Three.js + GLSL3 architecture:
+      - Single forward WebGL2 pass, THREE.AgXToneMapping, THREE.SRGBColorSpace (no EffectComposer/haze)
+      - Procedural GLSL sky backdrop using verified shader-art-coding blocks:
+        mixOklab, sunDisk, lunarDiskLight (real Hijri lunar phase), pcgHash/hash12 stars,
+        HDR Suhoor Glow & Iftar Glow horizon lobes, post-sRGB ditherTPDF anti-banding
+      - Layered 2.5D Abstract & Silhouettes courtyard (OrthographicCamera) + 3D Fresnel-rimmed avatars
+  -->
+  <style>
+    :root {
+      --bg-stage: #0a0b10;
+      --panel-bg: rgba(16, 18, 28, 0.86);
+      --panel-border: rgba(255, 224, 178, 0.16);
+      --text-main: #f6efe6;
+      --text-muted: #a69f98;
+      --accent-gold: #f5b963;
+      --accent-teal: #62c4b8;
+      --plum-glass: rgba(18, 16, 28, 0.62);
+      --plum-border: rgba(255, 232, 198, 0.18);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: var(--bg-stage);
+      color: var(--text-main);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      overflow: hidden;
+      user-select: none;
+    }
+
+    /* Outer workspace layout: centered phone frame + compact right control drawer on wide screens */
+    .workspace {
+      display: flex;
+      width: 100%;
+      height: 100%;
+      align-items: center;
+      justify-content: center;
+      gap: 20px;
+      padding: 16px 16px 76px 16px;
+    }
+
+    /* Viewport Frame */
+    .viewport-frame {
+      position: relative;
+      width: 390px;
+      height: min(844px, calc(100vh - 96px));
+      aspect-ratio: 390 / 844;
+      border-radius: 34px;
+      overflow: hidden;
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 232, 198, 0.14);
+      background: #07080d;
+      flex-shrink: 0;
+      transition: width 0.25s ease, height 0.25s ease, border-radius 0.25s ease;
+    }
+
+    .viewport-frame.desktop-mode {
+      width: min(980px, calc(100vw - 380px));
+      height: min(640px, calc(100vh - 100px));
+      aspect-ratio: auto;
+      border-radius: 16px;
+    }
+
+    #gl-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* ============================================================
+       IN-GAME MOBILE HUD (Locked Tickets #4, #5, #6)
+       ============================================================ */
+    .game-hud {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 14px 14px 16px 14px;
+      transition: opacity 0.25s ease;
+    }
+    .game-hud.hidden { opacity: 0; }
+    .game-hud.hidden * { pointer-events: none !important; }
+
+    .hud-top {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      pointer-events: auto;
+    }
+
+    .hud-top-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .hud-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 11px;
+      border-radius: 999px;
+      background: var(--plum-glass);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid var(--plum-border);
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-main);
+      letter-spacing: 0.01em;
+    }
+
+    .hud-pill.glow-pill {
+      border-color: rgba(245, 185, 99, 0.45);
+      background: rgba(34, 22, 18, 0.68);
+    }
+
+    .hud-pill.suhoor-pill {
+      border-color: rgba(154, 198, 255, 0.45);
+      background: rgba(16, 24, 42, 0.68);
+    }
+
+    .hud-icon-btn {
+      pointer-events: auto;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      padding: 6px 10px;
+      border-radius: 999px;
+      background: var(--plum-glass);
+      backdrop-filter: blur(10px);
+      border: 1px solid var(--plum-border);
+      color: var(--text-main);
+      font-size: 11px;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .hud-icon-btn:hover { background: rgba(40, 36, 56, 0.78); }
+    .hud-icon-btn.active {
+      border-color: var(--accent-teal);
+      color: #c5f7ef;
+      background: rgba(22, 54, 56, 0.72);
+    }
+
+    .hud-sub-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .mode-switch-pill {
+      display: inline-flex;
+      padding: 2px;
+      border-radius: 999px;
+      background: rgba(12, 12, 20, 0.66);
+      border: 1px solid var(--plum-border);
+      font-size: 11px;
+    }
+    .mode-switch-pill span {
+      padding: 4px 9px;
+      border-radius: 999px;
+      color: var(--text-muted);
+    }
+    .mode-switch-pill span.active {
+      background: rgba(245, 185, 99, 0.22);
+      color: #ffe2b4;
+      font-weight: 600;
+    }
+
+    /* Toast / Ameen Banner */
+    .courtyard-toast {
+      align-self: center;
+      margin-top: auto;
+      margin-bottom: 10px;
+      padding: 8px 14px;
+      border-radius: 14px;
+      background: rgba(24, 18, 26, 0.78);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(245, 185, 99, 0.36);
+      font-size: 12px;
+      color: #ffebd0;
+      text-align: center;
+      opacity: 0;
+      transform: translateY(6px);
+      transition: opacity 0.25s ease, transform 0.25s ease;
+      max-width: 90%;
+    }
+    .courtyard-toast.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* Bottom 4-Action Thumb-Zone Dock (Station: State, Pass Tea & Dates, Light Lantern, Say Ameen) */
+    .hud-dock {
+      pointer-events: auto;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+      padding: 6px;
+      border-radius: 20px;
+      background: var(--plum-glass);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid var(--plum-border);
+    }
+
+    .dock-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      padding: 8px 4px;
+      border-radius: 14px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-main);
+      font-size: 10px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s, transform 0.1s;
+    }
+    .dock-btn .icon { font-size: 16px; line-height: 1; }
+    .dock-btn:hover { background: rgba(255, 255, 255, 0.08); }
+    .dock-btn:active { transform: scale(0.95); }
+    .dock-btn.ameen-ready {
+      background: rgba(245, 185, 99, 0.2);
+      border-color: rgba(245, 185, 99, 0.55);
+      color: #ffe6bf;
+    }
+
+    /* Majlis Player Label */
+    .majlis-callout {
+      position: absolute;
+      bottom: 88px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 10px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: rgba(255, 232, 198, 0.72);
+      text-shadow: 0 1px 6px rgba(0, 0, 0, 0.9);
+      pointer-events: none;
+    }
+
+    /* ============================================================
+       PROTOTYPE CONTROL DRAWER (Outside Phone Frame)
+       ============================================================ */
+    .controls-panel {
+      width: 330px;
+      max-height: calc(100vh - 96px);
+      overflow-y: auto;
+      background: var(--panel-bg);
+      border: 1px solid var(--panel-border);
+      border-radius: 18px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      backdrop-filter: blur(14px);
+    }
+
+    @media (max-width: 820px) {
+      .workspace { flex-direction: column; padding: 8px 8px 72px 8px; }
+      .controls-panel { display: none; }
+      .viewport-frame { width: 100%; max-width: 410px; height: calc(100vh - 84px); border-radius: 22px; }
+    }
+
+    .panel-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+      color: var(--accent-gold);
+    }
+
+    .panel-title {
+      font-size: 15px;
+      font-weight: 600;
+      line-height: 1.3;
+      margin-top: 2px;
+    }
+
+    .panel-desc {
+      font-size: 12px;
+      color: var(--text-muted);
+      line-height: 1.45;
+    }
+
+    .ctrl-section {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding-top: 10px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .ctrl-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      white-space: nowrap;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+    }
+    .ctrl-value {
+      color: var(--accent-gold);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      text-transform: none;
+    }
+
+    .preset-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 5px;
+    }
+
+    .preset-btn {
+      padding: 6px 4px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text-main);
+      font-size: 11px;
+      cursor: pointer;
+      transition: all 0.15s;
+      text-align: center;
+    }
+    .preset-btn:hover { background: rgba(255, 255, 255, 0.1); }
+    .preset-btn.active {
+      background: rgba(245, 185, 99, 0.2);
+      border-color: var(--accent-gold);
+      color: #ffe4bc;
+      font-weight: 600;
+    }
+    .preset-btn.suhoor.active {
+      background: rgba(120, 176, 255, 0.22);
+      border-color: #8cc2ff;
+      color: #d8ebff;
+    }
+
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent-gold);
+      cursor: pointer;
+    }
+
+    .row-btns {
+      display: flex;
+      gap: 6px;
+    }
+    .row-btns .preset-btn { flex: 1; }
+
+    /* Live State Readout (Prototype Rule #5) */
+    .state-readout {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      line-height: 1.5;
+      background: rgba(6, 7, 12, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 10px;
+      padding: 9px 10px;
+      color: #d6cfc7;
+    }
+    .state-readout .k { color: var(--text-muted); }
+    .state-readout .v { color: #ffe2b4; }
+
+    /* ============================================================
+       FLOATING VARIANT SWITCHER BAR (Prototype UI.md Spec)
+       ============================================================ */
+    .proto-switcher {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 999;
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 10px;
+      border-radius: 999px;
+      background: #141724;
+      border: 1px solid rgba(245, 185, 99, 0.45);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.65);
+      color: var(--text-main);
+      font-size: 13px;
+    }
+
+    .proto-arrow {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text-main);
+      font-size: 14px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 0.15s;
+    }
+    .proto-arrow:hover { background: rgba(245, 185, 99, 0.22); }
+
+    .proto-label {
+      min-width: 235px;
+      text-align: center;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+    }
+    .proto-label small {
+      display: block;
+      font-size: 10px;
+      font-weight: 400;
+      color: var(--text-muted);
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div class="workspace">
+    <!-- Mobile / Desktop Viewport -->
+    <div class="viewport-frame" id="viewport-frame">
+      <canvas id="gl-canvas"></canvas>
+
+      <!-- In-Game Mobile HUD -->
+      <div class="game-hud" id="game-hud">
+        <div class="hud-top">
+          <div class="hud-top-row">
+            <div class="hud-pill" id="hud-region">📍 North America · West</div>
+            <div style="display:flex; gap:6px;">
+              <button class="hud-icon-btn" id="btn-quiet" title="Quiet Mode">🔕 Quiet</button>
+              <button class="hud-icon-btn" id="btn-hide-hud" title="Hide UI">👁️</button>
+            </div>
+          </div>
+          <div class="hud-sub-row">
+            <div class="hud-pill glow-pill" id="hud-prayer-pill">✨ Iftar Glow · Maghrib in 14m</div>
+            <div class="mode-switch-pill">
+              <span>Caravan</span>
+              <span class="active">Station</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="courtyard-toast" id="courtyard-toast"></div>
+        <div class="majlis-callout" id="majlis-callout">Your Majlis · Foreground</div>
+
+        <div class="hud-dock">
+          <button class="dock-btn" id="act-state">
+            <span class="icon">🌙</span>
+            <span id="act-state-label">Reflecting</span>
+          </button>
+          <button class="dock-btn" id="act-tea">
+            <span class="icon">☕</span>
+            <span>Pass Tea</span>
+          </button>
+          <button class="dock-btn" id="act-lantern">
+            <span class="icon">🏮</span>
+            <span>Lantern</span>
+          </button>
+          <button class="dock-btn" id="act-ameen">
+            <span class="icon">🤲</span>
+            <span>Say Ameen</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Prototype Controls Panel -->
+    <aside class="controls-panel">
+      <div>
+        <div class="panel-badge">Wayfinder #10 · Throwaway Prototype</div>
+        <div class="panel-title">Courtyard Majlis Density &amp; 5-Prayer Sky</div>
+        <p class="panel-desc" id="variant-desc"></p>
+      </div>
+
+      <!-- 5-Prayer Time of Day -->
+      <div class="ctrl-section">
+        <div class="ctrl-header">
+          <span>5-Prayer Solar Cycle</span>
+          <span class="ctrl-value" id="lbl-time">18:46 · Maghrib</span>
+        </div>
+        <input type="range" id="slider-time" min="0" max="24" step="0.02" value="18.65" />
+        <div class="preset-grid">
+          <button class="preset-btn suhoor" data-hour="4.4">Suhoor</button>
+          <button class="preset-btn" data-hour="5.55">Fajr</button>
+          <button class="preset-btn" data-hour="9.2">Duha</button>
+          <button class="preset-btn" data-hour="12.6">Dhuhr</button>
+          <button class="preset-btn" data-hour="16.1">Asr</button>
+          <button class="preset-btn active" data-hour="18.65">Iftar</button>
+          <button class="preset-btn" data-hour="19.15">Maghrib</button>
+          <button class="preset-btn" data-hour="21.5">Isha</button>
+        </div>
+        <div class="row-btns">
+          <button class="preset-btn" id="btn-play-cycle">▶ Play 24h Solar Cycle</button>
+        </div>
+      </div>
+
+      <!-- Real Hijri Lunar Phase -->
+      <div class="ctrl-section">
+        <div class="ctrl-header">
+          <span>Hijri Lunar Phase</span>
+          <span class="ctrl-value" id="lbl-moon">Ramadan 3 · Waxing Crescent</span>
+        </div>
+        <input type="range" id="slider-moon" min="1" max="29.5" step="0.5" value="3" />
+        <div class="row-btns">
+          <button class="preset-btn" data-moon="2">Hilal (2)</button>
+          <button class="preset-btn" data-moon="8">Quarter (8)</button>
+          <button class="preset-btn" data-moon="15">Badr (15)</button>
+          <button class="preset-btn" data-moon="25">Waning (25)</button>
+        </div>
+      </div>
+
+      <!-- Courtyard Fill / Occupancy -->
+      <div class="ctrl-section">
+        <div class="ctrl-header">
+          <span>Courtyard Occupancy</span>
+          <span class="ctrl-value" id="lbl-occ">100% (24 / 24)</span>
+        </div>
+        <input type="range" id="slider-occ" min="0.25" max="1.0" step="0.05" value="1.0" />
+      </div>
+
+      <!-- Viewport & Debug -->
+      <div class="ctrl-section">
+        <div class="ctrl-header">
+          <span>Viewport &amp; Inspection</span>
+        </div>
+        <div class="row-btns">
+          <button class="preset-btn active" id="btn-vp-mobile">📱 Mobile 9:16</button>
+          <button class="preset-btn" id="btn-vp-desktop">🖥️ Desktop</button>
+          <button class="preset-btn" id="btn-toggle-ui">HUD On</button>
+        </div>
+      </div>
+
+      <!-- Live State Readout -->
+      <div class="state-readout" id="state-readout"></div>
+    </aside>
+  </div>
+
+  <!-- Floating Bottom Variant Switcher (UI.md) -->
+  <nav class="proto-switcher" aria-label="Prototype Variant Switcher">
+    <button class="proto-arrow" id="proto-prev" title="Previous variant (←)">←</button>
+    <div class="proto-label" id="proto-label">
+      Variant B · Balanced Hex 24
+      <small>6 Majlis × 4 seats · ← / → to compare</small>
+    </div>
+    <button class="proto-arrow" id="proto-next" title="Next variant (→)">→</button>
+  </nav>
+
+  <script type="module">
+    import * as THREE from 'three';
+
+    // =========================================================================
+    // 1. VARIANT DEFINITIONS (?variant=A|B|C)
+    // =========================================================================
+    const VARIANTS = {
+      A: {
+        key: 'A',
+        name: 'Intimate 16 (4×4)',
+        shortSub: '4 Majlis × 4 seats · Airy courtyard',
+        cap: 16,
+        seatsPerMajlis: 4,
+        desc: 'Four spacious Majlis clusters (16 avatars max). Your foreground Majlis has generous breathing room, with a wide unobstructed fountain and arch.',
+        // [x, y, scale, depthLayer (0=fg, 1=mid, 2=bg), isPlayer]
+        clusters: [
+          { x:  0.00, y: -3.28, r: 0.98, scale: 1.04, layer: 0, isPlayer: true },
+          { x: -1.52, y: -1.60, r: 0.74, scale: 0.80, layer: 1, isPlayer: false },
+          { x:  1.52, y: -1.60, r: 0.74, scale: 0.80, layer: 1, isPlayer: false },
+          { x:  0.00, y: -0.35, r: 0.62, scale: 0.66, layer: 2, isPlayer: false },
+        ],
+      },
+      B: {
+        key: 'B',
+        name: 'Balanced Hex 24 (6×4)',
+        shortSub: '6 Hex Majlis × 4 seats · Foreground player',
+        cap: 24,
+        seatsPerMajlis: 4,
+        desc: 'Six hexagonal Majlis clusters (24 avatars max) in a gentle amphitheater around the fountain. Your own Majlis sits front-and-center while 5 neighbor clusters frame the depth.',
+        clusters: [
+          { x:  0.00, y: -3.38, r: 0.92, scale: 1.00, layer: 0, isPlayer: true },
+          { x: -1.58, y: -2.18, r: 0.70, scale: 0.80, layer: 1, isPlayer: false },
+          { x:  1.58, y: -2.18, r: 0.70, scale: 0.80, layer: 1, isPlayer: false },
+          { x: -1.36, y: -0.82, r: 0.58, scale: 0.66, layer: 2, isPlayer: false },
+          { x:  1.36, y: -0.82, r: 0.58, scale: 0.66, layer: 2, isPlayer: false },
+          { x:  0.00, y: -0.18, r: 0.52, scale: 0.58, layer: 2, isPlayer: false },
+        ],
+      },
+      C: {
+        key: 'C',
+        name: 'Open-Front Hex 30 (6×5)',
+        shortSub: '6 Open-Front Hex Majlis × 5 seats · Recommended',
+        cap: 30,
+        seatsPerMajlis: 5,
+        desc: 'Six hexagonal Majlis clusters with 5 seats each (30 avatars max). The foreground side of every hexagon stays open so the top-facing avatar and central lantern are never blocked.',
+        clusters: [
+          { x:  0.00, y: -3.38, r: 0.96, scale: 0.94, layer: 0, isPlayer: true },
+          { x: -1.62, y: -2.15, r: 0.74, scale: 0.75, layer: 1, isPlayer: false },
+          { x:  1.62, y: -2.15, r: 0.74, scale: 0.75, layer: 1, isPlayer: false },
+          { x: -1.38, y: -0.80, r: 0.62, scale: 0.62, layer: 2, isPlayer: false },
+          { x:  1.38, y: -0.80, r: 0.62, scale: 0.62, layer: 2, isPlayer: false },
+          { x:  0.00, y: -0.16, r: 0.56, scale: 0.55, layer: 2, isPlayer: false },
+        ],
+      },
+    };
+    const VARIANT_ORDER = ['A', 'B', 'C'];
+
+    const AVATAR_STATES = [
+      { name: 'Reflecting', icon: '🌙' },
+      { name: 'Reading',    icon: '📖' },
+      { name: 'Resting',    icon: '🛋️' },
+      { name: 'Cooking',    icon: '☕' },
+      { name: 'Working',    icon: '✍️' },
+      { name: 'Travelling', icon: '🚶' },
+    ];
+
+    // =========================================================================
+    // 2. APP STATE (URL-synced ?variant=A|B|C)
+    // =========================================================================
+    const params = new URLSearchParams(window.location.search);
+    const initialVariant = VARIANTS[params.get('variant')?.toUpperCase()] ? params.get('variant').toUpperCase() : 'C';
+
+    const state = {
+      variant: initialVariant,
+      hour: 18.65,         // 0..24 continuous clock (default: Iftar Glow)
+      hijriDay: 3.0,       // 1..29.5 (default: Ramadan 3 Waxing Crescent)
+      occupancy: 1.0,      // 0.25..1.0
+      playingCycle: false,
+      desktopMode: false,
+      hudHidden: false,
+      quietMode: false,
+      playerStateIdx: 0,
+      ameenWindow: 0.0,    // 0..1 resonance shimmer
+      teaPulse: 0.0,       // 0..1 warm hospitality ripple
+      lanternCount: 7,     // hanging Dua Lanterns on the arch
+      fps: 60,
+    };
+
+    // =========================================================================
+    // 3. FIVE-PRAYER SOLAR / LUNAR / GLOW MODEL (Continuous 24h)
+    //    Anchor prayer hours (example Ramadan day):
+    //      Fajr: 05:20 (5.33) | Sunrise: 06:40 (6.67) | Dhuhr: 12:30 (12.5)
+    //      Asr: 16:00 (16.0)  | Maghrib: 18:55 (18.92) | Isha: 20:25 (20.42)
+    //    Suhoor Glow: -90m to +15m around Fajr (3.83 .. 5.58)
+    //    Iftar Glow:  -60m to +45m around Maghrib (17.92 .. 19.67)
+    // =========================================================================
+    const PRAYER_KEYFRAMES = [
+      // hour, zenithHex, horizonHex, rimHex, shadowHex, nightFactor, lanternBoost, name
+      { h:  0.00, z: 0x050919, ho: 0x111a34, rim: 0x6c8fd4, sh: 0x050712, night: 1.00, lant: 1.00, name: 'Isha' },
+      { h:  3.80, z: 0x060b20, ho: 0x162244, rim: 0x7da4e8, sh: 0x060916, night: 0.96, lant: 1.05, name: 'Isha' },
+      { h:  4.60, z: 0x0d1538, ho: 0x4b3f66, rim: 0x9fc2ff, sh: 0x090b1a, night: 0.72, lant: 1.25, name: 'Isha' }, // Suhoor Glow peak
+      { h:  5.45, z: 0x1b2756, ho: 0xc26e68, rim: 0xf4a886, sh: 0x100c19, night: 0.30, lant: 0.95, name: 'Fajr' },
+      { h:  6.70, z: 0x2c568e, ho: 0xe8ab74, rim: 0xffcfa0, sh: 0x18151d, night: 0.04, lant: 0.35, name: 'Duha' }, // Sunrise -> Duha
+      { h:  9.20, z: 0x286cb0, ho: 0xe6cfa8, rim: 0xffe6bd, sh: 0x1a1922, night: 0.00, lant: 0.16, name: 'Duha' }, // Mid-morning Duha
+      { h: 12.50, z: 0x1d63a8, ho: 0xd8c39e, rim: 0xfff0d4, sh: 0x1b1a22, night: 0.00, lant: 0.12, name: 'Dhuhr' },
+      { h: 16.00, z: 0x224c8c, ho: 0xe2a86b, rim: 0xffca85, sh: 0x1a151c, night: 0.00, lant: 0.25, name: 'Asr' },
+      { h: 18.45, z: 0x281d4e, ho: 0xd96638, rim: 0xffb35c, sh: 0x130c15, night: 0.14, lant: 1.15, name: 'Asr' }, // Iftar Glow build
+      { h: 19.05, z: 0x1c143d, ho: 0xb83c34, rim: 0xff944d, sh: 0x0f0913, night: 0.42, lant: 1.38, name: 'Maghrib' },
+      { h: 20.40, z: 0x080d22, ho: 0x1a2142, rim: 0x7c98d6, sh: 0x060813, night: 0.94, lant: 1.05, name: 'Isha' },
+      { h: 24.00, z: 0x050919, ho: 0x111a34, rim: 0x6c8fd4, sh: 0x050712, night: 1.00, lant: 1.00, name: 'Isha' },
+    ];
+
+    function smoothBell(x, start, peak, end) {
+      if (x <= start || x >= end) return 0;
+      if (x < peak) {
+        const t = (x - start) / (peak - start);
+        return t * t * (3 - 2 * t);
+      }
+      const t = (end - x) / (end - peak);
+      return t * t * (3 - 2 * t);
+    }
+
+    const _cA = new THREE.Color();
+    const _cB = new THREE.Color();
+
+    function evaluateAtmosphere(hour) {
+      const h = ((hour % 24) + 24) % 24;
+      let i = 0;
+      while (i < PRAYER_KEYFRAMES.length - 2 && h > PRAYER_KEYFRAMES[i + 1].h) i++;
+      const a = PRAYER_KEYFRAMES[i];
+      const b = PRAYER_KEYFRAMES[i + 1];
+      const rawT = (h - a.h) / Math.max(b.h - a.h, 0.0001);
+      const t = rawT * rawT * (3 - 2 * rawT);
+
+      const lerpHex = (hexA, hexB) => {
+        _cA.setHex(hexA);
+        _cB.setHex(hexB);
+        return _cA.clone().lerp(_cB, t);
+      };
+
+      const suhoorGlow = smoothBell(h, 3.83, 4.75, 5.58);
+      const iftarGlow  = smoothBell(h, 17.92, 18.85, 19.67);
+
+      // Solar arc: rises at 6.3, peaks at 12.5, sets at 18.95 (framed cleanly inside 9:16 sky)
+      const daySpan = (h - 6.3) / (18.95 - 6.3);
+      const sunAngle = daySpan * Math.PI;
+      const sunX = -Math.cos(sunAngle) * 0.34;
+      const sunY = Math.sin(sunAngle) * 0.52 + 0.04;
+
+      // Lunar arc: rises around 18.5, peaks at 00:30, sets around 06:30 (framed high above arches)
+      const moonHour = ((h - 18.4 + 24) % 24);
+      const moonSpan = moonHour / 12.4;
+      const moonAngle = moonSpan * Math.PI;
+      const moonX = -Math.cos(moonAngle) * 0.30;
+      const moonY = Math.sin(moonAngle) * 0.42 + 0.22;
+      const moonVisible = moonSpan >= -0.05 && moonSpan <= 1.05 ? Math.sin(THREE.MathUtils.clamp(moonSpan, 0, 1) * Math.PI) : 0;
+
+      // Determine active prayer label (Fajr ends at Sunrise -> Duha until Dhuhr)
+      let prayerName = 'Isha';
+      let pillText = 'Fajr in 3h 12m';
+      let pillClass = 'hud-pill';
+
+      if (h >= 5.33 && h < 6.67) { prayerName = 'Fajr'; }
+      else if (h >= 6.67 && h < 12.5) { prayerName = 'Duha'; }
+      else if (h >= 12.5 && h < 16.0) { prayerName = 'Dhuhr'; }
+      else if (h >= 16.0 && h < 18.92) { prayerName = 'Asr'; }
+      else if (h >= 18.92 && h < 20.42) { prayerName = 'Maghrib'; }
+      else { prayerName = 'Isha'; }
+
+      if (suhoorGlow > 0.08) {
+        const minsToFajr = Math.round((5.33 - h) * 60);
+        pillText = minsToFajr > 0
+          ? `🌙 Suhoor Glow · Fajr in ${minsToFajr}m`
+          : `🌙 Suhoor Glow · Fajr entered`;
+        pillClass = 'hud-pill suhoor-pill';
+      } else if (iftarGlow > 0.08) {
+        const minsToMaghrib = Math.round((18.92 - h) * 60);
+        pillText = minsToMaghrib > 0
+          ? `✨ Iftar Glow · Maghrib in ${minsToMaghrib}m`
+          : `✨ Iftar Glow · Maghrib entered`;
+        pillClass = 'hud-pill glow-pill';
+      } else {
+        const targets = [
+          { name: 'Fajr', h: 5.33 },
+          { name: 'Sunrise (Duha)', h: 6.67 },
+          { name: 'Dhuhr', h: 12.5 },
+          { name: 'Asr', h: 16.0 },
+          { name: 'Maghrib', h: 18.92 },
+          { name: 'Isha', h: 20.42 },
+          { name: 'Fajr', h: 29.33 },
+        ];
+        const next = targets.find(x => x.h > h) || targets[targets.length - 1];
+        const diffMin = Math.round((next.h - h) * 60);
+        const hh = Math.floor(diffMin / 60);
+        const mm = diffMin % 60;
+        pillText = hh > 0 ? `${next.name} · ${hh}h ${mm}m` : `${next.name} · ${mm}m`;
+      }
+
+      return {
+        zenith: lerpHex(a.z, b.z),
+        horizon: lerpHex(a.ho, b.ho),
+        rim: lerpHex(a.rim, b.rim),
+        shadow: lerpHex(a.sh, b.sh),
+        nightFactor: THREE.MathUtils.lerp(a.night, b.night, t),
+        lanternBoost: THREE.MathUtils.lerp(a.lant, b.lant, t) + suhoorGlow * 0.35 + iftarGlow * 0.55,
+        suhoorGlow,
+        iftarGlow,
+        sunPos: new THREE.Vector2(sunX, sunY),
+        moonPos: new THREE.Vector2(moonX, moonY),
+        moonVisible: THREE.MathUtils.clamp(moonVisible * (0.25 + 0.75 * THREE.MathUtils.lerp(a.night, b.night, t)), 0, 1),
+        prayerName,
+        pillText,
+        pillClass,
+      };
+    }
+
+    function hijriPhaseInfo(day) {
+      const d = ((day - 1) % 29.53) + 1;
+      const angle = ((d - 1) / 29.53) * Math.PI * 2.0; // 0 = New Moon, PI = Full Moon
+      // Light direction onto orthographic moon hemisphere (+z faces viewer):
+      // New Moon: light from behind (-z); Waxing Crescent: +x, slightly -z; Full Moon: +z; Waning: -x
+      const lx = Math.sin(angle);
+      const lz = -Math.cos(angle);
+      const dir = new THREE.Vector3(lx, 0.14, lz).normalize();
+      // 0.0 at New Moon (Hilal) -> 0.5 at Quarter -> 1.0 at Full Moon (Badr)
+      const illumination = 0.5 * (1.0 - Math.cos(angle));
+      let label = 'New Moon';
+      if (d < 2.0) label = 'New Moon (Hilal)';
+      else if (d < 6.5) label = 'Waxing Crescent';
+      else if (d < 8.5) label = 'First Quarter';
+      else if (d < 13.5) label = 'Waxing Gibbous';
+      else if (d < 16.5) label = 'Full Moon (Badr)';
+      else if (d < 21.5) label = 'Waning Gibbous';
+      else if (d < 23.5) label = 'Last Quarter';
+      else label = 'Waning Crescent';
+      return { day: d, dir, illumination, label };
+    }
+
+    // =========================================================================
+    // 4. THREE.JS SINGLE FORWARD PASS SETUP (AgX ToneMapping + SRGBColorSpace)
+    // =========================================================================
+    const canvas = document.getElementById('gl-canvas');
+    const frameEl = document.getElementById('viewport-frame');
+
+    THREE.ColorManagement.enabled = true;
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.AgXToneMapping;
+    renderer.toneMappingExposure = 1.05;
+
+    const scene = new THREE.Scene();
+
+    // Orthographic camera framed so vertical mobile (9:16) spans y in [-5, 5], x in [-2.81, 2.81]
+    const frustumH = 10.0;
+    const camera = new THREE.OrthographicCamera(-2.81, 2.81, 5, -5, 0.1, 40);
+    camera.position.set(0, 0, 15);
+    camera.lookAt(0, 0, 0);
+
+    // =========================================================================
+    // 5. PROCEDURAL GLSL3 SKY BACKDROP (Verified shader-art-coding blocks)
+    //    - mixOklab (color.glsl)
+    //    - sunDisk & lunarDiskLight (atmosphere.glsl)
+    //    - pcgHash / hash12 / hash22 (hash.glsl)
+    //    - fillAA & ditherTPDF (post.glsl)
+    //    - #include <tonemapping_fragment> + #include <colorspace_fragment>
+    // =========================================================================
+    const skyUniforms = {
+      uResolution:       { value: new THREE.Vector2(390, 844) },
+      uTime:             { value: 0 },
+      uFrame:            { value: 0 },
+      uZenithColor:      { value: new THREE.Color(0x1c143d) },
+      uHorizonColor:     { value: new THREE.Color(0xb83c34) },
+      uSunPos:           { value: new THREE.Vector2(0.4, 0.2) },
+      uMoonPos:          { value: new THREE.Vector2(-0.35, 0.55) },
+      uMoonVisible:      { value: 0.6 },
+      uMoonPhaseDir:     { value: new THREE.Vector3(0.6, 0.14, -0.78).normalize() },
+      uMoonIllum:        { value: 0.1 },
+      uNightFactor:      { value: 0.4 },
+      uSuhoorGlow:       { value: 0.0 },
+      uIftarGlow:        { value: 0.8 },
+      uAmeenShimmer:     { value: 0.0 },
+    };
+
+    const skyMat = new THREE.ShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      toneMapped: true,
+      depthWrite: false,
+      uniforms: skyUniforms,
+      vertexShader: /* glsl */ `
+        out vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        precision highp float;
+        in vec2 vUv;
+        out vec4 fragColor;
+        #define gl_FragColor fragColor
+
+        uniform vec2 uResolution;
+        uniform float uTime;
+        uniform int uFrame;
+        uniform vec3 uZenithColor;
+        uniform vec3 uHorizonColor;
+        uniform vec2 uSunPos;
+        uniform vec2 uMoonPos;
+        uniform float uMoonVisible;
+        uniform vec3 uMoonPhaseDir;
+        uniform float uMoonIllum;
+        uniform float uNightFactor;
+        uniform float uSuhoorGlow;
+        uniform float uIftarGlow;
+        uniform float uAmeenShimmer;
+
+        // --- Verified PCG hash (glsl/hash.glsl) ---
+        uint pcgHash(uint v) {
+          uint state = v * 747796405u + 2891336453u;
+          uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+          return (word >> 22u) ^ word;
+        }
+        float uintToUnit(uint h) { return float(h >> 8u) * (1.0 / 16777216.0); }
+        float hash12(vec2 p) {
+          uvec2 q = uvec2(ivec2(floor(p)));
+          return uintToUnit(pcgHash(q.x + pcgHash(q.y)));
+        }
+        vec2 hash22(vec2 p) {
+          uvec2 q = uvec2(ivec2(floor(p)));
+          uint h1 = pcgHash(q.x + pcgHash(q.y));
+          uint h2 = pcgHash(h1 ^ 0x9e3779b9u);
+          return vec2(uintToUnit(h1), uintToUnit(h2));
+        }
+
+        // --- Verified Oklab perceptual mix (glsl/color.glsl) ---
+        vec3 linearSrgbToOklab(vec3 c) {
+          vec3 lms = c * mat3(0.4122214708, 0.5363325363, 0.0514459929,
+                              0.2119034982, 0.6806995451, 0.1073969566,
+                              0.0883024619, 0.2817188376, 0.6299787005);
+          lms = sign(lms) * pow(abs(lms), vec3(1.0 / 3.0));
+          return lms * mat3(0.2104542553, 0.7936177850, -0.0040720468,
+                            1.9779984951, -2.4285922050, 0.4505937099,
+                            0.0259040371, 0.7827717662, -0.8086757660);
+        }
+        vec3 oklabToLinearSrgb(vec3 lab) {
+          vec3 lms = lab * mat3(1.0, 0.3963377774, 0.2158037573,
+                                1.0, -0.1055613458, -0.0638541728,
+                                1.0, -0.0894841775, -1.2914855480);
+          lms = lms * lms * lms;
+          return lms * mat3(4.0767416621, -3.3077115913, 0.2309699292,
+                           -1.2684380046, 2.6097574011, -0.3413193965,
+                           -0.0041960863, -0.7034186147, 1.7076147010);
+        }
+        vec3 mixOklab(vec3 a, vec3 b, float t) {
+          return max(oklabToLinearSrgb(mix(linearSrgbToOklab(a), linearSrgbToOklab(b), t)), 0.0);
+        }
+
+        // --- Verified sunDisk & lunarDiskLight (glsl/atmosphere.glsl) ---
+        vec3 sunDisk(vec3 rd, vec3 sunDir, float angularRadius, float pixelAngle) {
+          float ang = acos(clamp(dot(rd, sunDir), -1.0, 1.0));
+          float edge = 1.0 - smoothstep(angularRadius - pixelAngle, angularRadius + pixelAngle, ang);
+          float r = clamp(ang / angularRadius, 0.0, 1.0);
+          float muLimb = sqrt(max(1.0 - r * r, 0.0));
+          vec3 limb = pow(vec3(muLimb), vec3(0.397, 0.503, 0.652));
+          return edge * limb;
+        }
+        float lunarDiskLight(vec2 xy, vec3 lightDirection) {
+          float r2 = dot(xy, xy);
+          if (r2 > 1.0) return 0.0;
+          vec3 normal = vec3(xy, sqrt(max(1.0 - r2, 0.0)));
+          return max(dot(normal, lightDirection), 0.0);
+        }
+
+        // --- Verified fillAA & ditherTPDF (glsl/post.glsl) ---
+        float fillAA(float d, float px) { return clamp(0.5 - d / px, 0.0, 1.0); }
+        vec3 ditherTPDF(vec2 fc, int frame) {
+          vec2 r = hash22(floor(fc) + 7919.0 * float(frame % 1024));
+          return vec3((r.x + r.y - 1.0) / 255.0);
+        }
+
+        void main() {
+          // Isotropic screen-space sky coordinates (horizon sits at sUv.y = 0.58 above courtyard arches)
+          vec2 sUv = gl_FragCoord.xy / max(uResolution, vec2(1.0));
+          float aspect = uResolution.x / max(uResolution.y, 1.0);
+          vec2 skyP = vec2((sUv.x - 0.5) * 2.0 * aspect, (sUv.y - 0.58) * 2.0);
+          float y = clamp(skyP.y, 0.0, 1.0);
+
+          // 1. Perceptual Oklab sky gradient + restrained lunar phase night illumination
+          float moonNightLight = uMoonIllum * uMoonVisible * uNightFactor;
+          vec3 zenithMoonlit = uZenithColor + vec3(0.012, 0.024, 0.052) * moonNightLight;
+          vec3 horizonMoonlit = uHorizonColor + vec3(0.026, 0.048, 0.088) * moonNightLight;
+          vec3 col = mixOklab(horizonMoonlit, zenithMoonlit, pow(y, 0.62));
+
+          // 2. Solar forward-scatter + limb-darkened sun disk (HDR linear)
+          vec3 rd = normalize(vec3(skyP.x * 0.85, max(skyP.y, -0.2), 1.4));
+          vec3 sunDir = normalize(vec3(uSunPos.x * 0.85, uSunPos.y, 1.4));
+          float sunAbove = smoothstep(-0.14, 0.08, uSunPos.y);
+          float mu = max(dot(rd, sunDir), 0.0);
+          vec3 sunScatterTint = mix(vec3(1.0, 0.42, 0.14), vec3(1.0, 0.86, 0.62), smoothstep(0.0, 0.55, uSunPos.y));
+          col += sunAbove * sunScatterTint * (0.28 * pow(mu, 6.0) + 0.65 * pow(mu, 42.0));
+          float pxAng = 2.0 / (max(uResolution.y, 1.0) * 1.4);
+          col += sunAbove * sunDisk(rd, sunDir, 0.052, pxAng * 1.5) * mix(vec3(8.5, 3.0, 0.9), vec3(14.0, 12.0, 9.0), smoothstep(0.0, 0.5, uSunPos.y));
+
+          // 3. Suhoor Glow (pre-dawn luminous pearl-gold & cool rose horizon band)
+          float horBand = exp(-14.0 * y * y);
+          float wideBand = exp(-3.5 * y * y);
+          col += uSuhoorGlow * (
+            vec3(0.42, 0.52, 0.95) * wideBand * 0.55 +
+            vec3(1.15, 0.72, 0.48) * horBand * 0.95
+          );
+
+          // 4. Iftar Glow (molten golden-amber HDR sunset radiance along horizon & solar azimuth)
+          float azimLobe = exp(-3.0 * (skyP.x - uSunPos.x * 0.7) * (skyP.x - uSunPos.x * 0.7));
+          col += uIftarGlow * (
+            vec3(1.55, 0.58, 0.18) * horBand * (0.75 + 0.85 * azimLobe) +
+            vec3(0.95, 0.34, 0.22) * wideBand * 0.38
+          );
+
+          // 5. Procedural Starfield (bit-exact PCG hash12, zero sin() drift)
+          if (uNightFactor > 0.02 && skyP.y > 0.02) {
+            vec2 starUv = skyP * 38.0;
+            vec2 cell = floor(starUv);
+            vec2 f = fract(starUv) - 0.5;
+            float rnd = hash12(cell);
+            if (rnd > 0.935) {
+              vec2 jitter = (hash22(cell + 17.0) - 0.5) * 0.68;
+              float dist = length(f - jitter);
+              float twinkle = 0.65 + 0.35 * sin(uTime * (1.8 + rnd * 3.5) + rnd * 62.8);
+              float starBright = smoothstep(0.11, 0.015, dist) * twinkle * smoothstep(0.03, 0.28, y);
+              vec3 starTint = mix(vec3(0.75, 0.86, 1.0), vec3(1.0, 0.91, 0.76), hash12(cell + 91.0));
+              // Full moon naturally dims faint stars slightly while new moon reveals peak starfield
+              float starMoonDim = mix(1.0, 0.58, moonNightLight);
+              col += starTint * starBright * uNightFactor * starMoonDim * 1.45;
+            }
+          }
+
+          // 6. Real Hijri Lunar Phase (analytic lunarDiskLight + fillAA)
+          if (uMoonVisible > 0.01 && skyP.y > -0.05) {
+            float moonRadius = 0.085;
+            vec2 moonLocal = (skyP - uMoonPos) / moonRadius;
+            float dDisk = length(moonLocal) - 1.0;
+            float px = 2.0 / (max(uResolution.y, 1.0) * moonRadius);
+            float diskMask = fillAA(dDisk, px);
+            // Soft moonlight halo scales directly with real lunar phase illumination (restrained at Badr)
+            float haloTight = exp(-2.5 * length(moonLocal)) * (0.06 + 0.20 * uMoonIllum);
+            float haloWide  = exp(-0.75 * length(moonLocal)) * (0.015 + 0.085 * uMoonIllum);
+            col += vec3(0.58, 0.74, 1.0) * (haloTight + haloWide) * uMoonVisible * (0.35 + 0.65 * uNightFactor);
+
+            if (diskMask > 0.001) {
+              float lit = lunarDiskLight(moonLocal, uMoonPhaseDir);
+              // Subtle earthshine on unlit limb so the full lunar circle softly reads against twilight
+              float earthshine = 0.035 * (0.3 + 0.7 * uNightFactor);
+              vec3 moonCol = vec3(1.0, 0.95, 0.85) * (lit * 2.15 + earthshine);
+              // Keep dark limb from occluding bright daytime sky awkwardly
+              float limbAlpha = clamp(lit * 1.6 + uNightFactor * 0.85, 0.0, 1.0) * uMoonVisible;
+              col = mix(col, max(col * 0.15, moonCol), diskMask * limbAlpha);
+            }
+          }
+
+          // 7. Collective Ameen Window gentle golden zenith shimmer
+          col += uAmeenShimmer * vec3(1.0, 0.76, 0.36) * exp(-2.8 * (y - 0.25) * (y - 0.25)) * 0.35;
+
+          // Below horizon: deep grounded courtyard base (prevent any light leak under floor)
+          col = mix(vec3(0.015, 0.014, 0.024), col, smoothstep(-0.08, 0.02, skyP.y));
+
+          fragColor = vec4(col, 1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+
+          // Post-sRGB +-1 LSB TPDF anti-banding dither (glsl/post.glsl)
+          fragColor.rgb += ditherTPDF(gl_FragCoord.xy, uFrame);
+        }
+      `,
+    });
+
+    const skyQuad = new THREE.Mesh(new THREE.PlaneGeometry(30, 14), skyMat);
+    skyQuad.position.set(0, 0, -10);
+    scene.add(skyQuad);
+
+    // =========================================================================
+    // 6. LAYERED 2.5D ABSTRACT & SILHOUETTES COURTYARD ARCHITECTURE
+    //    Uses shadow-toe-preserving ShaderMaterial (zero haze; crisp silhouettes)
+    // =========================================================================
+    const silhouetteUniforms = {
+      uShadowColor:  { value: new THREE.Color(0x0f0913) },
+      uRimColor:     { value: new THREE.Color(0xff944d) },
+      uHorizonColor: { value: new THREE.Color(0xb83c34) },
+      uGlowStrength: { value: 0.8 },
+    };
+
+    function makeSilhouetteLayerMat(depthMix, rimStrength) {
+      return new THREE.ShaderMaterial({
+        glslVersion: THREE.GLSL3,
+        toneMapped: true,
+        uniforms: {
+          uShadowColor:  silhouetteUniforms.uShadowColor,
+          uRimColor:     silhouetteUniforms.uRimColor,
+          uHorizonColor: silhouetteUniforms.uHorizonColor,
+          uGlowStrength: silhouetteUniforms.uGlowStrength,
+          uDepthMix:     { value: depthMix },
+          uRimStrength:  { value: rimStrength },
+        },
+        vertexShader: /* glsl */ `
+          out vec2 vUv;
+          out vec3 vNormal;
+          void main() {
+            vUv = uv;
+            vNormal = normalize(normalMatrix * normal);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          precision highp float;
+          in vec2 vUv;
+          in vec3 vNormal;
+          out vec4 fragColor;
+          #define gl_FragColor fragColor
+
+          uniform vec3 uShadowColor;
+          uniform vec3 uRimColor;
+          uniform vec3 uHorizonColor;
+          uniform float uGlowStrength;
+          uniform float uDepthMix;
+          uniform float uRimStrength;
+
+          void main() {
+            // Anchor deep black floor (0.01-0.03 linear) and apply tiny aerial separation ONLY on distant layers
+            vec3 base = mix(uShadowColor, uHorizonColor * 0.24, uDepthMix);
+            // Subtle top-edge backlight kiss from sky horizon (never a flat wash)
+            float edge = smoothstep(0.72, 1.0, vUv.y) * uRimStrength;
+            vec3 col = base + uRimColor * edge * (0.14 + 0.24 * uGlowStrength);
+            fragColor = vec4(col, 1.0);
+            #include <tonemapping_fragment>
+            #include <colorspace_fragment>
+          }
+        `,
+      });
+    }
+
+    // 6a. Distant desert dunes & minaret skyline (z = -6)
+    function buildHorizonSkyline() {
+      const group = new THREE.Group();
+      const mat = makeSilhouetteLayerMat(0.32, 0.55);
+
+      const duneShape = new THREE.Shape();
+      duneShape.moveTo(-12, -1.2);
+      duneShape.lineTo(-12, 0.55);
+      duneShape.quadraticCurveTo(-7.5, 1.35, -3.8, 0.72);
+      duneShape.quadraticCurveTo(-1.0, 0.35, 1.8, 0.95);
+      duneShape.quadraticCurveTo(5.2, 1.45, 9.0, 0.65);
+      duneShape.lineTo(12, 0.85);
+      duneShape.lineTo(12, -1.2);
+      duneShape.closePath();
+
+      const duneMesh = new THREE.Mesh(new THREE.ShapeGeometry(duneShape, 36), mat);
+      duneMesh.position.set(0, 0.25, -6.2);
+      group.add(duneMesh);
+
+      // Distant dome & twin slender minarets
+      const addTower = (x, h, w) => {
+        const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+        m.position.set(x, 0.65 + h * 0.5, -6.1);
+        group.add(m);
+        const cap = new THREE.Mesh(new THREE.CircleGeometry(w * 0.75, 16), mat);
+        cap.position.set(x, 0.65 + h, -6.1);
+        group.add(cap);
+      };
+      addTower(-2.15, 1.35, 0.14);
+      addTower(2.05, 1.55, 0.15);
+
+      const dome = new THREE.Mesh(new THREE.CircleGeometry(0.62, 24, 0, Math.PI), mat);
+      dome.position.set(1.35, 0.45, -6.1);
+      group.add(dome);
+
+      scene.add(group);
+    }
+    buildHorizonSkyline();
+
+    // 6b. Caravanserai Arched Courtyard Colonnade (z = -4.2)
+    function buildCourtyardArches() {
+      const archMat = makeSilhouetteLayerMat(0.10, 0.35);
+
+      // Build a wall with 5 pointed Islamic horseshoe/ogee arches cut out as holes
+      const wall = new THREE.Shape();
+      wall.moveTo(-10, -0.35);
+      wall.lineTo(-10, 1.95);
+      wall.lineTo(10, 1.95);
+      wall.lineTo(10, -0.35);
+      wall.closePath();
+
+      const archCenters = [-4.2, -2.1, 0.0, 2.1, 4.2];
+      for (const cx of archCenters) {
+        const isCenter = cx === 0.0;
+        const hw = isCenter ? 0.82 : 0.64;
+        const topY = isCenter ? 1.55 : 1.32;
+        const springY = 0.62;
+
+        const hole = new THREE.Path();
+        hole.moveTo(cx - hw, -0.35);
+        hole.lineTo(cx - hw, springY);
+        hole.quadraticCurveTo(cx - hw * 0.92, topY * 0.85, cx, topY);
+        hole.quadraticCurveTo(cx + hw * 0.92, topY * 0.85, cx + hw, springY);
+        hole.lineTo(cx + hw, -0.35);
+        hole.closePath();
+        wall.holes.push(hole);
+      }
+
+      const wallMesh = new THREE.Mesh(new THREE.ShapeGeometry(wall, 24), archMat);
+      wallMesh.position.set(0, 0.18, -4.2);
+      scene.add(wallMesh);
+
+      // Courtyard ground terrace plane (below y = 0.0)
+      const floorMat = new THREE.ShaderMaterial({
+        glslVersion: THREE.GLSL3,
+        toneMapped: true,
+        uniforms: {
+          uShadowColor:  silhouetteUniforms.uShadowColor,
+          uHorizonColor: silhouetteUniforms.uHorizonColor,
+          uRimColor:     silhouetteUniforms.uRimColor,
+          uGlowStrength: silhouetteUniforms.uGlowStrength,
+        },
+        vertexShader: /* glsl */ `
+          out vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          precision highp float;
+          in vec2 vUv;
+          out vec4 fragColor;
+          #define gl_FragColor fragColor
+          uniform vec3 uShadowColor;
+          uniform vec3 uHorizonColor;
+          uniform vec3 uRimColor;
+          uniform float uGlowStrength;
+
+          void main() {
+            // Subtle perspective stone-tile warmth near horizon, anchoring to deep dark foreground
+            float depth = smoothstep(0.0, 1.0, vUv.y);
+            vec3 col = mix(uShadowColor * 0.72, uShadowColor * 1.45 + uHorizonColor * 0.08, depth);
+            // Subtle warm lantern bounce pool toward courtyard center
+            float centerPool = exp(-6.5 * ((vUv.x - 0.5) * (vUv.x - 0.5) * 4.0 + (vUv.y - 0.45) * (vUv.y - 0.45)));
+            col += uRimColor * centerPool * (0.04 + 0.05 * uGlowStrength);
+            fragColor = vec4(col, 1.0);
+            #include <tonemapping_fragment>
+            #include <colorspace_fragment>
+          }
+        `,
+      });
+      const floor = new THREE.Mesh(new THREE.PlaneGeometry(22, 6.2), floorMat);
+      floor.position.set(0, -3.15, -4.5);
+      scene.add(floor);
+    }
+    buildCourtyardArches();
+
+    // 6c. Central Courtyard Octagonal Fountain (z = -2.8)
+    const fountainWaterUniforms = {
+      uTime:         { value: 0 },
+      uHorizonColor: silhouetteUniforms.uHorizonColor,
+      uRimColor:     silhouetteUniforms.uRimColor,
+      uTeaPulse:     { value: 0 },
+    };
+    function buildFountain() {
+      const group = new THREE.Group();
+      group.position.set(0, -1.45, -2.8);
+
+      const rimMesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.68, 0.74, 0.14, 8),
+        new THREE.MeshBasicMaterial({ color: 0x16121f })
+      );
+      rimMesh.rotation.x = Math.PI * 0.36;
+      group.add(rimMesh);
+
+      const waterMat = new THREE.ShaderMaterial({
+        glslVersion: THREE.GLSL3,
+        toneMapped: true,
+        uniforms: fountainWaterUniforms,
+        vertexShader: /* glsl */ `
+          out vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          precision highp float;
+          in vec2 vUv;
+          out vec4 fragColor;
+          #define gl_FragColor fragColor
+          uniform float uTime;
+          uniform vec3 uHorizonColor;
+          uniform vec3 uRimColor;
+          uniform float uTeaPulse;
+          void main() {
+            vec2 p = vUv * 2.0 - 1.0;
+            float r = length(p);
+            float ripple = sin(r * 22.0 - uTime * 3.2) * 0.5 + 0.5;
+            vec3 col = uHorizonColor * 0.32 + uRimColor * ripple * (0.28 + 0.45 * uTeaPulse) * smoothstep(1.0, 0.1, r);
+            fragColor = vec4(col, 1.0);
+            #include <tonemapping_fragment>
+            #include <colorspace_fragment>
+          }
+        `,
+      });
+      const water = new THREE.Mesh(new THREE.CircleGeometry(0.56, 8), waterMat);
+      water.scale.set(1, 0.46, 1);
+      water.position.set(0, 0.03, 0.05);
+      group.add(water);
+      scene.add(group);
+    }
+    buildFountain();
+
+    // 6d. Hanging Dua Lanterns on the Arch (z = -3.6)
+    const lanternGroup = new THREE.Group();
+    scene.add(lanternGroup);
+    const lanternSprites = [];
+
+    function createGlowTexture(innerHex, outerHex) {
+      const c = document.createElement('canvas');
+      c.width = 128; c.height = 128;
+      const ctx = c.getContext('2d');
+      const g = ctx.createRadialGradient(64, 64, 2, 64, 64, 64);
+      g.addColorStop(0.0, innerHex);
+      g.addColorStop(0.32, outerHex);
+      g.addColorStop(1.0, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 128, 128);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+    const warmGlowTex = createGlowTexture('rgba(255, 240, 195, 1.0)', 'rgba(255, 148, 52, 0.48)');
+
+    function rebuildArchLanterns() {
+      while (lanternGroup.children.length) lanternGroup.remove(lanternGroup.children[0]);
+      lanternSprites.length = 0;
+
+      const count = state.lanternCount;
+      for (let i = 0; i < count; i++) {
+        const t = count === 1 ? 0.5 : i / (count - 1);
+        const x = THREE.MathUtils.lerp(-2.45, 2.45, t);
+        const archDip = Math.cos((t - 0.5) * Math.PI) * 0.28;
+        const y = 1.05 + archDip + (i % 2 === 0 ? 0.06 : -0.08);
+
+        // Cord
+        const cord = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.015, 0.55),
+          new THREE.MeshBasicMaterial({ color: 0x0c0a12 })
+        );
+        cord.position.set(x, y + 0.28, -3.7);
+        lanternGroup.add(cord);
+
+        // Lantern body
+        const body = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.08, 0.13),
+          new THREE.MeshBasicMaterial({ color: 0xffd584 })
+        );
+        body.position.set(x, y, -3.65);
+        lanternGroup.add(body);
+
+        // Additive warm glow halo
+        const halo = new THREE.Sprite(new THREE.SpriteMaterial({
+          map: warmGlowTex,
+          blending: THREE.AdditiveBlending,
+          transparent: true,
+          opacity: 0.72,
+          depthWrite: false,
+        }));
+        halo.position.set(x, y, -3.6);
+        halo.scale.set(0.65, 0.65, 1);
+        halo.userData = { baseX: x, baseY: y, phase: i * 1.7, baseScale: 0.65 };
+        lanternGroup.add(halo);
+        lanternSprites.push(halo);
+      }
+    }
+    rebuildArchLanterns();
+
+    // =========================================================================
+    // 7. 3D LOW-POLY SILHOUETTE AVATARS & MAJLIS HEX CLUSTERS
+    //    Uses custom Fresnel rim-light ShaderMaterial (glsl/shading.glsl)
+    // =========================================================================
+    const avatarSharedUniforms = {
+      uShadowColor:  silhouetteUniforms.uShadowColor,
+      uRimColor:     silhouetteUniforms.uRimColor,
+      uGlowStrength: silhouetteUniforms.uGlowStrength,
+      uLightDir:     { value: new THREE.Vector3(0.2, 0.6, -0.75).normalize() },
+      uTeaPulse:     { value: 0.0 },
+    };
+
+    function createAvatarMaterial(isPlayer, depthLayer) {
+      return new THREE.ShaderMaterial({
+        glslVersion: THREE.GLSL3,
+        toneMapped: true,
+        uniforms: {
+          uShadowColor:  avatarSharedUniforms.uShadowColor,
+          uRimColor:     avatarSharedUniforms.uRimColor,
+          uGlowStrength: avatarSharedUniforms.uGlowStrength,
+          uLightDir:     avatarSharedUniforms.uLightDir,
+          uTeaPulse:     avatarSharedUniforms.uTeaPulse,
+          uIsPlayer:     { value: isPlayer ? 1.0 : 0.0 },
+          uDepthFade:    { value: depthLayer * 0.12 },
+        },
+        vertexShader: /* glsl */ `
+          out vec3 vNormal;
+          out vec3 vViewDir;
+          void main() {
+            vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+            vNormal = normalize(normalMatrix * normal);
+            vViewDir = normalize(-mvPos.xyz);
+            gl_Position = projectionMatrix * mvPos;
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          precision highp float;
+          in vec3 vNormal;
+          in vec3 vViewDir;
+          out vec4 fragColor;
+          #define gl_FragColor fragColor
+
+          uniform vec3 uShadowColor;
+          uniform vec3 uRimColor;
+          uniform float uGlowStrength;
+          uniform vec3 uLightDir;
+          uniform float uTeaPulse;
+          uniform float uIsPlayer;
+          uniform float uDepthFade;
+
+          void main() {
+            vec3 n = normalize(vNormal);
+            vec3 v = normalize(vViewDir);
+            // Fresnel rimLight(n, v, 2.8) from glsl/shading.glsl
+            float rim = pow(clamp(1.0 - max(dot(n, v), 0.0), 0.0, 1.0), 2.8);
+            float key = max(dot(n, normalize(uLightDir)), 0.0);
+
+            // Deep Journey-style silhouette core (0.02-0.05 linear), player has warm scarf accent
+            vec3 core = uShadowColor * (0.85 + uDepthFade);
+            if (uIsPlayer > 0.5) {
+              core += vec3(0.035, 0.015, 0.008);
+            }
+            vec3 rimCol = uRimColor * rim * (0.45 + 0.55 * uGlowStrength + uIsPlayer * 0.35 + uTeaPulse * 0.6);
+            vec3 bounce = uRimColor * key * 0.12;
+            fragColor = vec4(core + rimCol + bounce, 1.0);
+            #include <tonemapping_fragment>
+            #include <colorspace_fragment>
+          }
+        `,
+      });
+    }
+
+    // Shared low-poly cloaked silhouette geometry (Journey-inspired)
+    const cloakGeo = new THREE.ConeGeometry(0.19, 0.52, 8);
+    cloakGeo.translate(0, 0.26, 0);
+    const headGeo = new THREE.SphereGeometry(0.105, 10, 8);
+    headGeo.translate(0, 0.57, 0);
+    const scarfGeo = new THREE.TorusGeometry(0.11, 0.032, 6, 12);
+    scarfGeo.rotateX(Math.PI * 0.5);
+    scarfGeo.translate(0, 0.48, 0);
+
+    const majlisGroup = new THREE.Group();
+    scene.add(majlisGroup);
+    const animatedAvatars = [];
+    const majlisLanterns = [];
+
+    function buildAvatarMesh(isPlayer, depthLayer, scale, seed) {
+      const mat = createAvatarMaterial(isPlayer, depthLayer);
+      const g = new THREE.Group();
+      g.add(new THREE.Mesh(cloakGeo, mat));
+      g.add(new THREE.Mesh(headGeo, mat));
+      if (isPlayer) {
+        const scarfMat = new THREE.MeshBasicMaterial({ color: 0xf5b963 });
+        g.add(new THREE.Mesh(scarfGeo, scarfMat));
+      }
+      g.scale.setScalar(scale);
+      g.userData = { baseY: 0, phase: seed * 2.13, isPlayer };
+      return g;
+    }
+
+    function rebuildMajlisLayout() {
+      while (majlisGroup.children.length) majlisGroup.remove(majlisGroup.children[0]);
+      animatedAvatars.length = 0;
+      majlisLanterns.length = 0;
+
+      const v = VARIANTS[state.variant];
+      const totalToSpawn = Math.max(1, Math.round(v.cap * state.occupancy));
+      let spawned = 0;
+
+      // Distribute avatars fill-first starting with the player's own foreground Majlis
+      v.clusters.forEach((cl, cIdx) => {
+        const zBase = cl.layer === 0 ? 1.5 : (cl.layer === 1 ? -0.5 : -2.0);
+
+        // Hexagonal Majlis carpet / cushion ring
+        const rugColor = cl.isPlayer ? 0x26182c : (cl.layer === 1 ? 0x1b1424 : 0x151120);
+        const rug = new THREE.Mesh(
+          new THREE.CircleGeometry(cl.r * 1.05, 6),
+          new THREE.MeshBasicMaterial({ color: rugColor })
+        );
+        rug.scale.set(1.0, 0.44, 1.0);
+        rug.position.set(cl.x, cl.y - 0.04, zBase - 0.4);
+        majlisGroup.add(rug);
+
+        // Subtle hexagonal border trim on player's own Majlis
+        if (cl.isPlayer) {
+          const ring = new THREE.Mesh(
+            new THREE.RingGeometry(cl.r * 1.01, cl.r * 1.06, 6),
+            new THREE.MeshBasicMaterial({ color: 0xf5b963, transparent: true, opacity: 0.42 })
+          );
+          ring.scale.set(1.0, 0.44, 1.0);
+          ring.position.set(cl.x, cl.y - 0.03, zBase - 0.38);
+          majlisGroup.add(ring);
+        }
+
+        // Center low lantern & tea tray inside each Majlis
+        const lanternCore = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.04 * cl.scale, 0.05 * cl.scale, 0.11 * cl.scale, 6),
+          new THREE.MeshBasicMaterial({ color: 0xffd588 })
+        );
+        lanternCore.position.set(cl.x, cl.y + 0.04, zBase);
+        majlisGroup.add(lanternCore);
+
+        const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+          map: warmGlowTex,
+          blending: THREE.AdditiveBlending,
+          transparent: true,
+          opacity: cl.isPlayer ? 0.85 : 0.62,
+          depthWrite: false,
+        }));
+        glow.position.set(cl.x, cl.y + 0.08, zBase + 0.05);
+        const gs = (cl.isPlayer ? 1.35 : 0.92) * cl.scale;
+        glow.scale.set(gs, gs * 0.72, 1);
+        glow.userData = { phase: cIdx * 1.4, baseScale: gs };
+        majlisGroup.add(glow);
+        majlisLanterns.push(glow);
+
+        // Seat avatars in an OPEN-FRONT horseshoe around the hexagonal Majlis:
+        // The foreground-facing side (-PI/2) is ALWAYS open so the top-center avatar
+        // and central lantern are never blocked by the back of another avatar.
+        const seats = v.seatsPerMajlis;
+        // Open-front hex seat angles (0 = top-center facing player, then flanking upper & lower sides)
+        const openFrontAngles = seats === 5
+          ? [Math.PI * 0.5, Math.PI * 0.5 - 0.95, Math.PI * 0.5 + 0.95, Math.PI * 0.5 - 1.92, Math.PI * 0.5 + 1.92]
+          : [Math.PI * 0.5, Math.PI * 0.5 - 1.15, Math.PI * 0.5 + 1.15, Math.PI * 0.5 - 2.15];
+
+        for (let s = 0; s < seats; s++) {
+          if (spawned >= totalToSpawn) break;
+          // Player sits prominently at top-center of their foreground Majlis (unblocked, facing outward)
+          const isPlayer = cl.isPlayer && s === 0;
+          const angle = openFrontAngles[s % openFrontAngles.length];
+
+          const ax = cl.x + Math.cos(angle) * cl.r * 0.80;
+          const ay = cl.y + Math.sin(angle) * cl.r * 0.36;
+          // Back-row avatars (higher y) sit slightly behind lower-side avatars for clean depth sorting
+          const az = zBase - Math.sin(angle) * 0.22;
+
+          const av = buildAvatarMesh(isPlayer, cl.layer, cl.scale * (isPlayer ? 1.08 : 0.96), cIdx * 7 + s);
+          av.position.set(ax, ay, az);
+          av.userData.baseY = ay;
+          majlisGroup.add(av);
+          animatedAvatars.push(av);
+          spawned++;
+        }
+      });
+
+      updateUIState();
+    }
+
+    // =========================================================================
+    // 8. RESIZE & VIEWPORT HANDLING
+    // =========================================================================
+    function handleResize() {
+      const rect = frameEl.getBoundingClientRect();
+      const w = Math.max(1, Math.floor(rect.width));
+      const h = Math.max(1, Math.floor(rect.height));
+      renderer.setSize(w, h, false);
+      const aspect = w / h;
+      const halfH = frustumH * 0.5;
+      camera.left = -halfH * aspect;
+      camera.right = halfH * aspect;
+      camera.top = halfH;
+      camera.bottom = -halfH;
+      camera.updateProjectionMatrix();
+      const dpr = renderer.getPixelRatio();
+      skyUniforms.uResolution.value.set(w * dpr, h * dpr);
+    }
+    window.addEventListener('resize', handleResize);
+    const resizeObserver = new ResizeObserver(handleResize);
+    resizeObserver.observe(frameEl);
+
+    // =========================================================================
+    // 9. UI BINDINGS, VARIANT SWITCHER & MICRO-INTERACTIONS
+    // =========================================================================
+    const elVariantDesc = document.getElementById('variant-desc');
+    const elProtoLabel = document.getElementById('proto-label');
+    const elSliderTime = document.getElementById('slider-time');
+    const elLblTime = document.getElementById('lbl-time');
+    const elSliderMoon = document.getElementById('slider-moon');
+    const elLblMoon = document.getElementById('lbl-moon');
+    const elSliderOcc = document.getElementById('slider-occ');
+    const elLblOcc = document.getElementById('lbl-occ');
+    const elStateReadout = document.getElementById('state-readout');
+    const elPrayerPill = document.getElementById('hud-prayer-pill');
+    const elToast = document.getElementById('courtyard-toast');
+    const elGameHud = document.getElementById('game-hud');
+
+    let toastTimer = null;
+    function showToast(msg) {
+      if (state.quietMode) return;
+      elToast.textContent = msg;
+      elToast.classList.add('visible');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => elToast.classList.remove('visible'), 2800);
+    }
+
+    function formatHour(h) {
+      const hh = Math.floor(((h % 24) + 24) % 24);
+      const mm = Math.floor((h - Math.floor(h)) * 60);
+      return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+    }
+
+    function setVariant(key) {
+      if (!VARIANTS[key]) return;
+      state.variant = key;
+      const url = new URL(window.location.href);
+      url.searchParams.set('variant', key);
+      window.history.replaceState({}, '', url);
+      rebuildMajlisLayout();
+    }
+
+    function cycleVariant(dir) {
+      const idx = VARIANT_ORDER.indexOf(state.variant);
+      const next = VARIANT_ORDER[(idx + dir + VARIANT_ORDER.length) % VARIANT_ORDER.length];
+      setVariant(next);
+    }
+
+    function updateUIState() {
+      const v = VARIANTS[state.variant];
+      const atmo = evaluateAtmosphere(state.hour);
+      const moon = hijriPhaseInfo(state.hijriDay);
+      const activeCount = Math.max(1, Math.round(v.cap * state.occupancy));
+
+      elVariantDesc.textContent = v.desc;
+      elProtoLabel.innerHTML = `Variant ${v.key} · ${v.name}<small>${v.shortSub} · ← / →</small>`;
+      const cycleTag = atmo.iftarGlow > 0.08 ? 'Iftar Glow' : (atmo.suhoorGlow > 0.08 ? 'Suhoor Glow' : atmo.prayerName);
+      elLblTime.textContent = `${formatHour(state.hour)} · ${cycleTag}`;
+      elLblMoon.textContent = `Day ${Math.round(moon.day)} · ${moon.label}`;
+      elLblOcc.textContent = `${Math.round(state.occupancy * 100)}% (${activeCount} / ${v.cap})`;
+
+      elPrayerPill.textContent = atmo.pillText;
+      elPrayerPill.className = atmo.pillClass;
+
+      const moonLightPct = Math.round(moon.illumination * atmo.moonVisible * atmo.nightFactor * 100);
+      elStateReadout.innerHTML =
+        `<span class="k">variant:</span> <span class="v">${v.key} (${v.clusters.length} Majlis × ${v.seatsPerMajlis} = ${v.cap})</span><br>` +
+        `<span class="k">avatars:</span> <span class="v">${activeCount} seated (open-front hex)</span> · <span class="k">fps:</span> <span class="v">${state.fps}</span><br>` +
+        `<span class="k">prayer:</span>  <span class="v">${atmo.prayerName}</span> · <span class="k">moonlight:</span> <span class="v">${moonLightPct}%</span><br>` +
+        `<span class="k">glow:</span>    <span class="v">Suhoor ${atmo.suhoorGlow.toFixed(2)} | Iftar ${atmo.iftarGlow.toFixed(2)}</span><br>` +
+        `<span class="k">pass:</span>    <span class="v">1× Forward WebGL2 · AgX · TPDF</span>`;
+    }
+
+    // Switcher controls + keyboard arrows
+    document.getElementById('proto-prev').addEventListener('click', () => cycleVariant(-1));
+    document.getElementById('proto-next').addEventListener('click', () => cycleVariant(1));
+    window.addEventListener('keydown', (e) => {
+      const tag = document.activeElement?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (e.key === 'ArrowLeft') cycleVariant(-1);
+      if (e.key === 'ArrowRight') cycleVariant(1);
+    });
+
+    // Time slider & prayer presets
+    elSliderTime.addEventListener('input', (e) => {
+      state.playingCycle = false;
+      document.getElementById('btn-play-cycle').classList.remove('active');
+      document.getElementById('btn-play-cycle').textContent = '▶ Play 24h Solar Cycle';
+      state.hour = parseFloat(e.target.value);
+      updateUIState();
+    });
+
+    document.querySelectorAll('[data-hour]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.playingCycle = false;
+        document.getElementById('btn-play-cycle').classList.remove('active');
+        document.getElementById('btn-play-cycle').textContent = '▶ Play 24h Solar Cycle';
+        state.hour = parseFloat(btn.dataset.hour);
+        elSliderTime.value = String(state.hour);
+        document.querySelectorAll('[data-hour]').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        updateUIState();
+      });
+    });
+
+    document.getElementById('btn-play-cycle').addEventListener('click', (e) => {
+      state.playingCycle = !state.playingCycle;
+      e.target.classList.toggle('active', state.playingCycle);
+      e.target.textContent = state.playingCycle ? '⏸ Pause 24h Cycle' : '▶ Play 24h Solar Cycle';
+    });
+
+    // Moon slider & presets
+    elSliderMoon.addEventListener('input', (e) => {
+      state.hijriDay = parseFloat(e.target.value);
+      updateUIState();
+    });
+    document.querySelectorAll('[data-moon]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.hijriDay = parseFloat(btn.dataset.moon);
+        elSliderMoon.value = String(state.hijriDay);
+        updateUIState();
+      });
+    });
+
+    // Occupancy slider
+    elSliderOcc.addEventListener('input', (e) => {
+      state.occupancy = parseFloat(e.target.value);
+      rebuildMajlisLayout();
+    });
+
+    // Viewport & HUD toggles
+    const btnVpMob = document.getElementById('btn-vp-mobile');
+    const btnVpDesk = document.getElementById('btn-vp-desktop');
+    const btnToggleUi = document.getElementById('btn-toggle-ui');
+
+    btnVpMob.addEventListener('click', () => {
+      state.desktopMode = false;
+      frameEl.classList.remove('desktop-mode');
+      btnVpMob.classList.add('active');
+      btnVpDesk.classList.remove('active');
+    });
+    btnVpDesk.addEventListener('click', () => {
+      state.desktopMode = true;
+      frameEl.classList.add('desktop-mode');
+      btnVpDesk.classList.add('active');
+      btnVpMob.classList.remove('active');
+    });
+    function toggleHud() {
+      state.hudHidden = !state.hudHidden;
+      elGameHud.classList.toggle('hidden', state.hudHidden);
+      btnToggleUi.textContent = state.hudHidden ? 'HUD Off' : 'HUD On';
+    }
+    btnToggleUi.addEventListener('click', toggleHud);
+    document.getElementById('btn-hide-hud').addEventListener('click', toggleHud);
+    document.getElementById('btn-quiet').addEventListener('click', (e) => {
+      state.quietMode = !state.quietMode;
+      e.target.classList.toggle('active', state.quietMode);
+    });
+
+    // In-game 4-action dock micro-interactions
+    document.getElementById('act-state').addEventListener('click', () => {
+      state.playerStateIdx = (state.playerStateIdx + 1) % AVATAR_STATES.length;
+      const st = AVATAR_STATES[state.playerStateIdx];
+      document.querySelector('#act-state .icon').textContent = st.icon;
+      document.getElementById('act-state-label').textContent = st.name;
+      showToast(`Avatar State · ${st.name}`);
+    });
+
+    document.getElementById('act-tea').addEventListener('click', () => {
+      state.teaPulse = 1.0;
+      showToast('☕ Warm tea & dates shared across the Courtyard');
+    });
+
+    document.getElementById('act-lantern').addEventListener('click', () => {
+      state.lanternCount = Math.min(11, state.lanternCount + 1);
+      rebuildArchLanterns();
+      state.ameenWindow = 1.0;
+      document.getElementById('act-ameen').classList.add('ameen-ready');
+      showToast('🏮 A Dua Lantern glows on the arch — Ameen Window open');
+    });
+
+    document.getElementById('act-ameen').addEventListener('click', () => {
+      state.ameenWindow = Math.min(1.0, state.ameenWindow + 0.65);
+      showToast('🤲 Shared warmth rises through the Courtyard — Ameen');
+    });
+
+    // =========================================================================
+    // 10. ANIMATION LOOP
+    // =========================================================================
+    let lastTime = performance.now();
+    let frameCount = 0;
+    let fpsAccum = 0;
+    let fpsFrames = 0;
+
+    rebuildMajlisLayout();
+    handleResize();
+
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = Math.min((now - lastTime) / 1000, 0.1);
+      lastTime = now;
+      frameCount++;
+
+      fpsAccum += dt;
+      fpsFrames++;
+      if (fpsAccum >= 0.5) {
+        state.fps = Math.round(fpsFrames / fpsAccum);
+        fpsAccum = 0;
+        fpsFrames = 0;
+        updateUIState();
+      }
+
+      if (state.playingCycle) {
+        state.hour = (state.hour + dt * 1.15) % 24;
+        elSliderTime.value = String(state.hour.toFixed(2));
+      }
+
+      state.teaPulse = Math.max(0, state.teaPulse - dt * 0.55);
+      state.ameenWindow = Math.max(0, state.ameenWindow - dt * 0.18);
+      if (state.ameenWindow < 0.05) {
+        document.getElementById('act-ameen').classList.remove('ameen-ready');
+      }
+
+      const atmo = evaluateAtmosphere(state.hour);
+      const moon = hijriPhaseInfo(state.hijriDay);
+      const t = now * 0.001;
+
+      // Update Sky Shader uniforms
+      skyUniforms.uTime.value = t;
+      skyUniforms.uFrame.value = frameCount;
+      skyUniforms.uZenithColor.value.copy(atmo.zenith);
+      skyUniforms.uHorizonColor.value.copy(atmo.horizon);
+      skyUniforms.uSunPos.value.copy(atmo.sunPos);
+      skyUniforms.uMoonPos.value.copy(atmo.moonPos);
+      skyUniforms.uMoonVisible.value = atmo.moonVisible;
+      skyUniforms.uMoonPhaseDir.value.copy(moon.dir);
+      skyUniforms.uMoonIllum.value = moon.illumination;
+      skyUniforms.uNightFactor.value = atmo.nightFactor;
+      skyUniforms.uSuhoorGlow.value = atmo.suhoorGlow;
+      skyUniforms.uIftarGlow.value = atmo.iftarGlow;
+      skyUniforms.uAmeenShimmer.value = state.ameenWindow;
+
+      // Lunar phase drives restrained night rim light, silver bounce, and moonlight direction
+      const moonNight = moon.illumination * atmo.moonVisible * atmo.nightFactor;
+      const moonSilverRim = new THREE.Color(0x9ec0f2);
+      const effectiveRim = atmo.rim.clone().lerp(moonSilverRim, moonNight * 0.48);
+      const effectiveShadow = atmo.shadow.clone().offsetHSL(0, 0, moonNight * 0.006);
+
+      // Update Silhouettes & Avatar Rim uniforms (restrained moonlight keeps night grounded)
+      silhouetteUniforms.uShadowColor.value.copy(effectiveShadow);
+      silhouetteUniforms.uRimColor.value.copy(effectiveRim);
+      silhouetteUniforms.uHorizonColor.value.copy(atmo.horizon).lerp(moonSilverRim, moonNight * 0.18);
+      silhouetteUniforms.uGlowStrength.value = Math.max(
+        atmo.suhoorGlow,
+        atmo.iftarGlow,
+        atmo.nightFactor * (0.18 + 0.52 * moonNight)
+      );
+      if (atmo.nightFactor > 0.5) {
+        avatarSharedUniforms.uLightDir.value.set(atmo.moonPos.x, Math.max(0.25, atmo.moonPos.y), -0.75).normalize();
+      } else {
+        avatarSharedUniforms.uLightDir.value.set(atmo.sunPos.x, Math.max(0.2, atmo.sunPos.y), -0.75).normalize();
+      }
+      avatarSharedUniforms.uTeaPulse.value = state.teaPulse;
+
+      // Fountain shimmer
+      fountainWaterUniforms.uTime.value = t;
+      fountainWaterUniforms.uTeaPulse.value = state.teaPulse;
+
+      // Gentle lantern flicker & Ameen/Glow intensification
+      const boost = atmo.lanternBoost + state.ameenWindow * 0.45 + state.teaPulse * 0.35;
+      for (const sp of lanternSprites) {
+        const flick = 0.92 + 0.08 * Math.sin(t * 4.2 + sp.userData.phase);
+        const s = sp.userData.baseScale * (0.75 + 0.32 * boost) * flick;
+        sp.scale.set(s, s, 1);
+        sp.material.opacity = THREE.MathUtils.clamp(0.28 + 0.48 * boost * flick, 0.15, 0.98);
+      }
+      for (const sp of majlisLanterns) {
+        const flick = 0.94 + 0.06 * Math.sin(t * 3.6 + sp.userData.phase);
+        const s = sp.userData.baseScale * (0.78 + 0.25 * boost) * flick;
+        sp.scale.set(s, s * 0.72, 1);
+        sp.material.opacity = THREE.MathUtils.clamp(0.25 + 0.52 * boost * flick, 0.15, 0.95);
+      }
+
+      // Gentle cozy avatar breathing / sway
+      for (const av of animatedAvatars) {
+        av.position.y = av.userData.baseY + Math.sin(t * 1.45 + av.userData.phase) * 0.014;
+      }
+
+      renderer.render(scene, camera);
+    }
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>
