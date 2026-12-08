@@ -1,0 +1,1874 @@
+<!--
+  PROTOTYPE (throwaway): Three radically different mobile-first 9:16 layout variants
+  for Caravanserai (Caravan: On the Road / Campsite <-> Station: Courtyard),
+  switchable via ?variant=A|B|C and the floating bottom bar, with Desktop secondary viewport check.
+  Wayfinder ticket #4: Prototype: Mobile-first vertical layout & core screen loop.
+-->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Caravanserai — Mobile Layout Prototype (?variant=A|B|C)</title>
+  <style>
+    :root {
+      --harness-bg: #0f1117;
+      --harness-surface: #181c26;
+      --harness-border: #2c3345;
+      --harness-text: #e6eaf2;
+      --harness-muted: #8b95ad;
+      --harness-accent: #f5b942;
+
+      --sand-dark: #1f1726;
+      --sand-panel: #271e30;
+      --sand-card: #332740;
+      --sand-border: #4b3a5c;
+      --gold: #f6c453;
+      --gold-soft: rgba(246, 196, 83, 0.18);
+      --cream: #fdf4e3;
+      --cream-muted: #c8b9a6;
+      --teal: #58c4b8;
+      --rose: #e88d8d;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: radial-gradient(circle at 50% 0%, #1b2030 0%, var(--harness-bg) 65%);
+      color: var(--harness-text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 14px 16px 88px;
+      gap: 14px;
+    }
+
+    /* ============================================================
+       PROTOTYPE HARNESS CHROME (clearly separate from app UI)
+       ============================================================ */
+    .harness-state-bar {
+      width: 100%;
+      max-width: 1080px;
+      background: var(--harness-surface);
+      border: 1px dashed var(--harness-border);
+      border-radius: 12px;
+      padding: 10px 14px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12px;
+    }
+
+    .harness-badge {
+      background: rgba(245, 185, 66, 0.14);
+      color: var(--harness-accent);
+      border: 1px solid rgba(245, 185, 66, 0.35);
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      font-size: 10px;
+      text-transform: uppercase;
+    }
+
+    .state-items {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      align-items: center;
+      color: var(--harness-muted);
+    }
+
+    .state-items strong {
+      color: var(--harness-text);
+      font-weight: 600;
+    }
+
+    .state-pill {
+      background: #10141d;
+      border: 1px solid var(--harness-border);
+      border-radius: 6px;
+      padding: 3px 8px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+      color: #c5d1eb;
+    }
+
+    /* Stage wrapper */
+    .stage-container {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      flex: 1;
+    }
+
+    .variant-caption {
+      max-width: 720px;
+      text-align: center;
+      font-size: 13px;
+      color: var(--harness-muted);
+      margin-bottom: 12px;
+      line-height: 1.45;
+    }
+
+    .variant-caption strong {
+      color: var(--harness-text);
+    }
+
+    /* ============================================================
+       VIEWPORT FRAME (Mobile 9:16 vs Desktop Secondary Check)
+       ============================================================ */
+    .device-frame {
+      position: relative;
+      background: #120d18;
+      overflow: hidden;
+      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.09);
+      transition: width 0.28s ease, height 0.28s ease, border-radius 0.28s ease;
+    }
+
+    .device-frame.viewport-mobile {
+      width: 390px;
+      height: 760px; /* fits comfortably on laptop screens while preserving ~9:17.5 mobile proportions */
+      border-radius: 40px;
+      border: 8px solid #1d212e;
+    }
+
+    .device-frame.viewport-desktop {
+      width: min(1060px, 94vw);
+      height: 640px;
+      border-radius: 14px;
+      border: 6px solid #1d212e;
+    }
+
+    /* Phone notch indicator */
+    .device-notch {
+      display: none;
+      position: absolute;
+      top: 8px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 96px;
+      height: 22px;
+      background: #0b0d14;
+      border-radius: 999px;
+      z-index: 40;
+      pointer-events: none;
+    }
+
+    .device-frame.viewport-mobile .device-notch {
+      display: block;
+    }
+
+    /* Thumb-reach heatmap overlay (Mobile 9:16 only) */
+    .thumb-overlay {
+      display: none;
+      position: absolute;
+      inset: 0;
+      z-index: 35;
+      pointer-events: none;
+      flex-direction: column;
+    }
+
+    .device-frame.viewport-mobile.show-thumb-zones .thumb-overlay {
+      display: flex;
+    }
+
+    .thumb-zone {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      padding: 8px 12px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      font-family: ui-monospace, monospace;
+    }
+
+    .thumb-zone.hard {
+      height: 32%;
+      background: rgba(239, 68, 68, 0.16);
+      border-bottom: 1px dashed rgba(239, 68, 68, 0.55);
+      color: #fca5a5;
+      align-items: flex-start;
+      padding-top: 38px;
+    }
+
+    .thumb-zone.stretch {
+      height: 33%;
+      background: rgba(245, 158, 11, 0.12);
+      border-bottom: 1px dashed rgba(245, 158, 11, 0.55);
+      color: #fcd34d;
+    }
+
+    .thumb-zone.easy {
+      height: 35%;
+      background: rgba(34, 197, 94, 0.16);
+      color: #86efac;
+      align-items: flex-end;
+      padding-bottom: 12px;
+    }
+
+    /* ============================================================
+       SHARED PIXEL CANVAS & IN-APP ELEMENTS
+       ============================================================ */
+    .app-root {
+      width: 100%;
+      height: 100%;
+      position: relative;
+      color: var(--cream);
+      overflow: hidden;
+      user-select: none;
+    }
+
+    canvas.pixel-scene {
+      display: block;
+      width: 100%;
+      height: 100%;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+    }
+
+    button {
+      font: inherit;
+      cursor: pointer;
+      border: none;
+      background: none;
+      color: inherit;
+    }
+
+    .chip-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      transition: transform 0.1s ease, background 0.15s ease;
+    }
+
+    .chip-btn:active {
+      transform: scale(0.95);
+    }
+
+    .placeholder-tag {
+      font-size: 9px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--cream-muted);
+      opacity: 0.78;
+    }
+
+    /* ============================================================
+       VARIANT A: Full-Bleed Scene + Floating Pills
+       ============================================================ */
+    .variant-a {
+      position: relative;
+      width: 100%;
+      height: 100%;
+    }
+
+    .variant-a .scene-layer {
+      position: absolute;
+      inset: 0;
+    }
+
+    .variant-a .top-float {
+      position: absolute;
+      top: 38px;
+      left: 12px;
+      right: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 10px;
+      background: rgba(22, 16, 32, 0.72);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(253, 244, 227, 0.14);
+      border-radius: 16px;
+      z-index: 10;
+    }
+
+    .viewport-desktop .variant-a .top-float {
+      top: 16px;
+      left: 20px;
+      right: 20px;
+      max-width: 100%;
+    }
+
+    .variant-a .place-meta {
+      text-align: center;
+      flex: 1;
+      min-width: 0;
+    }
+
+    .variant-a .place-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--cream);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .variant-a .place-sub {
+      font-size: 10px;
+      color: var(--cream-muted);
+    }
+
+    .variant-a .countdown-pill {
+      background: rgba(246, 196, 83, 0.16);
+      border: 1px solid rgba(246, 196, 83, 0.35);
+      color: var(--gold);
+      padding: 5px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .variant-a .qr-icon-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.09);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      display: grid;
+      place-items: center;
+      font-size: 14px;
+      flex-shrink: 0;
+    }
+
+    .variant-a .bottom-cluster {
+      position: absolute;
+      left: 12px;
+      right: 12px;
+      bottom: 18px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      z-index: 10;
+    }
+
+    .viewport-desktop .variant-a .bottom-cluster {
+      left: 50%;
+      right: auto;
+      transform: translateX(-50%);
+      width: 480px;
+      bottom: 20px;
+    }
+
+    .variant-a .mode-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .variant-a .segmented-pill {
+      display: inline-flex;
+      padding: 4px;
+      background: rgba(22, 16, 32, 0.84);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(253, 244, 227, 0.16);
+      border-radius: 999px;
+      gap: 4px;
+    }
+
+    .variant-a .seg-tab {
+      padding: 7px 14px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--cream-muted);
+      transition: background 0.15s, color 0.15s;
+    }
+
+    .variant-a .seg-tab.active {
+      background: var(--gold);
+      color: #1f1429;
+    }
+
+    .variant-a .subscene-chip {
+      padding: 7px 11px;
+      border-radius: 999px;
+      background: rgba(39, 30, 48, 0.86);
+      border: 1px solid rgba(246, 196, 83, 0.35);
+      color: var(--gold);
+      font-size: 11px;
+      font-weight: 600;
+    }
+
+    .variant-a .action-dock {
+      width: 100%;
+      padding: 10px 8px 8px;
+      background: rgba(22, 16, 32, 0.84);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(253, 244, 227, 0.15);
+      border-radius: 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .variant-a .dock-buttons {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 4px;
+    }
+
+    .variant-a .dock-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      padding: 6px 2px;
+      border-radius: 14px;
+      transition: background 0.15s, transform 0.1s;
+    }
+
+    .variant-a .dock-btn:hover {
+      background: rgba(255, 255, 255, 0.08);
+    }
+
+    .variant-a .dock-btn:active {
+      transform: scale(0.93);
+    }
+
+    .variant-a .dock-circle {
+      width: 42px;
+      height: 42px;
+      border-radius: 50%;
+      background: rgba(253, 244, 227, 0.1);
+      border: 1px solid rgba(253, 244, 227, 0.18);
+      display: grid;
+      place-items: center;
+      font-size: 18px;
+    }
+
+    .variant-a .dock-label {
+      font-size: 10px;
+      color: var(--cream);
+      font-weight: 500;
+    }
+
+    /* ============================================================
+       VARIANT B: Split Stage + Tactile Control Deck (Zero HUD Overlap)
+       ============================================================ */
+    .variant-b {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+      background: var(--sand-dark);
+    }
+
+    .viewport-desktop .variant-b {
+      flex-direction: row;
+    }
+
+    .variant-b .stage-column {
+      display: flex;
+      flex-direction: column;
+      flex: 0 0 60%;
+      min-height: 0;
+    }
+
+    .viewport-desktop .variant-b .stage-column {
+      flex: 1 1 66%;
+      height: 100%;
+    }
+
+    .variant-b .solid-top-bar {
+      padding: 36px 14px 10px;
+      background: #181120;
+      border-bottom: 1px solid var(--sand-border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .viewport-desktop .variant-b .solid-top-bar {
+      padding: 12px 18px;
+    }
+
+    .variant-b .countdown-solid {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: #281e36;
+      border: 1px solid var(--sand-border);
+      padding: 5px 10px;
+      border-radius: 8px;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--gold);
+    }
+
+    .variant-b .qr-solid {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      background: #281e36;
+      border: 1px solid var(--sand-border);
+      padding: 5px 10px;
+      border-radius: 8px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--cream);
+    }
+
+    .variant-b .framed-canvas-wrap {
+      flex: 1;
+      position: relative;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    .variant-b .deck-column {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      background: var(--sand-panel);
+      border-top: 2px solid var(--sand-border);
+      min-height: 0;
+    }
+
+    .viewport-desktop .variant-b .deck-column {
+      flex: 0 0 340px;
+      border-top: none;
+      border-left: 2px solid var(--sand-border);
+    }
+
+    .variant-b .signpost-tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      background: #1b1424;
+      border-bottom: 1px solid var(--sand-border);
+    }
+
+    .variant-b .signpost-tab {
+      padding: 11px 6px;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--cream-muted);
+      border-bottom: 3px solid transparent;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+      transition: background 0.15s, color 0.15s;
+    }
+
+    .variant-b .signpost-tab.active {
+      color: var(--gold);
+      background: var(--sand-panel);
+      border-bottom-color: var(--gold);
+    }
+
+    .variant-b .signpost-sub {
+      font-size: 9px;
+      font-weight: 500;
+      opacity: 0.72;
+    }
+
+    .variant-b .deck-body {
+      flex: 1;
+      padding: 12px 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      overflow-y: auto;
+    }
+
+    .variant-b .presence-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 7px 10px;
+      background: rgba(18, 13, 24, 0.55);
+      border: 1px solid rgba(253, 244, 227, 0.08);
+      border-radius: 10px;
+      font-size: 11px;
+      color: var(--cream-muted);
+    }
+
+    .variant-b .presence-dots {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      color: var(--cream);
+      font-weight: 600;
+    }
+
+    .variant-b .dot-live {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--teal);
+      box-shadow: 0 0 6px var(--teal);
+    }
+
+    .variant-b .action-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+      flex: 1;
+    }
+
+    .variant-b .action-tile {
+      background: var(--sand-card);
+      border: 1px solid var(--sand-border);
+      border-radius: 12px;
+      padding: 10px 10px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      text-align: left;
+      transition: transform 0.1s, border-color 0.15s, background 0.15s;
+    }
+
+    .variant-b .action-tile:hover {
+      border-color: rgba(246, 196, 83, 0.55);
+      background: #3d2f4d;
+    }
+
+    .variant-b .action-tile:active {
+      transform: scale(0.96);
+    }
+
+    .variant-b .tile-icon {
+      font-size: 20px;
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      background: rgba(18, 13, 24, 0.5);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+
+    .variant-b .tile-text {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .variant-b .tile-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--cream);
+    }
+
+    .variant-b .tile-sub {
+      font-size: 10px;
+      color: var(--cream-muted);
+    }
+
+    /* ============================================================
+       VARIANT C: Thumb-Arc One-Handed + Destination Compass
+       ============================================================ */
+    .variant-c {
+      position: relative;
+      width: 100%;
+      height: 100%;
+    }
+
+    .variant-c .scene-layer {
+      position: absolute;
+      inset: 0;
+    }
+
+    .variant-c .corner-top-left {
+      position: absolute;
+      top: 40px;
+      left: 14px;
+      z-index: 10;
+    }
+
+    .variant-c .corner-top-right {
+      position: absolute;
+      top: 40px;
+      right: 14px;
+      z-index: 10;
+    }
+
+    .viewport-desktop .variant-c .corner-top-left,
+    .viewport-desktop .variant-c .corner-top-right {
+      top: 18px;
+    }
+
+    .variant-c .minimal-chip {
+      background: rgba(18, 13, 26, 0.62);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(253, 244, 227, 0.16);
+      color: var(--cream);
+      padding: 7px 11px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .variant-c .thumb-arc-bar {
+      position: absolute;
+      left: 12px;
+      right: 12px;
+      bottom: 20px;
+      display: flex;
+      align-items: flex-end;
+      gap: 10px;
+      z-index: 15;
+    }
+
+    .viewport-desktop .variant-c .thumb-arc-bar {
+      left: 50%;
+      right: auto;
+      transform: translateX(-50%);
+      width: 620px;
+      bottom: 22px;
+    }
+
+    .variant-c .verb-rail-wrap {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .variant-c .here-micro-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--cream);
+      text-shadow: 0 1px 6px rgba(0, 0, 0, 0.85);
+      padding-left: 4px;
+    }
+
+    .variant-c .verb-rail {
+      display: flex;
+      gap: 7px;
+      overflow-x: auto;
+      padding: 6px;
+      background: rgba(20, 14, 30, 0.78);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(253, 244, 227, 0.14);
+      border-radius: 18px;
+      scrollbar-width: none;
+    }
+
+    .variant-c .verb-rail::-webkit-scrollbar {
+      display: none;
+    }
+
+    .variant-c .verb-pill {
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 9px 12px;
+      border-radius: 12px;
+      background: rgba(253, 244, 227, 0.09);
+      border: 1px solid rgba(253, 244, 227, 0.12);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--cream);
+      white-space: nowrap;
+      transition: background 0.15s, transform 0.1s;
+    }
+
+    .variant-c .verb-pill:hover {
+      background: rgba(246, 196, 83, 0.2);
+    }
+
+    .variant-c .verb-pill:active {
+      transform: scale(0.95);
+    }
+
+    /* Prominent Right-Thumb Destination Compass */
+    .variant-c .compass-btn {
+      width: 66px;
+      height: 66px;
+      border-radius: 22px;
+      background: linear-gradient(145deg, #f6c453, #d98e2b);
+      color: #21142b;
+      box-shadow: 0 10px 26px rgba(246, 196, 83, 0.35), 0 0 0 2px rgba(253, 244, 227, 0.25);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      flex-shrink: 0;
+      transition: transform 0.14s ease;
+    }
+
+    .variant-c .compass-btn:active {
+      transform: scale(0.93);
+    }
+
+    .variant-c .compass-icon {
+      font-size: 22px;
+      line-height: 1;
+    }
+
+    .variant-c .compass-label {
+      font-size: 9px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    /* Destination Compass Popover Sheet */
+    .variant-c .compass-sheet {
+      position: absolute;
+      right: 12px;
+      bottom: 98px;
+      width: 258px;
+      background: rgba(24, 17, 36, 0.96);
+      backdrop-filter: blur(14px);
+      border: 1px solid rgba(246, 196, 83, 0.38);
+      border-radius: 20px;
+      padding: 12px;
+      z-index: 25;
+      box-shadow: 0 18px 42px rgba(0, 0, 0, 0.65);
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .viewport-desktop .variant-c .compass-sheet {
+      right: calc(50% - 310px);
+      bottom: 100px;
+    }
+
+    .variant-c .compass-sheet.open {
+      display: flex;
+    }
+
+    .variant-c .sheet-heading {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--gold);
+      padding: 0 4px 2px;
+    }
+
+    .variant-c .dest-option {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px;
+      border-radius: 13px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid transparent;
+      text-align: left;
+      transition: background 0.15s, border-color 0.15s;
+    }
+
+    .variant-c .dest-option:hover {
+      background: rgba(255, 255, 255, 0.1);
+    }
+
+    .variant-c .dest-option.active {
+      background: rgba(246, 196, 83, 0.16);
+      border-color: var(--gold);
+    }
+
+    .variant-c .dest-emoji {
+      font-size: 20px;
+      width: 32px;
+      text-align: center;
+    }
+
+    .variant-c .dest-info {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .variant-c .dest-name {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--cream);
+    }
+
+    .variant-c .dest-desc {
+      font-size: 10px;
+      color: var(--cream-muted);
+    }
+
+    /* ============================================================
+       MOCK QR INVITE MODAL (shared across variants)
+       ============================================================ */
+    .qr-backdrop {
+      position: absolute;
+      inset: 0;
+      background: rgba(10, 7, 16, 0.72);
+      backdrop-filter: blur(5px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      z-index: 30;
+    }
+
+    .qr-backdrop.open {
+      display: flex;
+    }
+
+    .qr-card {
+      width: 100%;
+      max-width: 310px;
+      background: #241b30;
+      border: 1px solid rgba(246, 196, 83, 0.35);
+      border-radius: 22px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+      text-align: center;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+    }
+
+    .qr-card h3 {
+      font-size: 15px;
+      color: var(--cream);
+    }
+
+    .qr-card p {
+      font-size: 12px;
+      color: var(--cream-muted);
+      line-height: 1.4;
+    }
+
+    .qr-box {
+      background: #fdf4e3;
+      padding: 12px;
+      border-radius: 14px;
+    }
+
+    .qr-actions {
+      display: flex;
+      gap: 8px;
+      width: 100%;
+    }
+
+    .qr-primary {
+      flex: 1;
+      background: var(--gold);
+      color: #1f1429;
+      font-weight: 700;
+      font-size: 12px;
+      padding: 10px;
+      border-radius: 12px;
+    }
+
+    .qr-secondary {
+      background: rgba(255, 255, 255, 0.1);
+      color: var(--cream);
+      font-weight: 600;
+      font-size: 12px;
+      padding: 10px 14px;
+      border-radius: 12px;
+    }
+
+    /* ============================================================
+       FLOATING PROTOTYPE SWITCHER (per prototype/UI.md)
+       ============================================================ */
+    .prototype-switcher {
+      position: fixed;
+      bottom: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 100;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: #111520;
+      border: 1px solid #39445e;
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(245, 185, 66, 0.15);
+      padding: 7px 10px;
+      border-radius: 999px;
+      max-width: 96vw;
+    }
+
+    .switcher-arrow {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      background: #1f2638;
+      color: #e6eaf2;
+      display: grid;
+      place-items: center;
+      font-size: 14px;
+      font-weight: 700;
+    }
+
+    .switcher-arrow:hover {
+      background: #2f3a54;
+    }
+
+    .switcher-label {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--harness-accent);
+      padding: 0 6px;
+      white-space: nowrap;
+    }
+
+    .switcher-divider {
+      width: 1px;
+      height: 20px;
+      background: #2f374b;
+      margin: 0 2px;
+    }
+
+    .harness-toggle {
+      padding: 6px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: #1c2233;
+      color: #c5d1eb;
+      border: 1px solid #2e374e;
+      white-space: nowrap;
+    }
+
+    .harness-toggle.active {
+      background: rgba(88, 196, 184, 0.18);
+      border-color: var(--teal);
+      color: #8ceee3;
+    }
+
+    /* Cozy toast inside app */
+    .in-app-toast {
+      position: absolute;
+      top: 92px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(20, 14, 28, 0.88);
+      border: 1px solid rgba(246, 196, 83, 0.45);
+      color: var(--cream);
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      z-index: 28;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+      white-space: nowrap;
+    }
+
+    .in-app-toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(4px);
+    }
+  </style>
+</head>
+<body>
+  <!-- PROTOTYPE HARNESS: Live state readout -->
+  <div class="harness-state-bar">
+    <div style="display:flex;align-items:center;gap:10px;">
+      <span class="harness-badge">Prototype Harness</span>
+      <span style="color:#8b95ad;">Ticket #4 · Use <kbd>←</kbd> <kbd>→</kbd> or bottom pill to switch variants</span>
+    </div>
+    <div class="state-items">
+      <span>Place: <strong id="state-place">Caravan · On the Road</strong></span>
+      <span>Lighting: <strong id="state-phase">Twilight (Maghrib)</strong></span>
+      <span>Last Verb: <span class="state-pill" id="state-action">none yet</span></span>
+      <span>QR: <span class="state-pill" id="state-qr">closed</span></span>
+    </div>
+  </div>
+
+  <div class="stage-container">
+    <div class="variant-caption" id="variant-caption"></div>
+
+    <div class="device-frame viewport-mobile" id="device-frame">
+      <div class="device-notch"></div>
+      <div class="app-root" id="app-root"></div>
+
+      <!-- Thumb-zone heatmap overlay (Mobile 9:16 only) -->
+      <div class="thumb-overlay" aria-hidden="true">
+        <div class="thumb-zone hard">Hard Reach (Top 32%)</div>
+        <div class="thumb-zone stretch">Stretch Zone (Mid 33%)</div>
+        <div class="thumb-zone easy">Natural Thumb Zone (Bottom 35%)</div>
+      </div>
+
+      <!-- Shared Mock QR Invite Modal -->
+      <div class="qr-backdrop" id="qr-backdrop">
+        <div class="qr-card">
+          <h3>Invite to Crescent Caravan</h3>
+          <p>Scan to join our private Caravan (5 / 12 travelers). Zero account wall — arrive right on the dunes.</p>
+          <div class="qr-box">
+            <svg width="136" height="136" viewBox="0 0 21 21" shape-rendering="crispEdges" aria-label="Mock QR Code">
+              <rect width="21" height="21" fill="#fdf4e3"/>
+              <!-- Finder patterns -->
+              <path fill="#1f1429" d="M1 1h7v7h-7zM2 2v5h5v-5zM3 3h3v3h-3zM13 1h7v7h-7zM14 2v5h5v-5zM15 3h3v3h-3zM1 13h7v7h-7zM2 14v5h5v-5zM3 15h3v3h-3z"/>
+              <!-- Mock data modules -->
+              <path fill="#1f1429" d="M9 1h2v1h-2zM10 3h1v2h-1zM9 6h3v1h-3zM1 9h2v1h-2zM4 9h3v2h-3zM9 9h3v3h-3zM13 9h2v1h-2zM17 9h3v2h-3zM9 13h1v3h-1zM11 14h2v2h-2zM14 13h3v1h-3zM18 13h2v3h-2zM13 16h2v4h-2zM16 17h4v3h-4zM9 18h3v2h-3z"/>
+            </svg>
+          </div>
+          <div class="qr-actions">
+            <button class="qr-primary" id="qr-copy-btn">Copy Invite Link</button>
+            <button class="qr-secondary" id="qr-close-btn">Done</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- FLOATING PROTOTYPE SWITCHER (per prototype/UI.md) -->
+  <div class="prototype-switcher" role="region" aria-label="Prototype Variant Switcher">
+    <button class="switcher-arrow" id="prev-variant" title="Previous variant (←)">←</button>
+    <span class="switcher-label" id="switcher-label">A — Full-Bleed + Floating Pills</span>
+    <button class="switcher-arrow" id="next-variant" title="Next variant (→)">→</button>
+    <div class="switcher-divider"></div>
+    <button class="harness-toggle active" id="toggle-viewport">📱 Mobile 9:16</button>
+    <button class="harness-toggle" id="toggle-thumb">👍 Thumb Zones</button>
+  </div>
+
+  <script>
+    /* ============================================================
+       PROTOTYPE STATE (in-memory only, zero persistence)
+       ============================================================ */
+    const VARIANTS = [
+      {
+        key: 'A',
+        name: 'A — Full-Bleed + Floating Pills',
+        caption: '<strong>Variant A (Full-Bleed Scene + Floating Pills):</strong> 100% atmospheric 2D pixel world behind translucent glass HUD. Caravan ↔ Station segmented pill sits right above the bottom dock inside the natural thumb zone.'
+      },
+      {
+        key: 'B',
+        name: 'B — Split Stage + Control Deck',
+        caption: '<strong>Variant B (Split Stage + Tactile Control Deck):</strong> Zero HUD overlapping the pixel art. A 3-stop signpost bar (On the Road · Campsite · Station) sits at the seam above a solid sandstone action deck.'
+      },
+      {
+        key: 'C',
+        name: 'C — Thumb-Arc + Destination Compass',
+        caption: '<strong>Variant C (One-Handed Thumb-Arc + Destination Compass):</strong> ~85% unobstructed sky & dunes. Minimal corner chips up top; horizontally scrollable verb rail + glowing bottom-right Destination Compass for 10-second check-ins.'
+      }
+    ];
+
+    const PLACES = {
+      road: {
+        id: 'road',
+        mode: 'caravan',
+        shortLabel: 'On the Road',
+        title: 'Crescent Caravan · On the Road',
+        sub: '5 travelers moving forward',
+        icon: '🐪',
+        desc: 'Side-scrolling dunes · always moving forward',
+        people: 'Amina, Tariq, Yusuf, Hana, You'
+      },
+      campsite: {
+        id: 'campsite',
+        mode: 'caravan',
+        shortLabel: 'Campsite',
+        title: 'Crescent Caravan · Campsite',
+        sub: 'Welcome Kettle warm · 5 here',
+        icon: '🔥',
+        desc: 'Gather by the fire & Welcome Kettle',
+        people: 'Amina, Tariq, Yusuf, Hana, You'
+      },
+      station: {
+        id: 'station',
+        mode: 'station',
+        shortLabel: 'Station',
+        title: 'Toronto Station · Courtyard 2',
+        sub: '14 / 24 regional travelers',
+        icon: '🏮',
+        desc: 'Regional public hub · Dua Lantern wall',
+        people: '14 travelers from your region'
+      }
+    };
+
+    const PHASES = [
+      {
+        id: 'maghrib',
+        label: 'Twilight (Maghrib)',
+        countdown: '🌙 Maghrib 18m',
+        skyTop: '#1d1433',
+        skyMid: '#4c2659',
+        skyBot: '#c96548',
+        duneFar: '#592e4e',
+        duneMid: '#3c1f3c',
+        duneNear: '#26142b',
+        starsAlpha: 0.75
+      },
+      {
+        id: 'suhoor',
+        label: 'Night (Suhoor)',
+        countdown: '✨ Fajr 42m',
+        skyTop: '#0a0f24',
+        skyMid: '#152247',
+        skyBot: '#293e6b',
+        duneFar: '#1f2c4a',
+        duneMid: '#162038',
+        duneNear: '#0e1526',
+        starsAlpha: 1.0
+      },
+      {
+        id: 'afternoon',
+        label: 'Golden Dusk',
+        countdown: '☀️ Maghrib 3h 12m',
+        skyTop: '#2c3d63',
+        skyMid: '#7d5265',
+        skyBot: '#e39a54',
+        duneFar: '#8c5349',
+        duneMid: '#633738',
+        duneNear: '#402229',
+        starsAlpha: 0.2
+      }
+    ];
+
+    // Clearly placeholder verbs (real micro-interaction set is decided in ticket #5)
+    const PLACEHOLDER_VERBS = [
+      { id: 'wave', icon: '👋', label: 'Wave', sub: 'Placeholder verb', bubble: 'Salam!' },
+      { id: 'tea', icon: '🫖', label: 'Pour Tea', sub: 'Placeholder verb', bubble: '🫖 Tea!' },
+      { id: 'lantern', icon: '🏮', label: 'Dua Lantern', sub: 'Placeholder verb', bubble: '🏮 Ameen' },
+      { id: 'sit', icon: '🕌', label: 'Sit Together', sub: 'Placeholder verb', bubble: '✨ Sitting' },
+      { id: 'howdah', icon: '🛌', label: 'Howdah', sub: 'Rest / Exempt', bubble: '💤 Resting' },
+      { id: 'kettle', icon: '✨', label: 'Leave Gift', sub: 'Welcome Kettle', bubble: '🎁 Dates' }
+    ];
+
+    const state = {
+      variant: 'A',
+      place: 'road',       // 'road' | 'campsite' | 'station'
+      lastCaravanPlace: 'road',
+      phaseIndex: 0,
+      viewport: 'mobile',  // 'mobile' | 'desktop'
+      showThumbZones: false,
+      qrOpen: false,
+      compassOpen: false,
+      lastAction: 'none yet',
+      activeBubble: null,  // { text, expiresAt }
+      toastTimer: null
+    };
+
+    // Read initial ?variant= from URL
+    function initVariantFromURL() {
+      const params = new URLSearchParams(window.location.search);
+      const v = (params.get('variant') || 'A').toUpperCase();
+      if (VARIANTS.some(x => x.key === v)) {
+        state.variant = v;
+      }
+    }
+
+    function syncURL() {
+      const url = new URL(window.location.href);
+      url.searchParams.set('variant', state.variant);
+      try {
+        window.history.replaceState({}, '', url.toString());
+      } catch (_) {
+        // file:// in some browsers restricts replaceState; ignore gracefully
+      }
+    }
+
+    /* ============================================================
+       COZY 2D PIXEL-ART CANVAS RENDERER
+       ============================================================ */
+    let animTime = 0;
+    const STARS = Array.from({ length: 28 }, (_, i) => ({
+      x: (i * 37 + 11) % 100,
+      y: (i * 23 + 5) % 44,
+      phase: i * 0.7
+    }));
+
+    function drawPixelScene(canvas) {
+      if (!canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
+
+      // Low-res pixel grid scaled cleanly for authentic 2D pixel art feel
+      const pixelScale = 3;
+      const w = Math.max(110, Math.floor(rect.width / pixelScale));
+      const h = Math.max(120, Math.floor(rect.height / pixelScale));
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+
+      const ctx = canvas.getContext('2d');
+      ctx.imageSmoothingEnabled = false;
+      const phase = PHASES[state.phaseIndex];
+
+      // Sky gradient bands (pixel-stepped)
+      const bands = 10;
+      for (let i = 0; i < bands; i++) {
+        const t = i / (bands - 1);
+        ctx.fillStyle = t < 0.5
+          ? lerpColor(phase.skyTop, phase.skyMid, t * 2)
+          : lerpColor(phase.skyMid, phase.skyBot, (t - 0.5) * 2);
+        const y0 = Math.floor((h * 0.72) * (i / bands));
+        const y1 = Math.ceil((h * 0.72) * ((i + 1) / bands));
+        ctx.fillRect(0, y0, w, y1 - y0 + 1);
+      }
+
+      // Twinkling pixel stars
+      STARS.forEach(s => {
+        const twinkle = 0.45 + 0.55 * Math.sin(animTime * 2.2 + s.phase);
+        ctx.fillStyle = `rgba(255, 246, 214, ${phase.starsAlpha * twinkle})`;
+        ctx.fillRect(Math.floor((s.x / 100) * w), Math.floor((s.y / 100) * h), 1, 1);
+      });
+
+      // Crescent moon
+      const moonX = Math.floor(w * 0.78);
+      const moonY = Math.floor(h * 0.22);
+      ctx.fillStyle = '#fde6a2';
+      ctx.fillRect(moonX, moonY, 7, 7);
+      ctx.fillStyle = phase.skyTop;
+      ctx.fillRect(moonX + 2, moonY - 1, 6, 6);
+
+      if (state.place === 'road') {
+        drawOnTheRoad(ctx, w, h, phase);
+      } else if (state.place === 'campsite') {
+        drawCampsite(ctx, w, h, phase);
+      } else {
+        drawStationCourtyard(ctx, w, h, phase);
+      }
+    }
+
+    function drawDuneWave(ctx, w, h, baseY, amp, freq, scroll, color) {
+      ctx.fillStyle = color;
+      for (let x = 0; x < w; x++) {
+        const y = Math.floor(baseY + Math.sin((x + scroll) * freq) * amp);
+        ctx.fillRect(x, y, 1, h - y);
+      }
+    }
+
+    function drawAvatar(ctx, x, y, robeColor, scarfColor, bob, isPlayer) {
+      const yy = Math.floor(y + bob);
+      // Shadow
+      ctx.fillStyle = 'rgba(0,0,0,0.32)';
+      ctx.fillRect(x - 1, Math.floor(y) + 8, 6, 2);
+      // Body / robe
+      ctx.fillStyle = robeColor;
+      ctx.fillRect(x, yy + 3, 4, 5);
+      // Head
+      ctx.fillStyle = '#f2c9a0';
+      ctx.fillRect(x + 1, yy, 2, 3);
+      // Headscarf / cap
+      ctx.fillStyle = scarfColor;
+      ctx.fillRect(x, yy - 1, 4, 2);
+      // Lantern glow for player
+      if (isPlayer) {
+        ctx.fillStyle = '#f6c453';
+        ctx.fillRect(x + 4, yy + 4, 2, 2);
+        drawBubbleIfActive(ctx, x + 2, yy - 5);
+      }
+    }
+
+    function drawBubbleIfActive(ctx, cx, cy) {
+      if (!state.activeBubble || Date.now() > state.activeBubble.expiresAt) return;
+      const text = state.activeBubble.text;
+      const bw = Math.max(24, text.length * 4 + 6);
+      const bx = Math.max(2, Math.min(ctx.canvas.width - bw - 2, cx - Math.floor(bw / 2)));
+      const by = Math.max(4, cy - 10);
+      ctx.fillStyle = '#fdf4e3';
+      ctx.fillRect(bx, by, bw, 9);
+      ctx.fillStyle = '#1f1429';
+      ctx.fillRect(cx, by + 9, 2, 2);
+      ctx.font = 'bold 6px monospace';
+      ctx.fillStyle = '#1f1429';
+      ctx.fillText(text, bx + 3, by + 7);
+    }
+
+    function drawOnTheRoad(ctx, w, h, phase) {
+      const scrollFar = animTime * 4;
+      const scrollMid = animTime * 9;
+      const scrollNear = animTime * 15;
+
+      drawDuneWave(ctx, w, h, h * 0.56, 6, 0.055, scrollFar, phase.duneFar);
+      drawDuneWave(ctx, w, h, h * 0.64, 5, 0.075, scrollMid, phase.duneMid);
+      drawDuneWave(ctx, w, h, h * 0.72, 3, 0.09, scrollNear, phase.duneNear);
+
+      const groundY = Math.floor(h * 0.64);
+      // Camel + glowing Howdah moving smoothly forward
+      const camelX = Math.floor(w * 0.24);
+      const camelBob = Math.sin(animTime * 4.5) > 0 ? 0 : 1;
+      ctx.fillStyle = '#6e493a';
+      ctx.fillRect(camelX, groundY - 4 + camelBob, 14, 7); // body
+      ctx.fillRect(camelX + 13, groundY - 8 + camelBob, 3, 6); // neck
+      ctx.fillRect(camelX + 14, groundY - 9 + camelBob, 4, 2); // head
+      // Legs animated
+      const legShift = Math.sin(animTime * 6) > 0 ? 1 : 0;
+      ctx.fillRect(camelX + 2 + legShift, groundY + 3, 2, 5);
+      ctx.fillRect(camelX + 10 - legShift, groundY + 3, 2, 5);
+      // Howdah canopy (warm resting tent on camel)
+      ctx.fillStyle = '#b84b4b';
+      ctx.fillRect(camelX + 2, groundY - 11 + camelBob, 10, 7);
+      ctx.fillStyle = '#f6c453';
+      ctx.fillRect(camelX + 4, groundY - 9 + camelBob, 6, 3); // warm window
+
+      // Caravan travelers walking forward
+      const walkers = [
+        { x: Math.floor(w * 0.48), robe: '#58c4b8', scarf: '#fdf4e3', phase: 0, player: true },
+        { x: Math.floor(w * 0.62), robe: '#d97b66', scarf: '#f6c453', phase: 1.4, player: false },
+        { x: Math.floor(w * 0.74), robe: '#8e7cc3', scarf: '#fdf4e3', phase: 2.6, player: false },
+        { x: Math.floor(w * 0.14), robe: '#e3a857', scarf: '#3c1f3c', phase: 3.5, player: false }
+      ];
+      walkers.forEach(p => {
+        const bob = Math.sin(animTime * 6 + p.phase) > 0 ? 0 : 1;
+        drawAvatar(ctx, p.x, groundY, p.robe, p.scarf, bob, p.player);
+      });
+    }
+
+    function drawCampsite(ctx, w, h, phase) {
+      drawDuneWave(ctx, w, h, h * 0.52, 5, 0.05, 12, phase.duneFar);
+      drawDuneWave(ctx, w, h, h * 0.62, 3, 0.06, 25, phase.duneMid);
+      ctx.fillStyle = phase.duneNear;
+      ctx.fillRect(0, Math.floor(h * 0.64), w, h);
+
+      const cy = Math.floor(h * 0.66);
+      // Woven tents
+      ctx.fillStyle = '#7c3f4c';
+      for (let i = 0; i < 14; i++) {
+        ctx.fillRect(Math.floor(w * 0.16) - i, cy - 12 + i, i * 2 + 2, 1);
+      }
+      ctx.fillStyle = '#2d1826';
+      ctx.fillRect(Math.floor(w * 0.16) - 2, cy - 4, 5, 6);
+
+      ctx.fillStyle = '#4e5b7c';
+      for (let i = 0; i < 12; i++) {
+        ctx.fillRect(Math.floor(w * 0.80) - i, cy - 10 + i, i * 2 + 2, 1);
+      }
+
+      // Warm campfire glow
+      const fx = Math.floor(w * 0.5);
+      const fy = cy + 2;
+      const flicker = Math.sin(animTime * 11) * 1.5;
+      ctx.fillStyle = 'rgba(246, 196, 83, 0.14)';
+      ctx.fillRect(fx - 18, fy - 12, 36, 22);
+      ctx.fillStyle = 'rgba(246, 150, 60, 0.25)';
+      ctx.fillRect(fx - 10, fy - 7, 20, 14);
+      // Logs & flame
+      ctx.fillStyle = '#4d2b1f';
+      ctx.fillRect(fx - 4, fy + 2, 8, 2);
+      ctx.fillStyle = '#f26a2e';
+      ctx.fillRect(fx - 3, fy - 2, 6, 4);
+      ctx.fillStyle = '#f6c453';
+      ctx.fillRect(fx - 2, fy - 4 - (flicker > 0 ? 1 : 0), 4, 4);
+
+      // Welcome Kettle next to fire with rising steam pixels
+      ctx.fillStyle = '#d4af37';
+      ctx.fillRect(fx + 7, fy, 4, 3);
+      ctx.fillStyle = 'rgba(253, 244, 227, 0.6)';
+      const steamY = fy - 3 - Math.floor((animTime * 5) % 6);
+      ctx.fillRect(fx + 8, steamY, 1, 2);
+
+      // Seated travelers around the fire
+      drawAvatar(ctx, fx - 16, fy - 2, '#58c4b8', '#fdf4e3', 0, true);
+      drawAvatar(ctx, fx + 14, fy - 2, '#d97b66', '#f6c453', 0, false);
+      drawAvatar(ctx, fx - 10, fy - 9, '#8e7cc3', '#fdf4e3', 0, false);
+      drawAvatar(ctx, fx + 8, fy - 9, '#e3a857', '#fdf4e3', 0, false);
+    }
+
+    function drawStationCourtyard(ctx, w, h, phase) {
+      // Courtyard sandstone walls & arches
+      const wallTop = Math.floor(h * 0.42);
+      ctx.fillStyle = '#4a3548';
+      ctx.fillRect(0, wallTop, w, Math.floor(h * 0.24));
+
+      // Arches
+      const archCount = 4;
+      const archW = Math.floor(w / archCount);
+      for (let i = 0; i < archCount; i++) {
+        const ax = i * archW + 4;
+        ctx.fillStyle = '#25192b';
+        ctx.fillRect(ax, wallTop + 8, archW - 8, Math.floor(h * 0.16));
+        ctx.fillStyle = '#63485e';
+        ctx.fillRect(ax - 1, wallTop + 6, archW - 6, 2);
+      }
+
+      // Glowing Dua Lanterns hanging along the wall
+      for (let i = 0; i < 6; i++) {
+        const lx = Math.floor((w / 6) * i + (w / 12));
+        const sway = Math.round(Math.sin(animTime * 2 + i) * 1);
+        ctx.fillStyle = '#2c1e33';
+        ctx.fillRect(lx, wallTop + 2, 1, 6);
+        ctx.fillStyle = 'rgba(246, 196, 83, 0.24)';
+        ctx.fillRect(lx - 3 + sway, wallTop + 6, 7, 7);
+        ctx.fillStyle = i % 2 === 0 ? '#f6c453' : '#f29c50';
+        ctx.fillRect(lx - 1 + sway, wallTop + 8, 3, 4);
+      }
+
+      // Courtyard tiled floor
+      const floorY = Math.floor(h * 0.62);
+      ctx.fillStyle = '#312338';
+      ctx.fillRect(0, floorY, w, h - floorY);
+      ctx.fillStyle = '#3b2b42';
+      for (let y = floorY; y < h; y += 8) {
+        for (let x = (y % 16 === 0 ? 0 : 8); x < w; x += 16) {
+          ctx.fillRect(x, y, 8, 4);
+        }
+      }
+
+      // Central tiled fountain
+      const fx = Math.floor(w * 0.5);
+      const fy = floorY + 12;
+      ctx.fillStyle = '#6e5773';
+      ctx.fillRect(fx - 14, fy, 28, 10);
+      ctx.fillStyle = '#479ca6';
+      ctx.fillRect(fx - 12, fy + 2, 24, 6);
+      // Shimmering water pixels
+      const shimmer = Math.floor((animTime * 4) % 4);
+      ctx.fillStyle = '#9be8e8';
+      ctx.fillRect(fx - 8 + shimmer * 3, fy + 4, 3, 1);
+      ctx.fillRect(fx - 1, fy - 4 - (shimmer % 2), 2, 6);
+
+      // Regional travelers mingling in the Courtyard
+      const crowd = [
+        { x: fx - 24, y: fy - 2, r: '#58c4b8', s: '#fdf4e3', p: true },
+        { x: fx + 20, y: fy - 1, r: '#e3a857', s: '#fdf4e3', p: false },
+        { x: Math.floor(w * 0.16), y: floorY + 2, r: '#d97b66', s: '#f6c453', p: false },
+        { x: Math.floor(w * 0.80), y: floorY + 4, r: '#8e7cc3', s: '#fdf4e3', p: false },
+        { x: Math.floor(w * 0.34), y: floorY - 2, r: '#67a36f', s: '#fdf4e3', p: false },
+        { x: Math.floor(w * 0.66), y: floorY - 3, r: '#c96f95', s: '#f6c453', p: false }
+      ];
+      crowd.forEach((c, idx) => {
+        const bob = Math.sin(animTime * 2.5 + idx) > 0.6 ? -1 : 0;
+        drawAvatar(ctx, c.x, c.y, c.r, c.s, bob, c.p);
+      });
+    }
+
+    function lerpColor(hexA, hexB, t) {
+      const a = parseInt(hexA.slice(1), 16);
+      const b = parseInt(hexB.slice(1), 16);
+      const ar = (a >> 16) & 255, ag = (a >> 8) & 255, ab = a & 255;
+      const br = (b >> 16) & 255, bg = (b >> 8) & 255, bb = b & 255;
+      const rr = Math.round(ar + (br - ar) * t);
+      const rg = Math.round(ag + (bg - ag) * t);
+      const rb = Math.round(ab + (bb - ab) * t);
+      return `rgb(${rr},${rg},${rb})`;
+    }
+
+    /* ============================================================
+       ACTIONS & INTERACTIONS
+       ============================================================ */
+    function setPlace(placeId) {
+      state.place = placeId;
+      if (placeId === 'road' || placeId === 'campsite') {
+        state.lastCaravanPlace = placeId;
+      }
+      state.compassOpen = false;
+      render();
+      showToast(`Arrived: ${PLACES[placeId].title}`);
+    }
+
+    function cyclePhase() {
+      state.phaseIndex = (state.phaseIndex + 1) % PHASES.length;
+      render();
+      showToast(`Lighting: ${PHASES[state.phaseIndex].label}`);
+    }
+
+    function triggerVerb(verb) {
+      state.lastAction = `${verb.label} (${PLACES[state.place].shortLabel})`;
+      state.activeBubble = { text: verb.bubble, expiresAt: Date.now() + 2600 };
+      updateHarnessReadout();
+      showToast(`${verb.icon} ${verb.label} — placeholder verb`);
+    }
+
+    function toggleQR(open) {
+      state.qrOpen = open;
+      document.getElementById('qr-backdrop').classList.toggle('open', open);
+      updateHarnessReadout();
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById('in-app-toast');
+      if (!el) return;
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(state.toastTimer);
+      state.toastTimer = setTimeout(() => el.classList.remove('show'), 2100);
+    }
+
+    /* ============================================================
+       RENDERING THE 3 RADICALLY DIFFERENT VARIANTS
+       ============================================================ */
+    function renderVariantA(place, phase) {
+      const inCaravan = place.mode === 'caravan';
+      const subToggleLabel = state.place === 'road' ? '🔥 Campsite' : '🐪 On the Road';
+      const subToggleTarget = state.place === 'road' ? 'campsite' : 'road';
+
+      return `
+        <div class="variant-a">
+          <div class="scene-layer"><canvas class="pixel-scene" id="scene-canvas"></canvas></div>
+          <div class="in-app-toast" id="in-app-toast"></div>
+
+          <div class="top-float">
+            <button class="countdown-pill" data-action="cycle-phase" title="Tap to preview Ramadan lighting">${phase.countdown}</button>
+            <div class="place-meta">
+              <div class="place-title">${place.title}</div>
+              <div class="place-sub">${place.sub}</div>
+            </div>
+            <button class="qr-icon-btn" data-action="open-qr" title="Share Caravan QR">▦</button>
+          </div>
+
+          <div class="bottom-cluster">
+            <div class="mode-row">
+              <div class="segmented-pill" role="tablist">
+                <button class="seg-tab ${inCaravan ? 'active' : ''}" data-place="${state.lastCaravanPlace}">🐪 Caravan</button>
+                <button class="seg-tab ${!inCaravan ? 'active' : ''}" data-place="station">🏮 Station</button>
+              </div>
+              ${inCaravan ? `<button class="subscene-chip" data-place="${subToggleTarget}">${subToggleLabel}</button>` : ''}
+            </div>
+
+            <div class="action-dock">
+              <div class="dock-buttons">
+                ${PLACEHOLDER_VERBS.slice(0, 5).map(v => `
+                  <button class="dock-btn" data-verb="${v.id}">
+                    <span class="dock-circle">${v.icon}</span>
+                    <span class="dock-label">${v.label}</span>
+                  </button>
+                `).join('')}
+              </div>
+              <div class="placeholder-tag" style="text-align:center;">Placeholder verbs · Floating dock</div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderVariantB(place, phase) {
+      return `
+        <div class="variant-b">
+          <div class="stage-column">
+            <div class="solid-top-bar">
+              <button class="countdown-solid" data-action="cycle-phase" title="Tap to preview Ramadan lighting">${phase.countdown}</button>
+              <span style="font-size:11px;font-weight:700;color:var(--cream);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${place.title}</span>
+              <button class="qr-solid" data-action="open-qr">▦ QR</button>
+            </div>
+            <div class="framed-canvas-wrap">
+              <canvas class="pixel-scene" id="scene-canvas"></canvas>
+              <div class="in-app-toast" id="in-app-toast" style="top:14px;"></div>
+            </div>
+          </div>
+
+          <div class="deck-column">
+            <div class="signpost-tabs" role="tablist">
+              <button class="signpost-tab ${state.place === 'road' ? 'active' : ''}" data-place="road">
+                <span>🐪 On the Road</span>
+                <span class="signpost-sub">Caravan</span>
+              </button>
+              <button class="signpost-tab ${state.place === 'campsite' ? 'active' : ''}" data-place="campsite">
+                <span>🔥 Campsite</span>
+                <span class="signpost-sub">Caravan</span>
+              </button>
+              <button class="signpost-tab ${state.place === 'station' ? 'active' : ''}" data-place="station">
+                <span>🏮 Station</span>
+                <span class="signpost-sub">Courtyard 2</span>
+              </button>
+            </div>
+
+            <div class="deck-body">
+              <div class="presence-strip">
+                <span class="presence-dots"><span class="dot-live"></span> ${place.people}</span>
+                <span class="placeholder-tag">Placeholders</span>
+              </div>
+
+              <div class="action-grid">
+                ${PLACEHOLDER_VERBS.map(v => `
+                  <button class="action-tile" data-verb="${v.id}">
+                    <span class="tile-icon">${v.icon}</span>
+                    <span class="tile-text">
+                      <span class="tile-title">${v.label}</span>
+                      <span class="tile-sub">${v.sub}</span>
+                    </span>
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderVariantC(place, phase) {
+      return `
+        <div class="variant-c">
+          <div class="scene-layer"><canvas class="pixel-scene" id="scene-canvas"></canvas></div>
+          <div class="in-app-toast" id="in-app-toast"></div>
+
+          <div class="corner-top-left">
+            <button class="minimal-chip" data-action="cycle-phase" title="Tap to preview Ramadan lighting" style="color:var(--gold);">${phase.countdown}</button>
+          </div>
+          <div class="corner-top-right">
+            <button class="minimal-chip" data-action="open-qr">▦ Invite</button>
+          </div>
+
+          <!-- Destination Compass Popover -->
+          <div class="compass-sheet ${state.compassOpen ? 'open' : ''}" id="compass-sheet">
+            <div class="sheet-heading">Travel anywhere · No lockouts</div>
+            ${Object.values(PLACES).map(p => `
+              <button class="dest-option ${state.place === p.id ? 'active' : ''}" data-place="${p.id}">
+                <span class="dest-emoji">${p.icon}</span>
+                <span class="dest-info">
+                  <span class="dest-name">${p.title}</span>
+                  <span class="dest-desc">${p.desc}</span>
+                </span>
+              </button>
+            `).join('')}
+          </div>
+
+          <div class="thumb-arc-bar">
+            <div class="verb-rail-wrap">
+              <div class="here-micro-label">${place.icon} ${place.title} · <span style="opacity:0.75;font-weight:500;">scroll verbs →</span></div>
+              <div class="verb-rail">
+                ${PLACEHOLDER_VERBS.map(v => `
+                  <button class="verb-pill" data-verb="${v.id}">${v.icon} ${v.label}</button>
+                `).join('')}
+              </div>
+            </div>
+
+            <button class="compass-btn" data-action="toggle-compass" title="Switch Caravan / Station">
+              <span class="compass-icon">${state.compassOpen ? '✕' : '🧭'}</span>
+              <span class="compass-label">${state.compassOpen ? 'Close' : 'Travel'}</span>
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    function updateHarnessReadout() {
+      const vObj = VARIANTS.find(v => v.key === state.variant);
+      document.getElementById('switcher-label').textContent = vObj.name;
+      document.getElementById('variant-caption').innerHTML = vObj.caption;
+      document.getElementById('state-place').textContent = PLACES[state.place].title;
+      document.getElementById('state-phase').textContent = PHASES[state.phaseIndex].label;
+      document.getElementById('state-action').textContent = state.lastAction;
+      document.getElementById('state-qr').textContent = state.qrOpen ? 'open' : 'closed';
+
+      const frame = document.getElementById('device-frame');
+      frame.classList.toggle('viewport-mobile', state.viewport === 'mobile');
+      frame.classList.toggle('viewport-desktop', state.viewport === 'desktop');
+      frame.classList.toggle('show-thumb-zones', state.showThumbZones);
+
+      const vpBtn = document.getElementById('toggle-viewport');
+      vpBtn.textContent = state.viewport === 'mobile' ? '📱 Mobile 9:16' : '🖥️ Desktop';
+      vpBtn.classList.toggle('active', true);
+
+      const thumbBtn = document.getElementById('toggle-thumb');
+      thumbBtn.classList.toggle('active', state.showThumbZones);
+      thumbBtn.style.opacity = state.viewport === 'mobile' ? '1' : '0.45';
+    }
+
+    function render() {
+      const root = document.getElementById('app-root');
+      const place = PLACES[state.place];
+      const phase = PHASES[state.phaseIndex];
+
+      if (state.variant === 'A') root.innerHTML = renderVariantA(place, phase);
+      else if (state.variant === 'B') root.innerHTML = renderVariantB(place, phase);
+      else root.innerHTML = renderVariantC(place, phase);
+
+      // Wire delegated click handlers inside app-root
+      root.querySelectorAll('[data-place]').forEach(btn => {
+        btn.addEventListener('click', () => setPlace(btn.dataset.place));
+      });
+      root.querySelectorAll('[data-verb]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const verb = PLACEHOLDER_VERBS.find(v => v.id === btn.dataset.verb);
+          if (verb) triggerVerb(verb);
+        });
+      });
+      root.querySelectorAll('[data-action="cycle-phase"]').forEach(btn => {
+        btn.addEventListener('click', cyclePhase);
+      });
+      root.querySelectorAll('[data-action="open-qr"]').forEach(btn => {
+        btn.addEventListener('click', () => toggleQR(true));
+      });
+      root.querySelectorAll('[data-action="toggle-compass"]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.compassOpen = !state.compassOpen;
+          render();
+        });
+      });
+
+      updateHarnessReadout();
+      drawPixelScene(document.getElementById('scene-canvas'));
+    }
+
+    /* ============================================================
+       PROTOTYPE HARNESS CONTROLS & ANIMATION LOOP
+       ============================================================ */
+    function cycleVariant(delta) {
+      const idx = VARIANTS.findIndex(v => v.key === state.variant);
+      const next = (idx + delta + VARIANTS.length) % VARIANTS.length;
+      state.variant = VARIANTS[next].key;
+      state.compassOpen = false;
+      syncURL();
+      render();
+    }
+
+    document.getElementById('prev-variant').addEventListener('click', () => cycleVariant(-1));
+    document.getElementById('next-variant').addEventListener('click', () => cycleVariant(1));
+
+    document.getElementById('toggle-viewport').addEventListener('click', () => {
+      state.viewport = state.viewport === 'mobile' ? 'desktop' : 'mobile';
+      updateHarnessReadout();
+      setTimeout(() => drawPixelScene(document.getElementById('scene-canvas')), 300);
+    });
+
+    document.getElementById('toggle-thumb').addEventListener('click', () => {
+      if (state.viewport !== 'mobile') {
+        state.viewport = 'mobile';
+      }
+      state.showThumbZones = !state.showThumbZones;
+      updateHarnessReadout();
+    });
+
+    document.getElementById('qr-close-btn').addEventListener('click', () => toggleQR(false));
+    document.getElementById('qr-copy-btn').addEventListener('click', () => {
+      toggleQR(false);
+      showToast('Invite link copied (mock)');
+    });
+    document.getElementById('qr-backdrop').addEventListener('click', (e) => {
+      if (e.target.id === 'qr-backdrop') toggleQR(false);
+    });
+
+    // Keyboard ← / → variant switching (per prototype/UI.md)
+    window.addEventListener('keydown', (e) => {
+      const tag = (e.target && e.target.tagName) || '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || e.target.isContentEditable) return;
+      if (e.key === 'ArrowLeft') cycleVariant(-1);
+      if (e.key === 'ArrowRight') cycleVariant(1);
+    });
+
+    // Animation loop for cozy 2D pixel art
+    let lastTs = 0;
+    function tick(ts) {
+      const dt = lastTs ? (ts - lastTs) / 1000 : 0.016;
+      lastTs = ts;
+      animTime += dt;
+      drawPixelScene(document.getElementById('scene-canvas'));
+      requestAnimationFrame(tick);
+    }
+
+    initVariantFromURL();
+    syncURL();
+    render();
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>
