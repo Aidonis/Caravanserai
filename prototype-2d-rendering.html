@@ -1,0 +1,1907 @@
+<!--
+  PROTOTYPE (throwaway): Three Art Directions × 2D Rendering Pipelines for Project: Caravan
+  inside the agreed Variant A full-bleed mobile layout (#4):
+    ?variant=A  Hi-Bit Cozy Pixel Art (from user reference plate + live lighting/particles)
+    ?variant=B  Abstract & Silhouettes (Alto's Odyssey / Journey-inspired generated plate + live lighting/particles)
+    ?variant=C  Stylized Cel-Shaded (Spiritfarer / Lofi Sessions-inspired crisp inked cel-shaded vector plate + live lighting/particles)
+  Switchable via ?variant=A|B|C, the floating bottom bar, or Left/Right arrow keys.
+  Includes live renderer toggle (High-DPI Canvas 2D / PixiJS v8 WebGL2 / Layered DOM+CSS),
+  time-of-day lighting, Hide UI, and Solo-Dev Art Pipeline comparison modal.
+  Wayfinder ticket #8: Prototype: 2D rendering pipeline & asset strategy.
+-->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Project: Caravan — Art Direction &amp; 2D Rendering Pipeline Prototype (?variant=A|B|C)</title>
+  <style>
+    :root {
+      --harness-bg: #0d1018;
+      --harness-surface: #161a26;
+      --harness-border: #2a3246;
+      --harness-text: #eaf0f8;
+      --harness-muted: #8f9ab2;
+      --harness-accent: #f5b942;
+
+      --gold: #f6c453;
+      --cream: #fdf4e3;
+      --cream-muted: #d1c2ae;
+      --teal: #58c4b8;
+      --plum-glass: rgba(22, 15, 34, 0.64);
+      --plum-border: rgba(246, 196, 83, 0.28);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: radial-gradient(circle at 50% 0%, #1b2033 0%, var(--harness-bg) 68%);
+      color: var(--harness-text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 12px 14px 88px;
+      gap: 10px;
+    }
+
+    /* ============================================================
+       PROTOTYPE HARNESS CHROME
+       ============================================================ */
+    .harness-bar {
+      width: 100%;
+      max-width: 1120px;
+      background: var(--harness-surface);
+      border: 1px dashed var(--harness-border);
+      border-radius: 12px;
+      padding: 10px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 12px;
+    }
+
+    .harness-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .harness-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .harness-badge {
+      background: rgba(245, 185, 66, 0.14);
+      color: var(--harness-accent);
+      border: 1px solid rgba(245, 185, 66, 0.38);
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      font-size: 10px;
+      text-transform: uppercase;
+    }
+
+    .telemetry-pill {
+      background: #0e121c;
+      border: 1px solid var(--harness-border);
+      border-radius: 6px;
+      padding: 3px 8px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+      color: #c8d4ee;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .telemetry-pill .k { color: var(--harness-muted); }
+    .telemetry-pill .v { color: #fff; font-weight: 600; }
+    .telemetry-pill .v.good { color: #6ee7b7; }
+    .telemetry-pill .v.warn { color: #fcd34d; }
+
+    .ctrl-group {
+      display: inline-flex;
+      background: #0e121c;
+      border: 1px solid var(--harness-border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+
+    .ctrl-btn {
+      background: transparent;
+      color: var(--harness-muted);
+      border: none;
+      padding: 5px 9px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .ctrl-btn:hover { color: #fff; background: rgba(255,255,255,0.05); }
+    .ctrl-btn.active { background: rgba(245, 185, 66, 0.22); color: var(--harness-accent); }
+
+    .pipeline-btn {
+      background: rgba(88, 196, 184, 0.14);
+      color: var(--teal);
+      border: 1px solid rgba(88, 196, 184, 0.38);
+      border-radius: 8px;
+      padding: 5px 10px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .pipeline-btn:hover { background: rgba(88, 196, 184, 0.24); }
+
+    .variant-banner {
+      width: 100%;
+      max-width: 1120px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 14px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 12px;
+      color: var(--harness-muted);
+      line-height: 1.45;
+    }
+    .variant-banner strong { color: var(--harness-text); }
+
+    /* ============================================================
+       STAGE & DEVICE FRAME
+       ============================================================ */
+    .stage-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      flex: 1;
+    }
+
+    .device-frame {
+      position: relative;
+      width: 390px;
+      height: 693px; /* 9:16 mobile */
+      max-width: 100%;
+      border-radius: 28px;
+      overflow: hidden;
+      background: #140f24;
+      border: 3px solid #2c243c;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(246, 196, 83, 0.14);
+      transition: width 0.22s ease, height 0.22s ease, border-radius 0.22s ease;
+      user-select: none;
+    }
+
+    .device-frame.desktop {
+      width: 960px;
+      height: 540px;
+      border-radius: 16px;
+    }
+
+    .render-host {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #140f24;
+    }
+
+    .render-host canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* ============================================================
+       INTERACTIVE HOTSPOTS & AMBIENT BUBBLES OVERLAY
+       ============================================================ */
+    .scene-hotspots {
+      position: absolute;
+      inset: 0;
+      z-index: 10;
+      pointer-events: none;
+    }
+
+    .hotspot-btn {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      pointer-events: auto;
+      background: rgba(25, 17, 38, 0.72);
+      border: 1px solid rgba(246, 196, 83, 0.45);
+      color: var(--cream);
+      border-radius: 999px;
+      padding: 4px 9px;
+      font-size: 10px;
+      font-weight: 600;
+      cursor: pointer;
+      backdrop-filter: blur(6px);
+      box-shadow: 0 4px 14px rgba(0,0,0,0.4);
+      transition: transform 0.15s ease, border-color 0.15s ease;
+      animation: floatBubble 3.2s ease-in-out infinite;
+    }
+    .hotspot-btn:hover { transform: translate(-50%, -54%) scale(1.05); border-color: var(--gold); }
+    .hotspot-btn.subtle { opacity: 0.88; }
+
+    @keyframes floatBubble {
+      0%, 100% { margin-top: 0px; }
+      50% { margin-top: -3px; }
+    }
+
+    /* ============================================================
+       AGREED VARIANT A MOBILE HUD (#4)
+       ============================================================ */
+    .app-hud {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 14px 12px 16px;
+      z-index: 20;
+    }
+
+    .hud-top, .hud-bottom { transition: opacity 0.25s ease, transform 0.25s ease; }
+    .app-hud.hidden-chrome .hud-top { opacity: 0; transform: translateY(-14px); pointer-events: none; }
+    .app-hud.hidden-chrome .hud-bottom { opacity: 0; transform: translateY(18px); pointer-events: none; }
+
+    .hud-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+      pointer-events: auto;
+    }
+
+    .hud-pill {
+      background: var(--plum-glass);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid var(--plum-border);
+      color: var(--cream);
+      border-radius: 999px;
+      padding: 6px 11px;
+      font-size: 11px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.34);
+    }
+
+    .hud-place {
+      flex: 1;
+      border-radius: 14px;
+      padding: 6px 12px;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 1px;
+      min-width: 0;
+    }
+    .hud-place-title { font-size: 12px; font-weight: 700; color: var(--cream); }
+    .hud-place-sub { font-size: 10px; color: var(--cream-muted); }
+
+    .hud-icon-btn {
+      background: var(--plum-glass);
+      backdrop-filter: blur(10px);
+      border: 1px solid var(--plum-border);
+      color: var(--cream);
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      font-size: 14px;
+      flex-shrink: 0;
+    }
+    .hud-icon-btn:hover { border-color: var(--gold); color: var(--gold); }
+
+    .hide-ui-fab {
+      position: absolute;
+      top: 56px;
+      right: 12px;
+      z-index: 25;
+      pointer-events: auto;
+      background: rgba(20, 14, 30, 0.62);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      color: var(--cream-muted);
+      border-radius: 999px;
+      padding: 4px 9px;
+      font-size: 10px;
+      cursor: pointer;
+      backdrop-filter: blur(6px);
+    }
+    .hide-ui-fab:hover { color: var(--cream); border-color: var(--gold); }
+
+    .scene-toast {
+      position: absolute;
+      top: 88px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-6px);
+      background: rgba(18, 13, 30, 0.9);
+      border: 1px solid rgba(246, 196, 83, 0.5);
+      color: var(--cream);
+      padding: 6px 13px;
+      border-radius: 999px;
+      font-size: 11px;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.18s ease, transform 0.18s ease;
+      z-index: 26;
+      white-space: nowrap;
+    }
+    .scene-toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    .hud-bottom {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      pointer-events: auto;
+    }
+
+    .mode-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .caravan-pill {
+      display: inline-flex;
+      background: var(--plum-glass);
+      backdrop-filter: blur(10px);
+      border: 1px solid var(--plum-border);
+      border-radius: 999px;
+      padding: 3px;
+      gap: 2px;
+    }
+    .caravan-pill button {
+      background: transparent;
+      border: none;
+      color: var(--cream-muted);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 6px 11px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+    .caravan-pill button.active { background: var(--gold); color: #1f1428; }
+
+    .station-btn {
+      background: var(--plum-glass);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(88, 196, 184, 0.5);
+      color: #a9f0e7;
+      border-radius: 999px;
+      padding: 8px 13px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .station-btn.active { background: var(--teal); color: #0e2422; border-color: var(--teal); }
+
+    .action-dock {
+      display: flex;
+      justify-content: space-around;
+      align-items: center;
+      background: var(--plum-glass);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--plum-border);
+      border-radius: 22px;
+      padding: 8px 6px;
+    }
+
+    .dock-item {
+      background: transparent;
+      border: none;
+      color: var(--cream);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      cursor: pointer;
+      padding: 2px 8px;
+      font-size: 10px;
+    }
+    .dock-circle {
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      background: rgba(246, 196, 83, 0.14);
+      border: 1px solid rgba(246, 196, 83, 0.35);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 16px;
+    }
+    .dock-item span { color: var(--cream-muted); font-weight: 500; }
+
+    /* ============================================================
+       DOM/CSS ENGINE LAYER STYLES
+       ============================================================ */
+    .dom-plate-wrap {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+    }
+    .dom-plate-img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transition: filter 0.35s ease;
+    }
+    .dom-plate-img.pixel-crisp {
+      image-rendering: pixelated;
+    }
+    .dom-glow {
+      position: absolute;
+      border-radius: 50%;
+      pointer-events: none;
+      mix-blend-mode: screen;
+      animation: domPulse 2.4s ease-in-out infinite;
+    }
+    @keyframes domPulse {
+      0%, 100% { opacity: 0.65; transform: translate(-50%, -50%) scale(0.95); }
+      50% { opacity: 0.98; transform: translate(-50%, -50%) scale(1.12); }
+    }
+    .dom-ember {
+      position: absolute;
+      width: 4px;
+      height: 4px;
+      border-radius: 50%;
+      background: #ffd275;
+      box-shadow: 0 0 6px #ff9d3b;
+      pointer-events: none;
+      animation: emberRise var(--dur, 4s) linear infinite;
+    }
+    @keyframes emberRise {
+      0% { transform: translate3d(0, 0, 0) scale(1); opacity: 0; }
+      18% { opacity: 0.9; }
+      85% { opacity: 0.55; }
+      100% { transform: translate3d(var(--dx, 14px), -90px, 0) scale(0.3); opacity: 0; }
+    }
+
+    /* ============================================================
+       FLOATING PROTOTYPE SWITCHER (UI.md)
+       ============================================================ */
+    .proto-switcher {
+      position: fixed;
+      bottom: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 100;
+      background: #10141f;
+      border: 1.5px solid var(--harness-accent);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.72);
+      border-radius: 999px;
+      padding: 6px 10px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 12px;
+    }
+    .proto-switcher button {
+      background: rgba(245, 185, 66, 0.15);
+      border: 1px solid rgba(245, 185, 66, 0.38);
+      color: var(--harness-accent);
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      cursor: pointer;
+      font-weight: 700;
+    }
+    .proto-switcher button:hover { background: var(--harness-accent); color: #10141f; }
+    .proto-switcher-label { font-weight: 700; color: #fff; min-width: 240px; text-align: center; }
+    .proto-switcher-label small { display: block; font-weight: 400; font-size: 10px; color: var(--harness-muted); }
+
+    /* ============================================================
+       SOLO-DEV ART & RENDERING PIPELINE MATRIX MODAL
+       ============================================================ */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(8, 10, 16, 0.8);
+      backdrop-filter: blur(6px);
+      z-index: 200;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+    }
+    .modal-backdrop.open { display: flex; }
+
+    .modal-card {
+      width: 100%;
+      max-width: 960px;
+      max-height: 88vh;
+      overflow-y: auto;
+      background: #151926;
+      border: 1px solid var(--harness-border);
+      border-radius: 16px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .modal-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--harness-border);
+      padding-bottom: 10px;
+    }
+    .modal-close {
+      background: transparent;
+      border: 1px solid var(--harness-border);
+      color: var(--harness-muted);
+      border-radius: 8px;
+      padding: 4px 10px;
+      cursor: pointer;
+    }
+    .matrix-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+    }
+    @media (max-width: 780px) { .matrix-grid { grid-template-columns: 1fr; } }
+
+    .matrix-card {
+      background: #101420;
+      border: 1px solid var(--harness-border);
+      border-radius: 10px;
+      padding: 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      font-size: 12px;
+      line-height: 1.48;
+    }
+    .matrix-card h3 { font-size: 13px; color: var(--gold); }
+    .matrix-card .tag {
+      font-size: 10px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: rgba(88, 196, 184, 0.14);
+      color: var(--teal);
+      width: fit-content;
+      font-weight: 600;
+    }
+    .matrix-card ul { padding-left: 16px; color: var(--harness-muted); }
+    .matrix-card li strong { color: var(--harness-text); }
+  </style>
+</head>
+<body>
+  <!-- HARNESS BAR -->
+  <div class="harness-bar">
+    <div class="harness-row">
+      <div class="harness-group">
+        <span class="harness-badge">Prototype #8 · Art Direction × 2D Renderer</span>
+        <span class="telemetry-pill"><span class="k">Art</span><span class="v" id="tel-art">—</span></span>
+        <span class="telemetry-pill"><span class="k">Renderer</span><span class="v" id="tel-renderer">—</span></span>
+        <span class="telemetry-pill"><span class="k">FPS</span><span class="v good" id="tel-fps">60</span></span>
+        <span class="telemetry-pill"><span class="k">DOM Nodes</span><span class="v" id="tel-dom">0</span></span>
+        <span class="telemetry-pill"><span class="k">Runtime</span><span class="v" id="tel-bundle">0 KB</span></span>
+      </div>
+      <div class="harness-group">
+        <button class="pipeline-btn" id="open-matrix-btn">Compare Solo-Dev Pipelines &amp; Cost</button>
+      </div>
+    </div>
+
+    <div class="harness-row">
+      <div class="harness-group">
+        <span style="color:var(--harness-muted)">Renderer:</span>
+        <div class="ctrl-group" id="engine-ctrl">
+          <button class="ctrl-btn" data-engine="canvas">Canvas 2D (High-DPI)</button>
+          <button class="ctrl-btn" data-engine="pixi">PixiJS v8 (2D)</button>
+          <button class="ctrl-btn active" data-engine="three">Three.js (Ortho 3D)</button>
+          <button class="ctrl-btn" data-engine="dom">Layered DOM/CSS</button>
+        </div>
+
+        <span style="color:var(--harness-muted); margin-left:4px;">Lighting:</span>
+        <div class="ctrl-group" id="time-ctrl">
+          <button class="ctrl-btn active" data-time="twilight">Twilight</button>
+          <button class="ctrl-btn" data-time="iftar">Iftar Gold</button>
+          <button class="ctrl-btn" data-time="suhoor">Suhoor Dawn</button>
+        </div>
+
+        <span style="color:var(--harness-muted); margin-left:4px;">Viewport:</span>
+        <div class="ctrl-group" id="vp-ctrl">
+          <button class="ctrl-btn active" data-vp="mobile">9:16 Mobile</button>
+          <button class="ctrl-btn" data-vp="desktop">Desktop 16:9</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="variant-banner" id="variant-banner">
+    <span id="variant-desc">Loading…</span>
+  </div>
+
+  <!-- DEVICE STAGE -->
+  <div class="stage-wrap">
+    <div class="device-frame" id="device-frame">
+      <div class="render-host" id="render-host"></div>
+
+      <!-- Interactive hotspots (demonstrating floating labels/taps over the live 2D scene) -->
+      <div class="scene-hotspots" id="scene-hotspots"></div>
+
+      <button class="hide-ui-fab" id="hide-ui-btn">Hide UI</button>
+      <div class="scene-toast" id="scene-toast"></div>
+
+      <!-- Agreed Variant A Mobile HUD (#4) -->
+      <div class="app-hud" id="app-hud">
+        <div class="hud-top">
+          <div class="hud-pill">
+            <span>🌙</span>
+            <strong id="hud-countdown">Maghrib 38m</strong>
+          </div>
+          <div class="hud-pill hud-place">
+            <div class="hud-place-title" id="hud-place-title">Station Courtyard</div>
+            <div class="hud-place-sub" id="hud-place-sub">PNW Station · 18 gathered</div>
+          </div>
+          <button class="hud-icon-btn" id="qr-btn" title="Share QR invite">⊞</button>
+        </div>
+
+        <div class="hud-bottom">
+          <div class="mode-row">
+            <div class="caravan-pill">
+              <button id="scene-road-btn" class="active" data-scene="road">On the Road</button>
+              <button id="scene-camp-btn" data-scene="campsite">Campsite</button>
+            </div>
+            <button class="station-btn" id="scene-station-btn" data-scene="station">
+              <span>🕌</span> Station
+            </button>
+          </div>
+
+          <div class="action-dock">
+            <button class="dock-item" data-action="Sit Together"><div class="dock-circle">🧘</div><span>Sit</span></button>
+            <button class="dock-item" data-action="Pass Date / Tea"><div class="dock-circle">🫖</div><span>Tea</span></button>
+            <button class="dock-item" data-action="Dua Lantern"><div class="dock-circle">🏮</div><span>Dua Wall</span></button>
+            <button class="dock-item" data-action="Wave"><div class="dock-circle">👋</div><span>Wave</span></button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- FLOATING VARIANT SWITCHER -->
+  <div class="proto-switcher" role="region" aria-label="Art Direction Switcher">
+    <button id="prev-variant" title="Previous art direction (Left Arrow)">←</button>
+    <div class="proto-switcher-label" id="switcher-label">
+      A (Hi-Bit Cozy Pixel Art)
+      <small>Use ← / → or ?variant=A|B|C</small>
+    </div>
+    <button id="next-variant" title="Next art direction (Right Arrow)">→</button>
+  </div>
+
+  <!-- SOLO-DEV ART PIPELINE COMPARISON MODAL -->
+  <div class="modal-backdrop" id="matrix-modal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Solo-Dev Art Production &amp; 2D Rendering Pipeline Comparison</h2>
+        <button class="modal-close" id="close-matrix-btn">Close ✕</button>
+      </div>
+
+      <p style="font-size:12px; color:var(--harness-muted); line-height:1.5;">
+        All 3 art directions use the <strong>exact same layered 2D compositor architecture</strong>:
+        a high-resolution painted/generated <strong>scene backdrop plate</strong> (or 3 parallax dune layers for <em>On the Road</em>)
+        + <strong>transparent cutout character/prop sprites</strong> + <strong>real-time additive lantern glows, firelight flicker, and drifting embers</strong>.
+      </p>
+
+      <div class="matrix-grid">
+        <div class="matrix-card">
+          <span class="tag">Direction A · Reference Look</span>
+          <h3>Hi-Bit Cozy Pixel Art</h3>
+          <ul>
+            <li><strong>Vibe:</strong> Warm, detailed Stardew / Eastward cozy pixel world (matches your uploaded mockups).</li>
+            <li><strong>How to produce solo:</strong> Generate high-res scene plates &amp; character sheets with locked style prompt, or remix cohesive 32px itch.io packs + palette harmonize.</li>
+            <li><strong>Watch-out:</strong> Highest consistency risk when mixing generated backgrounds + animated characters — pixel sizes ("mixels") clash fast if not downscaled to a strict grid.</li>
+            <li><strong>Best renderer:</strong> <strong>PixiJS v8</strong> or <strong>High-DPI Canvas 2D</strong> (nearest-neighbor on sprites, smooth additive GPU/Canvas glow pools).</li>
+          </ul>
+        </div>
+
+        <div class="matrix-card">
+          <span class="tag">Direction B · Fastest &amp; Cheapest</span>
+          <h3>Abstract &amp; Silhouettes</h3>
+          <ul>
+            <li><strong>Vibe:</strong> Poetic, serene <em>Alto's Odyssey</em> / <em>Journey</em> / <em>Monument Valley</em> twilight atmosphere.</li>
+            <li><strong>Assets needed (slice):</strong> 3–4 environment plates (Road, Campsite, Courtyard) + <strong>0 generated sprite sheets</strong> (silhouettes &amp; walk cycles are crisp PixiJS vector/SVG rigs + tint/lantern glow).</li>
+            <li><strong>Est. generation cost:</strong> ~8–12 image calls incl. retries ≈ <strong>$0.30 – $0.60</strong> total (at ~$0.03–$0.04/img on Gemini Flash Image / GPT-Image-1).</li>
+            <li><strong>Motion risk:</strong> Near zero — smooth articulated legs, cloaks, and parallax dunes with zero frame-wobble.</li>
+          </ul>
+        </div>
+
+        <div class="matrix-card">
+          <span class="tag">Direction C · Warm &amp; Expressive</span>
+          <h3>Stylized Cel-Shaded</h3>
+          <ul>
+            <li><strong>Vibe:</strong> Warm hand-inked <em>Spiritfarer</em> / <em>Spirit City: Lofi Sessions</em> storybook warmth.</li>
+            <li><strong>Assets needed (slice):</strong> 3–4 environment plates + 6–10 character/camel cutouts (if rigged in PixiJS for walk bob/legs) OR 6–10 4-frame walk strips (4–6× retry rate for frame consistency + manual cleanup).</li>
+            <li><strong>Est. generation cost:</strong> Puppet-rig cutouts: ~35–55 calls ≈ <strong>$1.20 – $2.20</strong>. Full AI sprite strips: ~90–150 calls ≈ <strong>$3.50 – $6.00</strong> + heavy manual alignment.</li>
+            <li><strong>Sweet spot:</strong> Generate static cel-shaded plates + simple 2-part puppet cutouts animated in PixiJS (avoid raw multi-frame AI sprite sheets).</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    // =========================================================================
+    // 1. ART DIRECTION DEFINITIONS (?variant=A|B|C)
+    //    All 3 are fresh, pure 9:16 generated art plates (no baked UI chrome)
+    // =========================================================================
+    const VARIANTS = {
+      A: {
+        name: 'Hi-Bit Cozy Pixel Art',
+        short: 'Hi-Bit Pixel',
+        imgUrl: './prototype-assets/dir-a-hibit-pixel.jpg',
+        roadImgUrl: './prototype-assets/dir-a-pixel-road.jpg',
+        pixelCrisp: true,
+        crop: { top: 0, bottom: 0 },
+        desc: '<strong>Direction A — Hi-Bit Cozy Pixel Art:</strong> Fresh 32-bit <em>Eastward</em> / <em>Sea of Stars</em> twilight courtyard plate + live GPU lantern flicker, firelight &amp; embers. Rich nostalgic detail; highest solo-dev pixel-grid consistency effort.',
+        lights: [
+          { nx: 0.76, ny: 0.80, r: 0.22, color: 'rgba(255, 162, 58, 0.58)' },
+          { nx: 0.63, ny: 0.56, r: 0.14, color: 'rgba(255, 206, 98, 0.52)' },
+          { nx: 0.82, ny: 0.57, r: 0.14, color: 'rgba(255, 206, 98, 0.52)' },
+          { nx: 0.76, ny: 0.36, r: 0.13, color: 'rgba(255, 212, 114, 0.48)' },
+          { nx: 0.25, ny: 0.37, r: 0.13, color: 'rgba(255, 212, 114, 0.45)' },
+        ],
+        hotspots: [
+          { nx: 0.47, ny: 0.68, label: '⛲ Courtyard Fountain', toast: 'Station Courtyard Fountain · Hi-Bit pixel water shimmer' },
+          { nx: 0.76, ny: 0.75, label: '🔥 Tea Circle', toast: 'Sit Together · 4 travellers sharing dates & mint tea by the fire' },
+          { nx: 0.76, ny: 0.35, label: '🏮 Dua Lanterns', toast: 'Dua Lantern Arch · Tap to leave a quiet dua' },
+        ],
+      },
+      B: {
+        name: 'Abstract & Silhouettes',
+        short: 'Abstract Silhouette',
+        imgUrl: './prototype-assets/dir-b-abstract-silhouette.jpg',
+        roadImgUrl: './prototype-assets/road-b-abstract-silhouette.jpg',
+        roadGroundY: 0.695,
+        pixelCrisp: false,
+        crop: { top: 0, bottom: 0 },
+        desc: '<strong>Direction B — Abstract &amp; Silhouettes:</strong> Poetic <em>Alto\'s Odyssey</em> / <em>Journey</em> twilight atmosphere. On the Road animates articulated silhouette camels &amp; travellers in PixiJS with scrolling foreground dunes &amp; glowing lanterns ($0 sprite-sheet gen cost).',
+        lights: [
+          { nx: 0.33, ny: 0.62, r: 0.14, color: 'rgba(255, 196, 88, 0.58)' },
+          { nx: 0.50, ny: 0.61, r: 0.15, color: 'rgba(255, 196, 88, 0.62)' },
+          { nx: 0.67, ny: 0.62, r: 0.14, color: 'rgba(255, 196, 88, 0.58)' },
+          { nx: 0.68, ny: 0.74, r: 0.18, color: 'rgba(255, 152, 58, 0.64)' },
+          { nx: 0.12, ny: 0.66, r: 0.12, color: 'rgba(255, 196, 88, 0.48)' },
+        ],
+        hotspots: [
+          { nx: 0.48, ny: 0.77, label: '⛲ Fountain', toast: 'Courtyard Fountain · Soft twilight ripples' },
+          { nx: 0.68, ny: 0.69, label: '🔥 Sit Together', toast: '3 silhouettes resting around warm firelight' },
+          { nx: 0.50, ny: 0.58, label: '🏮 Dua Lanterns', toast: 'Dua Lantern Arch · Tap to hang a quiet dua' },
+        ],
+        roadHotspots: [
+          { nx: 0.48, ny: 0.57, label: '🐪 Sajida (Howdah)', toast: 'Howdah · Resting / Exempt — still moving forward with the Caravan' },
+          { nx: 0.73, ny: 0.61, label: '🏮 Omar (Walking)', toast: 'Silhouette rig: animated stride + additive lantern glow ($0 sprite cost)' },
+        ],
+      },
+      C: {
+        name: 'Stylized Cel-Shaded',
+        short: 'Cel-Shaded',
+        imgUrl: './prototype-assets/dir-c-cel-shaded.jpg',
+        roadImgUrl: './prototype-assets/road-c-cel-shaded.jpg',
+        roadGroundY: 0.815,
+        pixelCrisp: false,
+        crop: { top: 0, bottom: 0 },
+        desc: '<strong>Direction C — Stylized Cel-Shaded:</strong> Fresh <em>Spiritfarer</em> / <em>Lofi Sessions</em> inked cel-shaded plates. On the Road tests inked 2D puppet rigs (camel + Howdah + robed travellers) with walk cycles &amp; glowing lanterns.',
+        lights: [
+          { nx: 0.62, ny: 0.72, r: 0.22, color: 'rgba(255, 165, 62, 0.60)' },
+          { nx: 0.53, ny: 0.50, r: 0.14, color: 'rgba(255, 210, 104, 0.52)' },
+          { nx: 0.04, ny: 0.51, r: 0.14, color: 'rgba(255, 204, 96, 0.54)' },
+          { nx: 0.97, ny: 0.52, r: 0.14, color: 'rgba(255, 204, 96, 0.54)' },
+          { nx: 0.85, ny: 0.34, r: 0.13, color: 'rgba(255, 212, 112, 0.48)' },
+        ],
+        hotspots: [
+          { nx: 0.50, ny: 0.61, label: '⛲ Fountain', toast: 'Cel-Shaded Courtyard Fountain · Scales crisp at any DPR' },
+          { nx: 0.62, ny: 0.68, label: '🔥 Tea & Reading', toast: 'Sit Together · 4 travellers reading & sharing tea by the fire' },
+          { nx: 0.53, ny: 0.48, label: '🏮 Dua Lanterns', toast: 'Dua Lantern Arch · Warm hand-inked brass lanterns' },
+        ],
+        roadHotspots: [
+          { nx: 0.48, ny: 0.66, label: '🐪 Sajida (Howdah)', toast: 'Cel-shaded Howdah puppet rig · warm robes + ink outlines' },
+          { nx: 0.73, ny: 0.72, label: '🏮 Omar (Walking)', toast: 'Cel-shaded traveller rig: inked body + animated stride + lantern pool' },
+        ],
+      },
+    };
+
+    const TIME_TINTS = {
+      twilight: { countdown: 'Maghrib 38m', cssFilter: 'none', tintColor: 'rgba(0,0,0,0)', tintHex: 0xffffff },
+      iftar:    { countdown: 'Maghrib Now ✨', cssFilter: 'sepia(0.22) saturate(1.25) brightness(1.06)', tintColor: 'rgba(255, 152, 64, 0.16)', tintHex: 0xffd2a6 },
+      suhoor:   { countdown: 'Fajr in 34m', cssFilter: 'hue-rotate(18deg) saturate(0.85) brightness(0.86)', tintColor: 'rgba(56, 118, 196, 0.22)', tintHex: 0xa6c8ff },
+    };
+
+    const state = {
+      variant: 'B',
+      engine: 'three',    // 'canvas' | 'pixi' | 'three' | 'dom'
+      scene: 'road',      // 'station' | 'road' | 'campsite'
+      timeOfDay: 'twilight',
+      viewport: 'mobile',
+      hideUi: false,
+    };
+
+    const renderHost = document.getElementById('render-host');
+    const hotspotsEl = document.getElementById('scene-hotspots');
+    const toastEl = document.getElementById('scene-toast');
+    let toastTimer = null;
+
+    function showToast(msg) {
+      toastEl.textContent = msg;
+      toastEl.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2400);
+    }
+
+    // Image loader cache
+    const imgCache = new Map();
+    function loadImage(url) {
+      if (imgCache.has(url)) return imgCache.get(url);
+      const p = new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = reject;
+        img.src = url;
+      });
+      imgCache.set(url, p);
+      return p;
+    }
+
+    let fpsFrames = 0;
+    let fpsLast = performance.now();
+    function tickFps() {
+      fpsFrames++;
+      const now = performance.now();
+      if (now - fpsLast >= 450) {
+        const fps = Math.round((fpsFrames * 1000) / (now - fpsLast));
+        const el = document.getElementById('tel-fps');
+        el.textContent = String(fps);
+        el.className = 'v ' + (fps >= 50 ? 'good' : 'warn');
+        fpsFrames = 0;
+        fpsLast = now;
+      }
+    }
+
+    function updateTelemetry(rendererName, bundleText) {
+      document.getElementById('tel-art').textContent = VARIANTS[state.variant].short;
+      document.getElementById('tel-renderer').textContent = rendererName;
+      document.getElementById('tel-bundle').textContent = bundleText;
+      document.getElementById('tel-dom').textContent = String(renderHost.querySelectorAll('*').length);
+    }
+
+    function renderHotspots() {
+      const v = VARIANTS[state.variant];
+      hotspotsEl.innerHTML = '';
+      if (state.hideUi) return;
+      const list = (state.scene === 'road' && v.roadHotspots) ? v.roadHotspots : v.hotspots;
+      for (const h of list) {
+        const btn = document.createElement('button');
+        btn.className = 'hotspot-btn';
+        btn.style.left = `${h.nx * 100}%`;
+        btn.style.top = `${h.ny * 100}%`;
+        btn.textContent = h.label;
+        btn.addEventListener('click', () => showToast(h.toast));
+        hotspotsEl.appendChild(btn);
+      }
+    }
+
+    // =========================================================================
+    // 3. ENGINE A: HIGH-DPI HTML5 CANVAS 2D
+    // =========================================================================
+    async function mountCanvas() {
+      const v = VARIANTS[state.variant];
+      const imgUrl = (state.scene === 'road' && state.variant === 'A') ? v.roadImgUrl : v.imgUrl;
+      const img = await loadImage(imgUrl);
+
+      const canvas = document.createElement('canvas');
+      renderHost.innerHTML = '';
+      renderHost.appendChild(canvas);
+      const ctx = canvas.getContext('2d');
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = renderHost.clientWidth || 390;
+      const h = renderHost.clientHeight || 693;
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      ctx.scale(dpr, dpr);
+
+      const embers = Array.from({ length: 28 }, (_, i) => ({
+        x: ((i * 37) % 100) / 100 * w,
+        y: h * (0.45 + ((i * 23) % 45) / 100),
+        vy: 14 + (i % 5) * 6,
+        phase: i * 0.7,
+        size: 1.5 + (i % 3) * 0.8,
+      }));
+
+      updateTelemetry('Canvas 2D (High-DPI)', '0 KB');
+
+      let raf = 0;
+      const start = performance.now();
+
+      function frame(now) {
+        const t = (now - start) / 1000;
+        const tint = TIME_TINTS[state.timeOfDay];
+
+        // Compute cropped cover rect so the scene fills 100% cleanly without mockup chrome
+        const cropTop = (state.scene === 'road' && state.variant === 'A') ? 0.10 : v.crop.top;
+        const cropBottom = (state.scene === 'road' && state.variant === 'A') ? 0.0 : v.crop.bottom;
+        const sx = 0;
+        const sy = img.naturalHeight * cropTop;
+        const sw = img.naturalWidth;
+        const sh = img.naturalHeight * (1 - cropTop - cropBottom);
+
+        const imgAspect = sw / sh;
+        const vpAspect = w / h;
+        let dw = w, dh = h, dx = 0, dy = 0;
+        if (imgAspect > vpAspect) {
+          dh = h;
+          dw = h * imgAspect;
+          dx = (w - dw) / 2;
+        } else {
+          dw = w;
+          dh = w / imgAspect;
+          dy = (h - dh) / 2;
+        }
+
+        // Gentle breathing camera pan for On the Road feel
+        const panX = state.scene === 'road' ? Math.sin(t * 0.4) * 8 : 0;
+
+        ctx.clearRect(0, 0, w, h);
+        ctx.imageSmoothingEnabled = !v.pixelCrisp;
+        ctx.drawImage(img, sx, sy, sw, sh, dx + panX, dy, dw, dh);
+
+        // Time-of-day atmospheric color grade
+        if (tint.tintColor !== 'rgba(0,0,0,0)') {
+          ctx.fillStyle = tint.tintColor;
+          ctx.fillRect(0, 0, w, h);
+        }
+
+        // Real-time flickering additive lantern & firelight pools
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        for (let i = 0; i < v.lights.length; i++) {
+          const l = v.lights[i];
+          const flicker = 0.88 + Math.sin(t * 5.2 + i * 1.9) * 0.1 + Math.sin(t * 11.7 + i) * 0.04;
+          const cx = l.nx * w;
+          const cy = l.ny * h;
+          const rad = l.r * Math.min(w, h) * flicker;
+          const rg = ctx.createRadialGradient(cx, cy, 2, cx, cy, rad);
+          rg.addColorStop(0, l.color);
+          rg.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = rg;
+          ctx.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
+        }
+
+        // Drifting warm embers / fireflies
+        for (const e of embers) {
+          const ey = ((e.y - t * e.vy) % (h * 0.65) + h * 0.65) % (h * 0.65) + h * 0.22;
+          const ex = e.x + Math.sin(t * 1.8 + e.phase) * 10;
+          const alpha = 0.35 + 0.55 * Math.abs(Math.sin(t * 2.5 + e.phase));
+          ctx.fillStyle = `rgba(255, 214, 128, ${alpha.toFixed(2)})`;
+          ctx.beginPath();
+          ctx.arc(ex, ey, e.size, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        tickFps();
+        raf = requestAnimationFrame(frame);
+      }
+      raf = requestAnimationFrame(frame);
+      return { destroy() { cancelAnimationFrame(raf); renderHost.innerHTML = ''; } };
+    }
+
+    // =========================================================================
+    // 4. ENGINE B: PIXIJS V8 (WebGL2)
+    // =========================================================================
+    let pixiPromise = null;
+    function loadPixi() {
+      if (!pixiPromise) pixiPromise = import('https://cdn.jsdelivr.net/npm/pixi.js@8.6.6/dist/pixi.mjs');
+      return pixiPromise;
+    }
+
+    async function mountPixi() {
+      renderHost.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100%;color:#d1c2ae;font-size:12px;">Booting PixiJS v8 WebGL2…</div>';
+      let PIXI;
+      try {
+        PIXI = await loadPixi();
+      } catch (err) {
+        renderHost.innerHTML = `<div style="padding:24px;color:#fca5a5;font-size:12px;">PixiJS CDN unreachable offline (${err.message}).</div>`;
+        updateTelemetry('PixiJS v8 (Offline)', '~165 KB gz');
+        return { destroy() { renderHost.innerHTML = ''; } };
+      }
+
+      const v = VARIANTS[state.variant];
+      const imgUrl = (state.scene === 'road' && v.roadImgUrl) ? v.roadImgUrl : v.imgUrl;
+      const img = await loadImage(imgUrl);
+
+      const w = renderHost.clientWidth || 390;
+      const h = renderHost.clientHeight || 693;
+      const app = new PIXI.Application();
+      await app.init({ width: w, height: h, background: '#140f24', antialias: true, resolution: Math.min(window.devicePixelRatio || 1, 2), autoDensity: true });
+      renderHost.innerHTML = '';
+      renderHost.appendChild(app.canvas);
+
+      const cropTop = (state.scene === 'road' && state.variant === 'A') ? 0.10 : v.crop.top;
+      const cropBottom = (state.scene === 'road' && state.variant === 'A') ? 0.0 : v.crop.bottom;
+      const baseTex = PIXI.Texture.from(img);
+      baseTex.source.scaleMode = v.pixelCrisp ? 'nearest' : 'linear';
+      const frameRect = new PIXI.Rectangle(0, img.naturalHeight * cropTop, img.naturalWidth, img.naturalHeight * (1 - cropTop - cropBottom));
+      const bgTex = new PIXI.Texture({ source: baseTex.source, frame: frameRect });
+
+      const bg = new PIXI.Sprite(bgTex);
+      bg.anchor.set(0.5);
+      bg.x = w / 2;
+      bg.y = h / 2;
+      const scale = Math.max(w / frameRect.width, h / frameRect.height);
+      bg.scale.set(scale);
+      bg.tint = TIME_TINTS[state.timeOfDay].tintHex;
+      app.stage.addChild(bg);
+
+      // Soft radial glow texture
+      const gc = document.createElement('canvas');
+      gc.width = 96; gc.height = 96;
+      const gctx = gc.getContext('2d');
+      const rg = gctx.createRadialGradient(48, 48, 2, 48, 48, 48);
+      rg.addColorStop(0, 'rgba(255, 200, 96, 0.78)');
+      rg.addColorStop(1, 'rgba(0,0,0,0)');
+      gctx.fillStyle = rg; gctx.fillRect(0, 0, 96, 96);
+      const glowTex = PIXI.Texture.from(gc);
+
+      const glows = [];
+      const walkers = [];
+      let fgDune = null;
+
+      if (state.scene === 'road' && (state.variant === 'B' || state.variant === 'C')) {
+        // LIVE ANIMATED CARAVAN WALK CYCLE ON THE ROAD!
+        const isSil = state.variant === 'B';
+        const groundY = h * (v.roadGroundY || 0.72);
+        const ink = 0x1a1124;
+
+        function createTraveller(xPos, robeHex, scarfHex, phase, hasLantern) {
+          const root = new PIXI.Container();
+          root.x = xPos;
+          root.y = groundY;
+
+          const legL = new PIXI.Graphics();
+          const legR = new PIXI.Graphics();
+          const body = new PIXI.Graphics();
+          const lanternArm = new PIXI.Container();
+
+          if (isSil) {
+            legL.roundRect(-2, 0, 4, 15, 2).fill(0x160f22);
+            legR.roundRect(-2, 0, 4, 15, 2).fill(0x160f22);
+            body.moveTo(-7, -14).lineTo(7, -14).lineTo(10, 4).lineTo(-11, 4).closePath().fill(0x160f22);
+            body.circle(0, -21, 6.2).fill(0x160f22);
+            body.roundRect(-5, -16, 10, 3.5, 2).fill(scarfHex);
+          } else {
+            legL.roundRect(-2.5, 0, 5, 14, 2).fill(0x3a2634).stroke({ width: 1.5, color: ink });
+            legR.roundRect(-2.5, 0, 5, 14, 2).fill(0x2d1d29).stroke({ width: 1.5, color: ink });
+            body.moveTo(-8, -15).lineTo(8, -15).lineTo(11, 4).lineTo(-11, 4).closePath().fill(robeHex).stroke({ width: 1.8, color: ink });
+            body.circle(0, -22, 6.8).fill(0xe4b590).stroke({ width: 1.6, color: ink });
+            body.arc(0, -23, 7.2, Math.PI * 0.9, Math.PI * 2.1).closePath().fill(scarfHex).stroke({ width: 1.5, color: ink });
+          }
+
+          legL.y = 2; legR.y = 2;
+          root.addChild(legL, legR, body);
+
+          let lanternGlow = null;
+          if (hasLantern) {
+            const armG = new PIXI.Graphics();
+            armG.moveTo(4, -12).lineTo(12, -8).stroke({ width: 2.5, color: isSil ? 0x160f22 : ink });
+            armG.roundRect(10, -7, 5, 8, 1.5).fill(0xffe184).stroke({ width: 1.2, color: ink });
+            lanternArm.addChild(armG);
+            root.addChild(lanternArm);
+
+            lanternGlow = new PIXI.Sprite(glowTex);
+            lanternGlow.anchor.set(0.5);
+            lanternGlow.x = 12;
+            lanternGlow.y = -3;
+            lanternGlow.scale.set(0.68);
+            lanternGlow.blendMode = 'add';
+            root.addChild(lanternGlow);
+          }
+
+          app.stage.addChild(root);
+          return { type: 'walker', root, legL, legR, body, lanternArm, lanternGlow, phase, baseY: groundY };
+        }
+
+        function createCamelHowdah(xPos, phase) {
+          const root = new PIXI.Container();
+          root.x = xPos;
+          root.y = groundY;
+
+          const colBody = isSil ? 0x160f22 : 0xc68a53;
+          const colDark = isSil ? 0x120c1c : 0x9b6538;
+          const colHowdah = isSil ? 0x1b1229 : 0x9e363e;
+          const stroke = isSil ? null : { width: 1.8, color: ink };
+
+          const legs = [];
+          const legXs = [-16, -9, 10, 17];
+          for (let i = 0; i < 4; i++) {
+            const lg = new PIXI.Graphics();
+            lg.roundRect(-2.2, 0, 4.4, 24, 2).fill(i % 2 === 0 ? colBody : colDark);
+            if (stroke) lg.stroke(stroke);
+            lg.x = legXs[i];
+            lg.y = -24;
+            root.addChild(lg);
+            legs.push(lg);
+          }
+
+          const torso = new PIXI.Graphics();
+          torso.ellipse(0, -30, 22, 11).fill(colBody);
+          if (stroke) torso.stroke(stroke);
+          torso.moveTo(16, -32).quadraticCurveTo(28, -32, 30, -48).lineTo(38, -46).lineTo(36, -40).quadraticCurveTo(26, -26, 16, -24).closePath().fill(colBody);
+          if (stroke) torso.stroke(stroke);
+
+          torso.roundRect(-14, -64, 26, 24, 4).fill(colHowdah);
+          if (stroke) torso.stroke(stroke);
+          torso.roundRect(-7, -57, 12, 11, 2).fill(0xffd27a);
+          torso.circle(-1, -51, 3.8).fill(0x241730);
+          torso.roundRect(-5, -47, 8, 5, 2).fill(0x241730);
+          torso.moveTo(-16, -64).quadraticCurveTo(-1, -74, 14, -64).closePath().fill(isSil ? 0x261a38 : 0xe8b548);
+          if (stroke) torso.stroke(stroke);
+
+          root.addChild(torso);
+
+          const saddleGlow = new PIXI.Sprite(glowTex);
+          saddleGlow.anchor.set(0.5);
+          saddleGlow.x = -1;
+          saddleGlow.y = -50;
+          saddleGlow.scale.set(0.95);
+          saddleGlow.blendMode = 'add';
+          root.addChild(saddleGlow);
+
+          app.stage.addChild(root);
+          return { type: 'camel', root, legs, torso, saddleGlow, phase, baseY: groundY };
+        }
+
+        walkers.push(createTraveller(w * 0.19, 0x7a4e8c, 0xf2e2c4, 0.0, false));
+        walkers.push(createTraveller(w * 0.29, 0x3f848c, 0xf6c453, 1.4, true));
+        walkers.push(createCamelHowdah(w * 0.49, 0.6));
+        walkers.push(createTraveller(w * 0.72, 0xc78442, 0xfdf2d6, 2.2, true));
+        walkers.push(createTraveller(w * 0.83, 0x4b6a9c, 0xd88c74, 3.5, false));
+
+        fgDune = new PIXI.Graphics();
+        app.stage.addChild(fgDune);
+      } else {
+        for (let i = 0; i < v.lights.length; i++) {
+          const l = v.lights[i];
+          const sp = new PIXI.Sprite(glowTex);
+          sp.anchor.set(0.5);
+          sp.x = l.nx * w;
+          sp.y = l.ny * h;
+          const baseS = (l.r * Math.min(w, h) * 2) / 96;
+          sp.scale.set(baseS);
+          sp.blendMode = 'add';
+          app.stage.addChild(sp);
+          glows.push({ sp, baseS, i });
+        }
+      }
+
+      const embers = Array.from({ length: 28 }, (_, i) => {
+        const g = new PIXI.Graphics().circle(0, 0, state.scene === 'road' ? 1.6 : 2).fill(0xffd685);
+        g.x = ((i * 41) % 100) / 100 * w;
+        g.y = h * (0.35 + ((i * 29) % 50) / 100);
+        g.blendMode = 'add';
+        app.stage.addChild(g);
+        return { g, baseX: g.x, vy: 14 + (i % 5) * 5, vx: state.scene === 'road' ? -(18 + (i % 4) * 8) : 0, phase: i * 0.7 };
+      });
+
+      const rName = app.renderer.type === 1 ? 'PixiJS v8 (WebGL2)' : app.renderer.type === 2 ? 'PixiJS v8 (WebGPU)' : 'PixiJS v8 (Canvas)';
+      updateTelemetry(rName, '~165 KB gz');
+
+      let elapsed = 0;
+      app.ticker.add((ticker) => {
+        const dt = ticker.deltaMS / 1000;
+        elapsed += dt;
+
+        for (const gl of glows) {
+          gl.sp.scale.set(gl.baseS * (0.92 + Math.sin(elapsed * 5 + gl.i * 1.7) * 0.1));
+        }
+
+        for (const wk of walkers) {
+          const cycle = elapsed * 4.4 + wk.phase;
+          if (wk.type === 'walker') {
+            wk.legL.rotation = Math.sin(cycle) * 0.42;
+            wk.legR.rotation = -Math.sin(cycle) * 0.42;
+            wk.root.y = wk.baseY - Math.abs(Math.sin(cycle)) * 2.4;
+            wk.body.rotation = Math.sin(cycle) * 0.04;
+            if (wk.lanternArm) wk.lanternArm.rotation = Math.sin(cycle + 0.6) * 0.08;
+            if (wk.lanternGlow) wk.lanternGlow.scale.set(0.66 + Math.sin(elapsed * 6 + wk.phase) * 0.06);
+          } else if (wk.type === 'camel') {
+            wk.legs[0].rotation = Math.sin(cycle * 0.75) * 0.28;
+            wk.legs[1].rotation = Math.sin(cycle * 0.75 + Math.PI) * 0.28;
+            wk.legs[2].rotation = Math.sin(cycle * 0.75 + 0.5) * 0.28;
+            wk.legs[3].rotation = Math.sin(cycle * 0.75 + Math.PI + 0.5) * 0.28;
+            wk.torso.y = -Math.abs(Math.sin(cycle * 0.75)) * 2.2;
+            wk.torso.rotation = Math.sin(cycle * 0.75) * 0.025;
+            wk.saddleGlow.scale.set(0.94 + Math.sin(elapsed * 5 + wk.phase) * 0.07);
+          }
+        }
+
+        if (fgDune) {
+          const scroll = elapsed * 26;
+          fgDune.clear();
+          fgDune.moveTo(0, h);
+          const base = h * 0.90;
+          for (let x = 0; x <= w; x += 14) {
+            const y = base + Math.sin((x + scroll) * 0.015) * 10 + Math.cos((x + scroll) * 0.008) * 6;
+            fgDune.lineTo(x, y);
+          }
+          fgDune.lineTo(w, h).closePath().fill({ color: 0x120c1d, alpha: 0.72 });
+        }
+
+        for (const e of embers) {
+          if (state.scene === 'road') {
+            e.g.x += e.vx * dt;
+            e.g.y += Math.sin(elapsed * 2 + e.phase) * 6 * dt;
+            if (e.g.x < -10) e.g.x = w + 10;
+          } else {
+            e.g.y -= e.vy * dt;
+            if (e.g.y < h * 0.2) e.g.y = h * 0.85;
+            e.g.x = e.baseX + Math.sin(elapsed * 1.8 + e.phase) * 10;
+          }
+        }
+        tickFps();
+      });
+
+      return { destroy() { app.destroy(true, { children: true, texture: true }); renderHost.innerHTML = ''; } };
+    }
+
+    // =========================================================================
+    // 5B. ENGINE D: THREE.JS (ORTHOGRAPHIC 3D SILHOUETTES OVER 2D ENVIRONMENT)
+    //     Journey / Sword of the Sea aesthetic — 2D backdrop + 3D ortho rigs
+    // =========================================================================
+    let threePromise = null;
+    function loadThree() {
+      if (!threePromise) threePromise = import('https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js');
+      return threePromise;
+    }
+
+    async function mountThree() {
+      renderHost.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100%;color:#d1c2ae;font-size:12px;">Booting Three.js Orthographic 3D…</div>';
+      let THREE;
+      try {
+        THREE = await loadThree();
+      } catch (err) {
+        renderHost.innerHTML = `<div style="padding:24px;color:#fca5a5;font-size:12px;">Three.js CDN unreachable offline (${err.message}).</div>`;
+        updateTelemetry('Three.js (Offline)', '~160 KB gz');
+        return { destroy() { renderHost.innerHTML = ''; } };
+      }
+
+      const v = VARIANTS[state.variant];
+      const imgUrl = (state.scene === 'road' && v.roadImgUrl) ? v.roadImgUrl : v.imgUrl;
+
+      // Rich per-time-of-day 3D lighting & backdrop grade (deeper warmth/coolness & rim contrast)
+      const THREE_THEMES = {
+        twilight: {
+          bgTint: 0xffffff,
+          washTop: 'rgba(18, 10, 38, 0.14)',
+          washHorizon: 'rgba(235, 140, 72, 0.12)',
+          ambientCol: 0x24153d, ambientInt: 1.15,
+          rimCol: 0xffcc80, rimInt: 2.9,
+          fillCol: 0x523978, fillInt: 0.75,
+          lanternCol: 0xffb54c, lanternInt: 720,
+          glowInner: 'rgba(255, 212, 112, 0.94)',
+          glowMid: 'rgba(246, 168, 66, 0.36)',
+          duneCol: '#100a1c',
+          dustCol: 0xffd785,
+        },
+        iftar: {
+          bgTint: 0xffb070, // deep warm multiplicative sunset grade (matches/beats PixiJS tint)
+          washTop: 'rgba(56, 14, 28, 0.24)',
+          washHorizon: 'rgba(255, 138, 42, 0.34)',
+          ambientCol: 0x3d1620, ambientInt: 1.25,
+          rimCol: 0xff9436, rimInt: 4.4, // molten sunset rim light
+          fillCol: 0x8f3430, fillInt: 1.0,
+          lanternCol: 0xffa630, lanternInt: 920,
+          glowInner: 'rgba(255, 224, 130, 0.98)',
+          glowMid: 'rgba(255, 126, 38, 0.48)',
+          duneCol: '#1f0b14',
+          dustCol: 0xffb85c,
+        },
+        suhoor: {
+          bgTint: 0x72a4f0, // deep cool pre-dawn sapphire multiply
+          washTop: 'rgba(6, 14, 38, 0.36)',
+          washHorizon: 'rgba(72, 152, 220, 0.24)',
+          ambientCol: 0x0c1938, ambientInt: 1.1,
+          rimCol: 0x8fd6ff, rimInt: 3.9, // crisp silver-cyan moonlight rim
+          fillCol: 0x24487d, fillInt: 0.95,
+          lanternCol: 0xffc05c, lanternInt: 980, // warm amber lanterns pop dramatically against cool blue!
+          glowInner: 'rgba(255, 226, 148, 0.96)',
+          glowMid: 'rgba(246, 178, 84, 0.42)',
+          duneCol: '#070e21',
+          dustCol: 0x9ce2ff,
+        },
+      };
+      const tTheme = THREE_THEMES[state.timeOfDay] || THREE_THEMES.twilight;
+
+      const w = renderHost.clientWidth || 390;
+      const h = renderHost.clientHeight || 693;
+
+      renderHost.innerHTML = '';
+      const img = await loadImage(imgUrl);
+
+      // Single unified WebGL canvas with 2D backdrop texture + 3D ortho silhouettes + true lighting
+      const renderer = new THREE.WebGLRenderer({ alpha: false, antialias: true, powerPreference: 'high-performance' });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(w, h);
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.12;
+      renderer.domElement.style.cssText = 'position:absolute; inset:0; width:100%; height:100%;';
+      renderHost.appendChild(renderer.domElement);
+
+      const scene = new THREE.Scene();
+      const camera = new THREE.OrthographicCamera(-w / 2, w / 2, h / 2, -h / 2, -300, 300);
+      camera.position.set(0, 0, 150);
+
+      // Layer 1: 2D backdrop plane inside Three.js with true multiplicative color tint!
+      const bgTex = new THREE.Texture(img);
+      bgTex.colorSpace = THREE.SRGBColorSpace;
+      bgTex.needsUpdate = true;
+      const imgAspect = img.naturalWidth / img.naturalHeight;
+      const vpAspect = w / h;
+      const bgW = imgAspect > vpAspect ? h * imgAspect : w;
+      const bgH = imgAspect > vpAspect ? h : w / imgAspect;
+      const bgPlane = new THREE.Mesh(
+        new THREE.PlaneGeometry(bgW, bgH),
+        new THREE.MeshBasicMaterial({ map: bgTex, color: tTheme.bgTint, depthWrite: false })
+      );
+      bgPlane.position.set(0, 0, -140);
+      scene.add(bgPlane);
+
+      // Layer 1b: Subtle atmospheric depth wash (adds deep shadow top & glowing horizon contrast)
+      const washC = document.createElement('canvas');
+      washC.width = 4; washC.height = 256;
+      const wctx = washC.getContext('2d');
+      const wg = wctx.createLinearGradient(0, 0, 0, 256);
+      wg.addColorStop(0, tTheme.washTop);
+      wg.addColorStop(0.58, tTheme.washHorizon);
+      wg.addColorStop(1, tTheme.washTop);
+      wctx.fillStyle = wg; wctx.fillRect(0, 0, 4, 256);
+      const washTex = new THREE.CanvasTexture(washC);
+      const washPlane = new THREE.Mesh(
+        new THREE.PlaneGeometry(w, h),
+        new THREE.MeshBasicMaterial({ map: washTex, transparent: true, depthWrite: false })
+      );
+      washPlane.position.set(0, 0, -120);
+      scene.add(washPlane);
+
+      // Dynamic Journey / Sword of the Sea 3D lighting rig
+      const ambient = new THREE.AmbientLight(tTheme.ambientCol, tTheme.ambientInt);
+      scene.add(ambient);
+
+      const rimLight = new THREE.DirectionalLight(tTheme.rimCol, tTheme.rimInt);
+      rimLight.position.set(120, 95, -110); // behind-right rim light
+      scene.add(rimLight);
+
+      const fillLight = new THREE.DirectionalLight(tTheme.fillCol, tTheme.fillInt);
+      fillLight.position.set(-80, 60, 120);
+      scene.add(fillLight);
+
+      // Soft radial glow sprite texture for lanterns (matches time-of-day warmth)
+      const gc = document.createElement('canvas');
+      gc.width = 96; gc.height = 96;
+      const gctx = gc.getContext('2d');
+      const rg = gctx.createRadialGradient(48, 48, 2, 48, 48, 48);
+      rg.addColorStop(0, tTheme.glowInner);
+      rg.addColorStop(0.45, tTheme.glowMid);
+      rg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      gctx.fillStyle = rg; gctx.fillRect(0, 0, 96, 96);
+      const glowTex = new THREE.CanvasTexture(gc);
+
+      // Ground ridge Y in Three.js ortho coordinates (top is +h/2, bottom is -h/2)
+      const groundNorm = v.roadGroundY || 0.695;
+      const groundY = h / 2 - h * groundNorm;
+
+      // Shared materials (low-poly flat-shaded twilight silhouettes with warm rim response)
+      const silhouetteMat = new THREE.MeshStandardMaterial({
+        color: 0x160f24,
+        roughness: 0.78,
+        metalness: 0.08,
+        flatShading: true,
+      });
+      const silhouetteMidMat = new THREE.MeshStandardMaterial({
+        color: 0x221736,
+        roughness: 0.72,
+        metalness: 0.1,
+        flatShading: true,
+      });
+      const lanternCoreMat = new THREE.MeshBasicMaterial({ color: 0xffe799 });
+
+      const rigs = [];
+
+      // 3D Journey-style Robed Traveller with animated 5-segment flowing scarf & real PointLight
+      function buildTraveller3D(xPos, zPos, scarfColor, phase, hasLantern, scale = 1.0) {
+        const root = new THREE.Group();
+        root.position.set(xPos, groundY, zPos);
+        root.scale.setScalar(scale);
+        // Slight 3/4 side-profile turn so 3D form & rim light read cleanly in ortho view!
+        root.rotation.y = Math.PI * 0.42;
+
+        // Articulated Legs
+        const legGeo = new THREE.CylinderGeometry(2.1, 1.5, 16, 6);
+        legGeo.translate(0, -8, 0);
+        const legL = new THREE.Mesh(legGeo, silhouetteMat);
+        legL.position.set(-2.2, 16, 0);
+        const legR = new THREE.Mesh(legGeo, silhouetteMat);
+        legR.position.set(2.2, 16, 0);
+        root.add(legL, legR);
+
+        // Conical flowing cloak torso
+        const torsoGroup = new THREE.Group();
+        torsoGroup.position.set(0, 14, 0);
+
+        const cloakGeo = new THREE.ConeGeometry(10.5, 24, 7);
+        const cloak = new THREE.Mesh(cloakGeo, silhouetteMat);
+        cloak.position.set(0, 11, 0);
+        torsoGroup.add(cloak);
+
+        // Shoulder mantle
+        const mantleGeo = new THREE.CylinderGeometry(5.5, 9.8, 7, 7);
+        const mantle = new THREE.Mesh(mantleGeo, silhouetteMidMat);
+        mantle.position.set(0, 21, 0);
+        torsoGroup.add(mantle);
+
+        // Hooded head
+        const head = new THREE.Mesh(new THREE.IcosahedronGeometry(5.6, 1), silhouetteMat);
+        head.position.set(0, 28, 0.5);
+        torsoGroup.add(head);
+
+        const hoodTip = new THREE.Mesh(new THREE.ConeGeometry(5.4, 8, 6), silhouetteMidMat);
+        hoodTip.position.set(0, 31, -2.2);
+        hoodTip.rotation.x = -0.55;
+        torsoGroup.add(hoodTip);
+
+        // Glowing scarf collar + 5-segment flowing Journey scarf trailing behind!
+        const scarfMat = new THREE.MeshStandardMaterial({
+          color: scarfColor,
+          emissive: scarfColor,
+          emissiveIntensity: 0.28,
+          roughness: 0.6,
+          flatShading: true,
+        });
+        const collar = new THREE.Mesh(new THREE.TorusGeometry(5.2, 1.4, 5, 8), scarfMat);
+        collar.rotation.x = Math.PI / 2;
+        collar.position.set(0, 23.5, 0);
+        torsoGroup.add(collar);
+
+        const scarfSegments = [];
+        let parentSeg = torsoGroup;
+        for (let s = 0; s < 5; s++) {
+          const segPivot = new THREE.Group();
+          if (s === 0) segPivot.position.set(0, 22, -4.5);
+          else segPivot.position.set(0, 0, -5.2);
+          const segMesh = new THREE.Mesh(new THREE.BoxGeometry(3.2 - s * 0.3, 1.1, 5.6), scarfMat);
+          segMesh.position.set(0, 0, -2.6);
+          segPivot.add(segMesh);
+          parentSeg.add(segPivot);
+          scarfSegments.push(segPivot);
+          parentSeg = segPivot;
+        }
+
+        // Lantern arm + real 3D PointLight
+        let lanternPivot = null;
+        let lanternSprite = null;
+        let lanternLight = null;
+        if (hasLantern) {
+          lanternPivot = new THREE.Group();
+          lanternPivot.position.set(4.5, 20, 4);
+          const arm = new THREE.Mesh(new THREE.CylinderGeometry(1.3, 1.1, 10, 5), silhouetteMat);
+          arm.rotation.x = Math.PI * 0.35;
+          arm.position.set(0, -2, 4);
+          lanternPivot.add(arm);
+
+          const lantern = new THREE.Mesh(new THREE.OctahedronGeometry(3.4, 0), lanternCoreMat);
+          lantern.position.set(0, -6.5, 8.5);
+          lanternPivot.add(lantern);
+
+          lanternLight = new THREE.PointLight(tTheme.lanternCol, tTheme.lanternInt, 130, 1.65);
+          lanternLight.position.set(0, -6.5, 10);
+          lanternPivot.add(lanternLight);
+
+          const spMat = new THREE.SpriteMaterial({ map: glowTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
+          lanternSprite = new THREE.Sprite(spMat);
+          lanternSprite.scale.set(44, 44, 1);
+          lanternSprite.position.set(0, -6.5, 8.5);
+          lanternPivot.add(lanternSprite);
+
+          torsoGroup.add(lanternPivot);
+        }
+
+        root.add(torsoGroup);
+        scene.add(root);
+        return { type: 'walker', root, legL, legR, torsoGroup, scarfSegments, lanternPivot, lanternSprite, lanternLight, phase, baseY: groundY };
+      }
+
+      // 3D Low-Poly Camel + Draped Howdah (ortho silhouette + golden interior glow)
+      function buildCamelHowdah3D(xPos, zPos, phase) {
+        const root = new THREE.Group();
+        root.position.set(xPos, groundY, zPos);
+        root.rotation.y = Math.PI * 0.44;
+
+        // 4 Articulated Legs
+        const legGeo = new THREE.CylinderGeometry(2.5, 1.6, 26, 6);
+        legGeo.translate(0, -13, 0);
+        const legCoords = [
+          [-5.5, 26, -13],
+          [5.5, 26, -13],
+          [-5.5, 26, 13],
+          [5.5, 26, 13],
+        ];
+        const legs = legCoords.map(([lx, ly, lz]) => {
+          const lg = new THREE.Mesh(legGeo, silhouetteMat);
+          lg.position.set(lx, ly, lz);
+          root.add(lg);
+          return lg;
+        });
+
+        const bodyGroup = new THREE.Group();
+        bodyGroup.position.set(0, 29, 0);
+
+        // Camel torso
+        const torso = new THREE.Mesh(new THREE.SphereGeometry(15, 8, 6), silhouetteMat);
+        torso.scale.set(0.62, 0.72, 1.45);
+        bodyGroup.add(torso);
+
+        // Curved neck + head facing forward (+Z)
+        const neck = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 5.2, 22, 6), silhouetteMat);
+        neck.position.set(0, 12, 21);
+        neck.rotation.x = 0.48;
+        bodyGroup.add(neck);
+
+        const head = new THREE.Mesh(new THREE.BoxGeometry(6.5, 6.2, 12), silhouetteMidMat);
+        head.position.set(0, 21, 29);
+        head.rotation.x = 0.15;
+        bodyGroup.add(head);
+
+        // Draped Howdah canopy on back
+        const howdahMat = new THREE.MeshStandardMaterial({ color: 0x2a1638, roughness: 0.7, flatShading: true });
+        const roofMat = new THREE.MeshStandardMaterial({ color: 0xc98a3c, emissive: 0x6e3e12, emissiveIntensity: 0.35, roughness: 0.55, flatShading: true });
+
+        const canopy = new THREE.Mesh(new THREE.BoxGeometry(18, 22, 24), howdahMat);
+        canopy.position.set(0, 21, -2);
+        bodyGroup.add(canopy);
+
+        // Warm glowing interior windows on both sides of Howdah
+        const winGeo = new THREE.PlaneGeometry(11, 11);
+        const winMat = new THREE.MeshBasicMaterial({ color: 0xffd782, side: THREE.DoubleSide });
+        const winL = new THREE.Mesh(winGeo, winMat);
+        winL.position.set(9.2, 21, -2);
+        winL.rotation.y = Math.PI / 2;
+        const winR = new THREE.Mesh(winGeo, winMat);
+        winR.position.set(-9.2, 21, -2);
+        winR.rotation.y = -Math.PI / 2;
+        bodyGroup.add(winL, winR);
+
+        // Resting silhouette inside window
+        const sitter = new THREE.Mesh(new THREE.SphereGeometry(3.2, 6, 6), silhouetteMat);
+        sitter.position.set(9.4, 20.5, -2);
+        bodyGroup.add(sitter);
+
+        // Domed golden roof
+        const roof = new THREE.Mesh(new THREE.ConeGeometry(16, 11, 4), roofMat);
+        roof.position.set(0, 37, -2);
+        roof.rotation.y = Math.PI / 4;
+        bodyGroup.add(roof);
+
+        // Howdah PointLight + soft additive halo
+        const hLight = new THREE.PointLight(tTheme.lanternCol, tTheme.lanternInt * 1.35, 165, 1.55);
+        hLight.position.set(16, 22, -2);
+        bodyGroup.add(hLight);
+
+        const spMat = new THREE.SpriteMaterial({ map: glowTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
+        const hSprite = new THREE.Sprite(spMat);
+        hSprite.scale.set(68, 68, 1);
+        hSprite.position.set(0, 21, -2);
+        bodyGroup.add(hSprite);
+
+        root.add(bodyGroup);
+        scene.add(root);
+        return { type: 'camel', root, legs, bodyGroup, hSprite, hLight, phase, baseY: groundY };
+      }
+
+      // Assemble 3D Journey-inspired Caravan across the 2D ridge!
+      rigs.push(buildTraveller3D(-w * 0.31, -8, 0xd97d54, 0.0, false, 0.92));
+      rigs.push(buildTraveller3D(-w * 0.19, 4, 0xf6c453, 1.4, true, 0.98));
+      rigs.push(buildCamelHowdah3D(0, 0, 0.6));
+      rigs.push(buildTraveller3D(w * 0.22, 8, 0x58c4b8, 2.2, true, 1.0));
+      rigs.push(buildTraveller3D(w * 0.34, -4, 0xe89b74, 3.5, false, 0.94));
+
+      // Drifting 3D wind-blown golden sand/ember motes
+      const pCount = 42;
+      const pPos = new Float32Array(pCount * 3);
+      for (let i = 0; i < pCount; i++) {
+        pPos[i * 3] = (Math.random() - 0.5) * w;
+        pPos[i * 3 + 1] = groundY - 40 + Math.random() * 140;
+        pPos[i * 3 + 2] = (Math.random() - 0.5) * 60;
+      }
+      const pGeo = new THREE.BufferGeometry();
+      pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+      const pMat = new THREE.PointsMaterial({ color: tTheme.dustCol, size: 3.4, transparent: true, opacity: 0.78, blending: THREE.AdditiveBlending, depthWrite: false });
+      const dustPoints = new THREE.Points(pGeo, pMat);
+      scene.add(dustPoints);
+
+      // Subtle scrolling foreground shadow dune plane at bottom to ground forward motion
+      const fgCanvas = document.createElement('canvas');
+      fgCanvas.width = 512; fgCanvas.height = 128;
+      const fctx = fgCanvas.getContext('2d');
+      fctx.fillStyle = tTheme.duneCol;
+      fctx.beginPath();
+      fctx.moveTo(0, 128);
+      for (let x = 0; x <= 512; x += 8) {
+        const y = 44 + Math.sin((x / 512) * Math.PI * 2) * 18 + Math.cos((x / 512) * Math.PI * 4) * 8;
+        fctx.lineTo(x, y);
+      }
+      fctx.lineTo(512, 128);
+      fctx.closePath();
+      fctx.fill();
+      const fgTex = new THREE.CanvasTexture(fgCanvas);
+      fgTex.wrapS = THREE.RepeatWrapping;
+      const fgMesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(w + 20, 110),
+        new THREE.MeshBasicMaterial({ map: fgTex, transparent: true, opacity: 0.82 })
+      );
+      fgMesh.position.set(0, -h / 2 + 44, 40);
+      scene.add(fgMesh);
+
+      updateTelemetry('Three.js (Ortho 3D)', '~160 KB gz');
+
+      let raf = 0;
+      let prev = performance.now();
+      let elapsed = 0;
+
+      function animate(now) {
+        const dt = Math.min((now - prev) / 1000, 0.05);
+        prev = now;
+        elapsed += dt;
+
+        // Animate 3D Caravan rigs
+        for (const r of rigs) {
+          const cycle = elapsed * 4.2 + r.phase;
+          if (r.type === 'walker') {
+            r.legL.rotation.x = Math.sin(cycle) * 0.46;
+            r.legR.rotation.x = -Math.sin(cycle) * 0.46;
+            r.root.position.y = r.baseY + Math.abs(Math.sin(cycle)) * 2.2;
+            r.torsoGroup.rotation.x = 0.06 + Math.sin(cycle) * 0.04;
+            // Flowing Journey scarf wave
+            r.scarfSegments.forEach((seg, idx) => {
+              seg.rotation.x = -0.18 + Math.sin(elapsed * 5.2 - idx * 0.7 + r.phase) * (0.14 + idx * 0.04);
+              seg.rotation.y = Math.cos(elapsed * 3.1 - idx * 0.6 + r.phase) * 0.08;
+            });
+            if (r.lanternPivot) {
+              r.lanternPivot.rotation.x = Math.sin(cycle + 0.5) * 0.12;
+              r.lanternSprite.scale.setScalar(42 + Math.sin(elapsed * 6 + r.phase) * 4);
+              r.lanternLight.intensity = 620 + Math.sin(elapsed * 7 + r.phase) * 90;
+            }
+          } else if (r.type === 'camel') {
+            const c = cycle * 0.72;
+            r.legs[0].rotation.x = Math.sin(c) * 0.30;
+            r.legs[1].rotation.x = Math.sin(c + Math.PI) * 0.30;
+            r.legs[2].rotation.x = Math.sin(c + 0.5) * 0.30;
+            r.legs[3].rotation.x = Math.sin(c + Math.PI + 0.5) * 0.30;
+            r.bodyGroup.position.y = 29 + Math.abs(Math.sin(c)) * 2.4;
+            r.bodyGroup.rotation.x = Math.sin(c) * 0.03;
+            r.hSprite.scale.setScalar(66 + Math.sin(elapsed * 5 + r.phase) * 5);
+            r.hLight.intensity = 880 + Math.sin(elapsed * 6 + r.phase) * 110;
+          }
+        }
+
+        // Scroll foreground silhouette dune + windblown sand motes
+        fgTex.offset.x = (elapsed * 0.065) % 1;
+        const arr = pGeo.attributes.position.array;
+        for (let i = 0; i < pCount; i++) {
+          arr[i * 3] -= (26 + (i % 5) * 7) * dt;
+          arr[i * 3 + 1] += Math.sin(elapsed * 2 + i) * 5 * dt;
+          if (arr[i * 3] < -w / 2 - 10) arr[i * 3] = w / 2 + 10;
+        }
+        pGeo.attributes.position.needsUpdate = true;
+
+        renderer.render(scene, camera);
+        tickFps();
+        raf = requestAnimationFrame(animate);
+      }
+
+      raf = requestAnimationFrame(animate);
+      return {
+        destroy() {
+          cancelAnimationFrame(raf);
+          renderer.dispose();
+          renderHost.innerHTML = '';
+        },
+      };
+    }
+
+    // =========================================================================
+    // 5. ENGINE C: LAYERED DOM / CSS
+    // =========================================================================
+    function mountDom() {
+      const v = VARIANTS[state.variant];
+      const imgUrl = (state.scene === 'road' && state.variant === 'A') ? v.roadImgUrl : v.imgUrl;
+      const tint = TIME_TINTS[state.timeOfDay];
+
+      renderHost.innerHTML = '';
+      const wrap = document.createElement('div');
+      wrap.className = 'dom-plate-wrap';
+
+      const img = document.createElement('img');
+      img.className = 'dom-plate-img' + (v.pixelCrisp ? ' pixel-crisp' : '');
+      img.src = imgUrl;
+      img.style.filter = tint.cssFilter;
+      if (v.crop.top > 0) {
+        img.style.transform = 'scale(1.26)';
+        img.style.objectPosition = '50% 48%';
+      }
+      wrap.appendChild(img);
+
+      for (let i = 0; i < v.lights.length; i++) {
+        const l = v.lights[i];
+        const gl = document.createElement('div');
+        gl.className = 'dom-glow';
+        const size = Math.round(l.r * 780);
+        gl.style.width = `${size}px`;
+        gl.style.height = `${size}px`;
+        gl.style.left = `${l.nx * 100}%`;
+        gl.style.top = `${l.ny * 100}%`;
+        gl.style.background = `radial-gradient(circle, ${l.color} 0%, rgba(0,0,0,0) 70%)`;
+        gl.style.animationDelay = `${i * 0.4}s`;
+        wrap.appendChild(gl);
+      }
+
+      for (let i = 0; i < 22; i++) {
+        const em = document.createElement('div');
+        em.className = 'dom-ember';
+        em.style.left = `${(i * 23 + 6) % 90}%`;
+        em.style.top = `${45 + ((i * 17) % 40)}%`;
+        em.style.setProperty('--dur', `${3 + (i % 4) * 0.7}s`);
+        em.style.setProperty('--dx', `${(i % 2 === 0 ? 1 : -1) * 14}px`);
+        em.style.animationDelay = `${-(i * 0.4)}s`;
+        wrap.appendChild(em);
+      }
+
+      renderHost.appendChild(wrap);
+      updateTelemetry('Layered DOM / CSS', '0 KB');
+
+      let raf = 0;
+      function loop() { tickFps(); raf = requestAnimationFrame(loop); }
+      raf = requestAnimationFrame(loop);
+      return { destroy() { cancelAnimationFrame(raf); renderHost.innerHTML = ''; } };
+    }
+
+    // =========================================================================
+    // 6. ORCHESTRATOR & UI WIRING
+    // =========================================================================
+    let activeEngine = null;
+    let mountGen = 0;
+
+    async function remount() {
+      const gen = ++mountGen;
+      if (activeEngine) { activeEngine.destroy(); activeEngine = null; }
+
+      const v = VARIANTS[state.variant];
+      document.getElementById('hud-countdown').textContent = TIME_TINTS[state.timeOfDay].countdown;
+      document.getElementById('hud-place-title').textContent =
+        state.scene === 'road' ? 'On the Road' : state.scene === 'campsite' ? 'Campsite' : 'Station Courtyard';
+      document.getElementById('hud-place-sub').textContent =
+        state.scene === 'station' ? 'PNW Station · 18 gathered' : 'Al-Noor Caravan · 8 travelling';
+
+      document.getElementById('switcher-label').innerHTML = `${state.variant} (${v.name})<small>Use ← / → or ?variant=A|B|C</small>`;
+      document.getElementById('variant-desc').innerHTML = v.desc;
+
+      const url = new URL(window.location.href);
+      url.searchParams.set('variant', state.variant);
+      window.history.replaceState({}, '', url);
+
+      renderHotspots();
+
+      let eng;
+      if (state.engine === 'canvas') eng = await mountCanvas();
+      else if (state.engine === 'pixi') eng = await mountPixi();
+      else if (state.engine === 'three') eng = await mountThree();
+      else eng = mountDom();
+
+      if (gen !== mountGen) { eng.destroy(); return; }
+      activeEngine = eng;
+    }
+
+    const ORDER = ['A', 'B', 'C'];
+    function setVariant(key) {
+      state.variant = VARIANTS[key] ? key : 'B';
+      remount();
+    }
+    function cycle(dir) {
+      const idx = ORDER.indexOf(state.variant);
+      setVariant(ORDER[(idx + dir + ORDER.length) % ORDER.length]);
+    }
+
+    document.getElementById('prev-variant').addEventListener('click', () => cycle(-1));
+    document.getElementById('next-variant').addEventListener('click', () => cycle(1));
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowLeft') cycle(-1);
+      if (e.key === 'ArrowRight') cycle(1);
+      if (e.key === 'Escape') document.getElementById('matrix-modal').classList.remove('open');
+    });
+
+    function wireGroup(id, attr, cb) {
+      const el = document.getElementById(id);
+      el.querySelectorAll('button').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          el.querySelectorAll('button').forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          cb(btn.dataset[attr]);
+        });
+      });
+    }
+
+    wireGroup('engine-ctrl', 'engine', (val) => { state.engine = val; remount(); });
+    wireGroup('time-ctrl', 'time', (val) => { state.timeOfDay = val; remount(); });
+    wireGroup('vp-ctrl', 'vp', (val) => {
+      state.viewport = val;
+      document.getElementById('device-frame').classList.toggle('desktop', val === 'desktop');
+      setTimeout(() => remount(), 230);
+    });
+
+    function setScene(scene) {
+      state.scene = scene;
+      document.getElementById('scene-road-btn').classList.toggle('active', scene === 'road');
+      document.getElementById('scene-camp-btn').classList.toggle('active', scene === 'campsite');
+      document.getElementById('scene-station-btn').classList.toggle('active', scene === 'station');
+      remount();
+    }
+    document.getElementById('scene-road-btn').addEventListener('click', () => setScene('road'));
+    document.getElementById('scene-camp-btn').addEventListener('click', () => setScene('campsite'));
+    document.getElementById('scene-station-btn').addEventListener('click', () => setScene('station'));
+
+    document.getElementById('hide-ui-btn').addEventListener('click', () => {
+      state.hideUi = !state.hideUi;
+      document.getElementById('app-hud').classList.toggle('hidden-chrome', state.hideUi);
+      document.getElementById('hide-ui-btn').textContent = state.hideUi ? 'Show UI' : 'Hide UI';
+      renderHotspots();
+    });
+
+    document.querySelectorAll('.dock-item').forEach((b) => b.addEventListener('click', () => showToast(`${b.dataset.action} (placeholder)`)));
+    document.getElementById('qr-btn').addEventListener('click', () => showToast('QR Invite sheet (agreed in #4)'));
+
+    const modal = document.getElementById('matrix-modal');
+    document.getElementById('open-matrix-btn').addEventListener('click', () => modal.classList.add('open'));
+    document.getElementById('close-matrix-btn').addEventListener('click', () => modal.classList.remove('open'));
+    modal.addEventListener('click', (e) => { if (e.target === modal) modal.classList.remove('open'); });
+
+    const params = new URLSearchParams(window.location.search);
+    const initialEngine = params.get('engine');
+    if (initialEngine && ['canvas', 'pixi', 'three', 'dom'].includes(initialEngine)) {
+      state.engine = initialEngine;
+      document.querySelectorAll('#engine-ctrl button').forEach((b) => {
+        b.classList.toggle('active', b.dataset.engine === state.engine);
+      });
+    }
+    const initialScene = params.get('scene');
+    if (initialScene && ['road', 'campsite', 'station'].includes(initialScene)) {
+      state.scene = initialScene;
+      document.getElementById('scene-road-btn').classList.toggle('active', state.scene === 'road');
+      document.getElementById('scene-camp-btn').classList.toggle('active', state.scene === 'campsite');
+      document.getElementById('scene-station-btn').classList.toggle('active', state.scene === 'station');
+    }
+    const initial = (params.get('variant') || 'B').toUpperCase();
+    setVariant(initial);
+  </script>
+</body>
+</html>
