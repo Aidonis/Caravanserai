@@ -1,6 +1,6 @@
-# Caravanserai
+# Project: Caravan
 
-A cozy, zero-guilt Ramadan social presence game where small private groups travel together and gather with their region at shared public hubs. "Caravanserai" is a code name; the product name is TBD.
+A cozy, zero-guilt Ramadan social presence game where small private groups travel together and gather with their region at shared public hubs. "Project: Caravan" is the working name; the final product name is TBD.
 
 ## Places & groups
 
