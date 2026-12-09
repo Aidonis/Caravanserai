@@ -1,0 +1,2837 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>PROTOTYPE (Pass 2) — Final-Frame Courtyard: Full 3D vs 2.5D Plate (#14)</title>
+  <!--
+    THROWAWAY UI PROTOTYPE (Pass 2) — Wayfinder Ticket #14 (HITL)
+    Directly compares Full 3D Three.js vs 2.5D Painted Plate on the winning
+    Asymmetric Intimate Corner composition (Station-Asym), switchable via ?variant=A|B,
+    the floating bottom bar, or Left/Right arrow keys:
+
+      ?variant=A  Full 3D Three.js Courtyard (Asymmetric Corner)
+                  True stylized 3D sandstone colonnade, corner portal, hero alcove,
+                  octagonal fountain, 6 open-front hex Majlis (6×5) with 3D Fresnel-rimmed
+                  silhouette avatars, grounded ambient floor lamps, and 16 physical hanging
+                  Dua Lanterns (unlit dark-iron cages -> glowing emissive lights).
+                  5-prayer sun/moonlight, lit lanterns, Pass Tea, and Say Ameen warmth
+                  blooms genuinely illuminate the 3D walls, arches, water, and robes.
+
+      ?variant=B  2.5D Painted Plate (Station-Asym) + Light-Reactive Overlay
+                  Same Asymmetric Corner composition using the generated 2D concept plate
+                  with live GLSL3 sky cutout, 16 unlit-to-lit hanging Dua Lanterns arranged
+                  cleanly along the upper colonnade/garlands, and screen-space glow washes.
+
+    Pass 2 Refinements:
+      - All 16 hanging Dua Lanterns hang physically UNLIT from the start (dark wrought-iron
+        cages) so players never hunt for tiny hooks, and clearly distinguish hanging Dua
+        Lanterns from grounded ambient floor lamps.
+      - Say Ameen prompt dismisses right after a brief "Intention held" flash (~650ms) and
+        keeps a calm ~4.5s breathing gap before showing the next queued intention.
+      - 4-action dock mirrors the 4 diegetic fixtures 1:1 (State, Pass Tea, Light Lantern,
+        Lantern Board — standalone Say Ameen removed from dock).
+      - Opt-in quarter-circle Thumb-Arc supports Left-Handed & Right-Handed toggles.
+      - Audio options: Harmonic Chimes, Warm Nasheed-like Hum, Chimes + Hum, or Muted.
+  -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
+      }
+    }
+  </script>
+  <style>
+    :root {
+      --bg-stage: #08090f;
+      --panel-bg: rgba(15, 17, 27, 0.92);
+      --panel-border: rgba(255, 224, 178, 0.16);
+      --text-main: #f6efe6;
+      --text-muted: #a9a198;
+      --accent-gold: #f5b963;
+      --accent-teal: #62c4b8;
+      --plum-glass: rgba(19, 15, 31, 0.76);
+      --plum-glass-strong: rgba(18, 14, 29, 0.92);
+      --plum-border: rgba(255, 228, 188, 0.22);
+      --sheet-height: 0px;
+      --dock-offset: 86px;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: var(--bg-stage);
+      color: var(--text-main);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      overflow: hidden;
+    }
+
+    .workspace {
+      display: flex;
+      width: 100%;
+      height: 100%;
+      align-items: center;
+      justify-content: center;
+      gap: 20px;
+      padding: 14px 16px 76px 16px;
+    }
+
+    .viewport-frame {
+      position: relative;
+      height: min(820px, calc(100vh - 96px));
+      aspect-ratio: 9 / 16;
+      border-radius: 34px;
+      overflow: hidden;
+      box-shadow: 0 28px 90px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 232, 198, 0.16);
+      background: #07080d;
+      flex-shrink: 0;
+      transition: width 0.25s ease, height 0.25s ease, border-radius 0.25s ease;
+    }
+
+    .viewport-frame.desktop-mode {
+      aspect-ratio: auto;
+      width: min(880px, calc(100vw - 380px));
+      height: min(640px, calc(100vh - 100px));
+      border-radius: 18px;
+    }
+
+    .scene-stack {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+    }
+
+    /* Layer 1: WebGL2 Three.js Canvas (renders GLSL3 Sky + Full 3D Courtyard in Variant A, or GLSL3 Sky in Variant B) */
+    #gl-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      z-index: 1;
+    }
+
+    /* Layer 2: 2.5D Concept Plate (visible only in Variant B) */
+    .plate-wrap {
+      position: absolute;
+      inset: 0;
+      z-index: 2;
+      pointer-events: none;
+      overflow: hidden;
+      display: none;
+    }
+    .plate-wrap.active { display: block; }
+
+    .plate-img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center center;
+      clip-path: polygon(0% 19.6%, 9.6% 19.2%, 9.6% 17.2%, 32.8% 18.8%, 32.8% 21.5%, 50.0% 22.3%, 100% 19.8%, 100% 100%, 0% 100%);
+    }
+
+    .plate-grade {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      mix-blend-mode: multiply;
+      clip-path: polygon(0% 19.6%, 9.6% 19.2%, 9.6% 17.2%, 32.8% 18.8%, 32.8% 21.5%, 50.0% 22.3%, 100% 19.8%, 100% 100%, 0% 100%);
+    }
+
+    .plate-bloom-wash {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      mix-blend-mode: screen;
+      clip-path: polygon(0% 19.6%, 9.6% 19.2%, 9.6% 17.2%, 32.8% 18.8%, 32.8% 21.5%, 50.0% 22.3%, 100% 19.8%, 100% 100%, 0% 100%);
+    }
+
+    /* Layer 3: Interactive 2D Overlay Canvas (glints, ember arcs, ripples, & 2.5D lanterns in Variant B) */
+    #fx-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      z-index: 4;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+
+    .hud-restore-pill {
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      z-index: 26;
+      background: rgba(18, 14, 29, 0.56);
+      border: 1px solid rgba(255, 228, 188, 0.22);
+      backdrop-filter: blur(10px);
+      color: rgba(246, 239, 230, 0.88);
+      font-size: 11px;
+      font-weight: 500;
+      padding: 6px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.25s ease;
+    }
+    .hud-restore-pill.visible { opacity: 1; pointer-events: auto; }
+
+    /* ============================================================
+       IN-GAME MOBILE HUD (HUD-Optional, Zero Numeric Counters)
+       ============================================================ */
+    .game-hud {
+      position: absolute;
+      inset: 0;
+      z-index: 12;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 14px 12px 14px 12px;
+      transition: opacity 0.28s ease;
+    }
+    .game-hud.hidden { opacity: 0; }
+    .game-hud.hidden * { pointer-events: none !important; }
+
+    .hud-top { display: flex; flex-direction: column; gap: 7px; }
+    .hud-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; pointer-events: none; }
+
+    .hud-pill {
+      pointer-events: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 6px 11px;
+      border-radius: 999px;
+      background: var(--plum-glass);
+      border: 1px solid var(--plum-border);
+      backdrop-filter: blur(12px);
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--text-main);
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
+      white-space: nowrap;
+    }
+    .hud-pill.iftar-pill {
+      background: linear-gradient(135deg, rgba(226, 114, 52, 0.34), rgba(32, 20, 44, 0.78));
+      border-color: rgba(245, 185, 99, 0.45);
+      color: #ffe3b8;
+    }
+    .hud-pill.suhoor-pill {
+      background: linear-gradient(135deg, rgba(110, 140, 224, 0.34), rgba(24, 22, 48, 0.78));
+      border-color: rgba(164, 196, 255, 0.45);
+      color: #dce9ff;
+    }
+
+    .hud-icon-btn {
+      pointer-events: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 6px 10px;
+      border-radius: 999px;
+      background: var(--plum-glass);
+      border: 1px solid var(--plum-border);
+      backdrop-filter: blur(12px);
+      color: var(--text-main);
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .hud-icon-btn.active {
+      background: rgba(98, 196, 184, 0.24);
+      border-color: rgba(98, 196, 184, 0.62);
+      color: #c8f5ee;
+    }
+
+    .mode-switch-pill {
+      pointer-events: auto;
+      display: inline-flex;
+      padding: 2px;
+      border-radius: 999px;
+      background: var(--plum-glass);
+      border: 1px solid var(--plum-border);
+      backdrop-filter: blur(12px);
+      font-size: 11px;
+    }
+    .mode-switch-pill span { padding: 4px 9px; border-radius: 999px; color: var(--text-muted); }
+    .mode-switch-pill span.active { background: rgba(245, 185, 99, 0.24); color: #ffe3b8; font-weight: 600; }
+
+    /* 4-Action Thumb-Zone Dock (1:1 mirror with the 4 diegetic fixtures!) */
+    .hud-dock {
+      pointer-events: auto;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+      padding: 7px;
+      border-radius: 20px;
+      background: rgba(18, 14, 29, 0.80);
+      border: 1px solid rgba(255, 228, 188, 0.20);
+      backdrop-filter: blur(16px);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+      transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;
+    }
+    .hud-dock.receded { transform: translateY(16px); opacity: 0; pointer-events: none; }
+
+    .dock-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      padding: 7px 4px;
+      border-radius: 14px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-main);
+      font-size: 10.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.16s ease, transform 0.12s ease;
+    }
+    .dock-btn:hover { background: rgba(255, 232, 198, 0.08); }
+    .dock-btn:active { transform: scale(0.95); }
+    .dock-btn .icon { font-size: 17px; line-height: 1; }
+
+    .ambient-toast {
+      position: absolute;
+      left: 50%;
+      top: 96px;
+      transform: translate(-50%, -8px);
+      z-index: 25;
+      padding: 7px 14px;
+      border-radius: 999px;
+      background: rgba(22, 17, 34, 0.86);
+      border: 1px solid rgba(245, 185, 99, 0.38);
+      backdrop-filter: blur(12px);
+      color: #ffebd0;
+      font-size: 11.5px;
+      font-weight: 500;
+      white-space: nowrap;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.25s ease, transform 0.25s ease;
+    }
+    .ambient-toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+    /* ============================================================
+       EPHEMERAL LIVE SAY AMEEN PROMPT RAIL
+       Stacks cleanly ABOVE open bottom sheets; dismisses quickly
+       after tapping Say Ameen while keeping calm queue pacing!
+       ============================================================ */
+    .ameen-prompt-rail {
+      position: absolute;
+      left: 12px;
+      right: 12px;
+      bottom: calc(var(--sheet-height) + var(--dock-offset));
+      z-index: 34;
+      pointer-events: none;
+      transition: bottom 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .ameen-prompt-card {
+      pointer-events: none;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 18px;
+      background: linear-gradient(135deg, rgba(40, 26, 48, 0.94), rgba(22, 16, 34, 0.94));
+      border: 1px solid rgba(245, 185, 99, 0.48);
+      backdrop-filter: blur(16px);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.52), 0 0 22px rgba(245, 185, 99, 0.16);
+      opacity: 0;
+      transform: translateY(14px) scale(0.97);
+      transition: opacity 0.26s ease, transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .ameen-prompt-card.visible {
+      pointer-events: auto;
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+
+    .ameen-icon-badge {
+      width: 34px;
+      height: 34px;
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      background: rgba(245, 185, 99, 0.16);
+      border: 1px solid rgba(245, 185, 99, 0.36);
+    }
+    .ameen-icon-badge svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .ameen-copy { flex: 1; min-width: 0; }
+    .ameen-eyebrow { font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.08em; color: rgba(245, 185, 99, 0.85); margin-bottom: 1px; }
+    .ameen-title { font-size: 12.5px; font-weight: 600; color: #fff3e2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ameen-glow-bar { height: 2px; border-radius: 2px; margin-top: 5px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
+    .ameen-glow-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #f5b963, #ffe5b4); transform-origin: left center; }
+
+    .ameen-cta {
+      flex-shrink: 0;
+      padding: 8px 14px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 224, 170, 0.55);
+      background: linear-gradient(135deg, #f5b963, #e68c44);
+      color: #1b1124;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: 0 4px 14px rgba(245, 185, 99, 0.32);
+    }
+    .ameen-cta:active { transform: scale(0.94); }
+    .ameen-cta.held {
+      background: rgba(245, 185, 99, 0.22);
+      border-color: rgba(245, 185, 99, 0.45);
+      color: #ffe6bf;
+      box-shadow: none;
+    }
+
+    /* ============================================================
+       COMPACT BOTTOM-FITTED SHEETS
+       ============================================================ */
+    .bottom-sheet {
+      position: absolute;
+      left: 10px;
+      right: 10px;
+      bottom: 10px;
+      z-index: 24;
+      border-radius: 22px;
+      background: var(--plum-glass-strong);
+      border: 1px solid rgba(255, 228, 188, 0.22);
+      backdrop-filter: blur(18px);
+      box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.55);
+      transform: translateY(calc(100% + 24px));
+      opacity: 0;
+      pointer-events: none;
+      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;
+      display: flex;
+      flex-direction: column;
+      max-height: 40%;
+      overflow: hidden;
+    }
+    .bottom-sheet.open { transform: translateY(0); opacity: 1; pointer-events: auto; }
+    .sheet-handle { width: 34px; height: 3.5px; border-radius: 99px; background: rgba(255, 232, 198, 0.24); margin: 8px auto 4px auto; flex-shrink: 0; }
+    .sheet-header { display: flex; align-items: center; justify-content: space-between; padding: 4px 14px 10px 14px; border-bottom: 1px solid rgba(255, 232, 198, 0.10); flex-shrink: 0; }
+    .sheet-title-wrap h3 { font-size: 13.5px; font-weight: 650; color: #fff3e2; }
+    .sheet-title-wrap p { font-size: 10.5px; color: var(--text-muted); margin-top: 1px; }
+    .sheet-header-actions { display: flex; align-items: center; gap: 6px; }
+    .sheet-pill-btn { padding: 5px 10px; border-radius: 999px; border: 1px solid rgba(245, 185, 99, 0.45); background: rgba(245, 185, 99, 0.18); color: #ffe3b8; font-size: 11px; font-weight: 600; cursor: pointer; }
+    .sheet-close-btn { width: 26px; height: 26px; border-radius: 999px; border: 1px solid rgba(255, 232, 198, 0.16); background: rgba(255, 255, 255, 0.05); color: var(--text-muted); font-size: 13px; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+    .sheet-scroll { overflow-y: auto; padding: 8px 12px 12px 12px; display: flex; flex-direction: column; gap: 6px; }
+    .sheet-scroll::-webkit-scrollbar { width: 4px; }
+    .sheet-scroll::-webkit-scrollbar-thumb { background: rgba(255, 224, 178, 0.2); border-radius: 4px; }
+
+    .board-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 14px; background: rgba(255, 240, 218, 0.045); border: 1px solid rgba(255, 232, 198, 0.10); }
+    .board-row.active-highlight { border-color: rgba(245, 185, 99, 0.42); background: rgba(245, 185, 99, 0.09); }
+    .board-avatar { width: 28px; height: 28px; border-radius: 999px; background: rgba(255, 255, 255, 0.06); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+    .board-avatar svg { width: 17px; height: 17px; fill: currentColor; }
+    .board-info { flex: 1; min-width: 0; }
+    .board-label { font-size: 12px; font-weight: 600; color: #f8efe4; display: flex; align-items: center; gap: 6px; }
+    .board-label .dot { width: 7px; height: 7px; border-radius: 999px; flex-shrink: 0; }
+    .board-meta { font-size: 10.5px; color: var(--text-muted); margin-top: 1px; }
+    .board-ameen-btn { padding: 5px 10px; border-radius: 999px; border: 1px solid rgba(245, 185, 99, 0.35); background: rgba(245, 185, 99, 0.13); color: #ffe3b8; font-size: 10.5px; font-weight: 600; cursor: pointer; flex-shrink: 0; }
+    .board-ameen-btn.held { background: rgba(255, 255, 255, 0.05); border-color: rgba(255, 232, 198, 0.14); color: rgba(245, 212, 162, 0.72); cursor: default; }
+
+    .inspect-body { padding: 12px 14px 14px 14px; display: flex; flex-direction: column; gap: 10px; }
+    .inspect-top { display: flex; align-items: center; gap: 12px; }
+    .inspect-lantern-glyph { width: 44px; height: 44px; border-radius: 14px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; border: 1px solid rgba(255, 224, 178, 0.25); }
+    .inspect-lantern-glyph svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .inspect-actions { display: flex; align-items: center; gap: 8px; }
+    .inspect-ameen-btn { flex: 1; padding: 10px 14px; border-radius: 14px; border: 1px solid rgba(255, 224, 170, 0.5); background: linear-gradient(135deg, #f5b963, #e68c44); color: #1b1124; font-size: 12.5px; font-weight: 700; cursor: pointer; }
+    .inspect-ameen-btn.held { background: rgba(245, 185, 99, 0.16); border-color: rgba(245, 185, 99, 0.34); color: #ffe3b8; cursor: default; }
+    .inspect-board-link { padding: 10px 12px; border-radius: 14px; border: 1px solid rgba(255, 232, 198, 0.18); background: rgba(255, 255, 255, 0.06); color: var(--text-main); font-size: 11.5px; font-weight: 500; cursor: pointer; white-space: nowrap; }
+
+    .state-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; padding: 10px 12px 12px 12px; }
+    .state-card { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 6px; border-radius: 14px; background: rgba(255, 240, 218, 0.05); border: 1px solid rgba(255, 232, 198, 0.12); color: var(--text-main); font-size: 11px; font-weight: 500; cursor: pointer; }
+    .state-card.active { background: rgba(245, 185, 99, 0.2); border-color: rgba(245, 185, 99, 0.55); color: #ffe6bf; }
+    .state-card .emoji { font-size: 18px; }
+    .quiet-row { display: flex; align-items: center; justify-content: space-between; padding: 8px 14px 12px 14px; border-top: 1px solid rgba(255, 232, 198, 0.08); font-size: 11.5px; color: var(--text-muted); }
+
+    /* ============================================================
+       8-ICON WHEEL (Rub-el-Hizb + Left/Right Quarter-Circle Thumb-Arc)
+       ============================================================ */
+    .wheel-backdrop {
+      position: absolute;
+      inset: 0;
+      z-index: 28;
+      background: radial-gradient(circle at 50% 68%, rgba(15, 11, 26, 0.48), rgba(7, 6, 14, 0.70));
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.22s ease;
+    }
+    .wheel-backdrop.open { opacity: 1; pointer-events: auto; }
+
+    .wheel-tooltip {
+      position: absolute;
+      left: 50%;
+      bottom: 312px;
+      transform: translate(-50%, 6px);
+      padding: 8px 14px;
+      border-radius: 999px;
+      background: rgba(22, 16, 36, 0.94);
+      border: 1px solid rgba(245, 185, 99, 0.5);
+      color: #fff3e2;
+      font-size: 12px;
+      font-weight: 600;
+      text-align: center;
+      white-space: nowrap;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.16s ease, transform 0.16s ease;
+      z-index: 32;
+    }
+    .wheel-tooltip.visible { opacity: 1; transform: translate(-50%, 0); }
+    .wheel-tooltip small { display: block; font-size: 10px; font-weight: 400; color: rgba(255, 224, 178, 0.78); margin-top: 1px; }
+
+    .rub-wheel {
+      position: absolute;
+      left: 50%;
+      bottom: 66px;
+      width: 236px;
+      height: 236px;
+      transform: translateX(-50%) scale(0.88);
+      opacity: 0;
+      pointer-events: none;
+      transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+      z-index: 30;
+    }
+    .rub-wheel.open { transform: translateX(-50%) scale(1); opacity: 1; pointer-events: auto; }
+    .rub-star-bg { position: absolute; inset: 16px; pointer-events: none; opacity: 0.92; }
+    .rub-center {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 66px;
+      height: 66px;
+      transform: translate(-50%, -50%);
+      border-radius: 999px;
+      background: radial-gradient(circle, rgba(46, 30, 58, 0.96), rgba(20, 14, 32, 0.96));
+      border: 1px solid rgba(245, 185, 99, 0.45);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      color: #ffe5bc;
+      font-size: 9.5px;
+      font-weight: 600;
+      line-height: 1.2;
+      pointer-events: none;
+    }
+
+    .wheel-petal {
+      position: absolute;
+      width: 48px;
+      height: 48px;
+      margin-left: -24px;
+      margin-top: -24px;
+      border-radius: 999px;
+      background: rgba(24, 18, 38, 0.94);
+      border: 1.5px solid rgba(255, 224, 178, 0.32);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+      transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+    }
+    .wheel-petal:hover, .wheel-petal.holding {
+      transform: scale(1.16);
+      border-color: rgba(255, 228, 176, 0.85);
+      box-shadow: 0 0 22px var(--petal-glow, rgba(245, 185, 99, 0.65));
+    }
+    .wheel-petal svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; }
+
+    /* Quarter-circle Thumb-Arc (Right-handed OR Left-handed!) */
+    .thumb-arc {
+      position: absolute;
+      bottom: 66px;
+      width: 256px;
+      height: 220px;
+      transform: scale(0.9);
+      opacity: 0;
+      pointer-events: none;
+      transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+      z-index: 30;
+    }
+    .thumb-arc.right-hand { right: 12px; left: auto; }
+    .thumb-arc.left-hand  { left: 12px; right: auto; }
+    .thumb-arc.open { transform: scale(1); opacity: 1; pointer-events: auto; }
+    .thumb-arc-ornament { position: absolute; inset: 0; pointer-events: none; }
+
+    .wheel-hint {
+      position: absolute;
+      left: 50%;
+      bottom: 16px;
+      transform: translateX(-50%);
+      padding: 6px 13px;
+      border-radius: 999px;
+      background: rgba(18, 14, 29, 0.88);
+      border: 1px solid rgba(255, 228, 188, 0.26);
+      backdrop-filter: blur(12px);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.48);
+      font-size: 10.5px;
+      font-weight: 500;
+      color: #f6efe6;
+      white-space: nowrap;
+      pointer-events: none;
+      z-index: 31;
+    }
+
+    /* ============================================================
+       RIGHT-SIDE DEV CONTROL DRAWER
+       ============================================================ */
+    .controls-panel {
+      width: 320px;
+      max-height: calc(100vh - 96px);
+      overflow-y: auto;
+      background: var(--panel-bg);
+      border: 1px solid var(--panel-border);
+      border-radius: 20px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      backdrop-filter: blur(16px);
+      flex-shrink: 0;
+    }
+    .controls-panel::-webkit-scrollbar { width: 5px; }
+    .controls-panel::-webkit-scrollbar-thumb { background: rgba(255, 224, 178, 0.18); border-radius: 4px; }
+
+    .panel-badge {
+      display: inline-block;
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--accent-gold);
+      background: rgba(245, 185, 99, 0.14);
+      border: 1px solid rgba(245, 185, 99, 0.3);
+      padding: 3px 8px;
+      border-radius: 999px;
+      margin-bottom: 6px;
+    }
+    .panel-title { font-size: 15px; font-weight: 700; color: #fff6ea; line-height: 1.25; }
+    .panel-desc { font-size: 11.5px; color: var(--text-muted); line-height: 1.42; margin-top: 4px; }
+
+    .ctrl-section { display: flex; flex-direction: column; gap: 7px; padding-top: 10px; border-top: 1px solid rgba(255, 232, 198, 0.10); }
+    .ctrl-header { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; font-weight: 600; color: #efe5d8; }
+    .ctrl-value { font-size: 11px; font-weight: 500; color: var(--accent-gold); }
+    input[type="range"] { width: 100%; accent-color: var(--accent-gold); cursor: pointer; }
+    .preset-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+    .row-btns { display: flex; gap: 5px; flex-wrap: wrap; }
+
+    .preset-btn {
+      flex: 1;
+      min-width: 56px;
+      padding: 6px 6px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 232, 198, 0.15);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text-main);
+      font-size: 11px;
+      font-weight: 500;
+      cursor: pointer;
+      text-align: center;
+    }
+    .preset-btn:hover { background: rgba(255, 232, 198, 0.11); }
+    .preset-btn.active { background: rgba(245, 185, 99, 0.22); border-color: rgba(245, 185, 99, 0.62); color: #ffe6bf; }
+    .preset-btn.teal-active { background: rgba(98, 196, 184, 0.22); border-color: rgba(98, 196, 184, 0.62); color: #cdf7f0; }
+
+    .diegetic-guide {
+      font-size: 11px;
+      color: var(--text-muted);
+      line-height: 1.48;
+      background: rgba(255, 240, 218, 0.04);
+      border: 1px solid rgba(255, 232, 198, 0.10);
+      border-radius: 12px;
+      padding: 9px 10px;
+    }
+    .diegetic-guide strong { color: #ffe3b8; }
+
+    .state-readout {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 10.5px;
+      line-height: 1.45;
+      color: #cfc6bc;
+      background: rgba(7, 8, 14, 0.72);
+      border: 1px solid rgba(255, 232, 198, 0.12);
+      border-radius: 12px;
+      padding: 9px 10px;
+      white-space: pre-wrap;
+    }
+
+    /* Floating Bottom Variant Switcher (UI.md) */
+    .proto-switcher {
+      position: fixed;
+      left: 50%;
+      bottom: 14px;
+      transform: translateX(-50%);
+      z-index: 100;
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 7px 10px;
+      border-radius: 999px;
+      background: rgba(14, 15, 24, 0.94);
+      border: 1px solid rgba(245, 185, 99, 0.42);
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.68);
+      backdrop-filter: blur(14px);
+    }
+    .proto-arrow {
+      width: 32px;
+      height: 32px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 232, 198, 0.22);
+      background: rgba(255, 255, 255, 0.06);
+      color: #fff3e2;
+      font-size: 15px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .proto-arrow:hover { background: rgba(245, 185, 99, 0.25); }
+    .proto-label { min-width: 260px; text-align: center; font-size: 12.5px; font-weight: 650; color: #fff4e4; line-height: 1.25; }
+    .proto-label small { display: block; font-size: 10px; font-weight: 400; color: var(--text-muted); margin-top: 1px; }
+
+    @media (max-width: 820px) {
+      .controls-panel { display: none; }
+      .workspace { padding: 8px 8px 72px 8px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="workspace">
+    <div class="viewport-frame" id="viewport-frame">
+      <div class="scene-stack">
+        <!-- Layer 1: WebGL2 Three.js (GLSL3 Sky + Full 3D Courtyard in Variant A; GLSL3 Sky in Variant B) -->
+        <canvas id="gl-canvas"></canvas>
+
+        <!-- Layer 2: 2.5D Painted Concept Plate (Variant B only) -->
+        <div class="plate-wrap" id="plate-wrap">
+          <img class="plate-img" id="plate-img" src="./prototype-assets/station-asym.jpg" alt="Station Asymmetric Courtyard plate" />
+          <div class="plate-grade" id="plate-grade"></div>
+          <div class="plate-bloom-wash" id="plate-bloom-wash"></div>
+        </div>
+
+        <!-- Layer 3: Interactive 2D Overlay Canvas -->
+        <canvas id="fx-canvas"></canvas>
+      </div>
+
+      <button class="hud-restore-pill" id="btn-hud-restore">Show HUD</button>
+      <div class="ambient-toast" id="ambient-toast"></div>
+
+      <!-- In-Game Mobile HUD -->
+      <div class="game-hud" id="game-hud">
+        <div class="hud-top">
+          <div class="hud-row">
+            <div class="hud-pill" id="hud-region">📍 North America · West</div>
+            <div style="display:flex; gap:6px;">
+              <button class="hud-icon-btn" id="btn-quiet">🔕 Quiet</button>
+              <button class="hud-icon-btn" id="btn-hide-hud" title="Turn HUD Off">👁️</button>
+            </div>
+          </div>
+          <div class="hud-row">
+            <div class="hud-pill iftar-pill" id="hud-prayer-pill">✨ Iftar Glow · Maghrib in 14m</div>
+            <div class="mode-switch-pill">
+              <span>Caravan</span>
+              <span class="active">Station</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 4-Action Dock (1:1 mirror of the 4 diegetic fixtures; standalone Say Ameen removed) -->
+        <div class="hud-dock" id="hud-dock">
+          <button class="dock-btn" id="act-state">
+            <span class="icon" id="act-state-icon">🌙</span>
+            <span id="act-state-label">Reflecting</span>
+          </button>
+          <button class="dock-btn" id="act-tea">
+            <span class="icon">☕</span>
+            <span>Pass Tea</span>
+          </button>
+          <button class="dock-btn" id="act-lantern">
+            <span class="icon">🏮</span>
+            <span>Light</span>
+          </button>
+          <button class="dock-btn" id="act-board">
+            <span class="icon">📜</span>
+            <span>Board</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Ephemeral Live Say Ameen Prompt Rail -->
+      <div class="ameen-prompt-rail" id="ameen-prompt-rail">
+        <div class="ameen-prompt-card" id="ameen-prompt-card">
+          <div class="ameen-icon-badge" id="ameen-icon-badge"></div>
+          <div class="ameen-copy">
+            <div class="ameen-eyebrow">A lantern was lit in the Courtyard</div>
+            <div class="ameen-title" id="ameen-title">For Health &amp; Healing</div>
+            <div class="ameen-glow-bar"><div class="ameen-glow-fill" id="ameen-glow-fill"></div></div>
+          </div>
+          <button class="ameen-cta" id="ameen-cta">Say Ameen</button>
+        </div>
+      </div>
+
+      <!-- Bottom Sheet 1: 24h Station Lantern Board -->
+      <section class="bottom-sheet" id="sheet-board">
+        <div class="sheet-handle"></div>
+        <div class="sheet-header">
+          <div class="sheet-title-wrap">
+            <h3>Station Lantern Board</h3>
+            <p>Lanterns held across this Station today</p>
+          </div>
+          <div class="sheet-header-actions">
+            <button class="sheet-pill-btn" id="btn-board-light">+ Light Lantern</button>
+            <button class="sheet-close-btn" data-close-sheet>✕</button>
+          </div>
+        </div>
+        <div class="sheet-scroll" id="board-list"></div>
+      </section>
+
+      <!-- Bottom Sheet 2: Inspect Dua Lantern -->
+      <section class="bottom-sheet" id="sheet-inspect">
+        <div class="sheet-handle"></div>
+        <div class="sheet-header">
+          <div class="sheet-title-wrap">
+            <h3 id="inspect-title">For Peace &amp; Ease</h3>
+            <p id="inspect-meta">Lit during Iftar Glow · Anonymous traveler</p>
+          </div>
+          <button class="sheet-close-btn" data-close-sheet>✕</button>
+        </div>
+        <div class="inspect-body">
+          <div class="inspect-top">
+            <div class="inspect-lantern-glyph" id="inspect-glyph"></div>
+            <div style="font-size:11.5px; color:var(--text-muted); line-height:1.45;">
+              Tap Say Ameen to send a quiet resonance and warm re-kindling shimmer through this lantern.
+            </div>
+          </div>
+          <div class="inspect-actions">
+            <button class="inspect-ameen-btn" id="btn-inspect-ameen">Say Ameen</button>
+            <button class="inspect-board-link" id="btn-inspect-board">Station Board →</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Bottom Sheet 3: Avatar State Picker -->
+      <section class="bottom-sheet" id="sheet-state">
+        <div class="sheet-handle"></div>
+        <div class="sheet-header">
+          <div class="sheet-title-wrap">
+            <h3>Your Avatar State</h3>
+            <p>A cozy in-world activity in your Majlis</p>
+          </div>
+          <button class="sheet-close-btn" data-close-sheet>✕</button>
+        </div>
+        <div class="state-grid" id="state-grid"></div>
+        <div class="quiet-row">
+          <span>Quiet Mode (moonlit halo, gentle silence)</span>
+          <button class="hud-icon-btn" id="btn-sheet-quiet">🔕 Off</button>
+        </div>
+      </section>
+
+      <!-- 8-Icon Dua Lantern Wheel Overlay -->
+      <div class="wheel-backdrop" id="wheel-backdrop">
+        <div class="wheel-tooltip" id="wheel-tooltip">
+          <span id="wheel-tooltip-title">For Health &amp; Healing</span>
+          <small id="wheel-tooltip-sub">Release to hide · Tap to light</small>
+        </div>
+
+        <div class="rub-wheel" id="rub-wheel">
+          <svg class="rub-star-bg" viewBox="0 0 200 200" aria-hidden="true">
+            <circle cx="100" cy="100" r="88" fill="rgba(20, 14, 34, 0.36)" stroke="rgba(245, 185, 99, 0.28)" stroke-width="1" stroke-dasharray="3 4" />
+            <rect x="44" y="44" width="112" height="112" rx="6" fill="rgba(20, 14, 34, 0.56)" stroke="rgba(245, 185, 99, 0.42)" stroke-width="1.2" />
+            <rect x="44" y="44" width="112" height="112" rx="6" transform="rotate(45 100 100)" fill="rgba(20, 14, 34, 0.56)" stroke="rgba(245, 185, 99, 0.42)" stroke-width="1.2" />
+          </svg>
+          <div class="rub-center" id="rub-center">Hold for<br/>intention</div>
+        </div>
+
+        <div class="thumb-arc right-hand" id="thumb-arc">
+          <svg class="thumb-arc-ornament" id="thumb-arc-svg" viewBox="0 0 256 220" aria-hidden="true"></svg>
+        </div>
+
+        <div class="wheel-hint">Tap an intention to light · Hold to read · Tap away to cancel</div>
+      </div>
+    </div>
+
+    <!-- Dev Controls Panel -->
+    <aside class="controls-panel">
+      <div>
+        <div class="panel-badge">Wayfinder #14 · Pass 2 Comparison</div>
+        <div class="panel-title">Asymmetric Corner: Full 3D vs 2.5D</div>
+        <p class="panel-desc" id="variant-desc"></p>
+      </div>
+
+      <!-- HUD-Off & Diegetic Verification -->
+      <div class="ctrl-section">
+        <div class="ctrl-header">
+          <span>Diegetic &amp; Unlit Lanterns</span>
+          <span class="ctrl-value" id="lbl-hud-status">HUD On</span>
+        </div>
+        <div class="row-btns">
+          <button class="preset-btn active" id="btn-toggle-hud">Toggle HUD Off</button>
+          <button class="preset-btn active" id="btn-toggle-glints">Glints: On</button>
+        </div>
+        <div class="diegetic-guide">
+          <strong>Hanging = Dua Lanterns</strong> (all 16 visible unlit from start).<br/>
+          <strong>Grounded lamps = ambient light</strong> only.<br/>
+          • <strong>Unlit Hanging Lantern</strong> → light that lantern<br/>
+          • <strong>Lit Hanging Lantern</strong> → inspect / Say Ameen<br/>
+          • <strong>Lantern Table / Easel</strong> → Station Board<br/>
+          • <strong>Majlis Tea Tray</strong> / <strong>Your Avatar</strong> → Tea / State
+        </div>
+      </div>
+
+      <!-- Panel Stacking & Calm Ameen Queue -->
+      <div class="ctrl-section">
+        <div class="ctrl-header">
+          <span>Ameen Pacing &amp; Panel Stack</span>
+        </div>
+        <div class="row-btns">
+          <button class="preset-btn" id="btn-sim-ameen">✨ Trigger Ameen</button>
+          <button class="preset-btn" id="btn-sim-burst">🏮 3-Lantern Queue</button>
+        </div>
+        <div class="row-btns">
+          <button class="preset-btn" id="btn-test-stack">Test Board + Ameen Stack</button>
+        </div>
+      </div>
+
+      <!-- 5-Prayer Solar Cycle -->
+      <div class="ctrl-section">
+        <div class="ctrl-header">
+          <span>5-Prayer Solar Cycle</span>
+          <span class="ctrl-value" id="lbl-time">18:45 · Iftar Glow</span>
+        </div>
+        <input type="range" id="slider-time" min="0" max="24" step="0.02" value="18.72" />
+        <div class="preset-grid">
+          <button class="preset-btn" data-hour="4.55">Suhoor</button>
+          <button class="preset-btn" data-hour="5.55">Fajr</button>
+          <button class="preset-btn" data-hour="9.20">Duha</button>
+          <button class="preset-btn" data-hour="12.60">Dhuhr</button>
+          <button class="preset-btn" data-hour="16.10">Asr</button>
+          <button class="preset-btn active" data-hour="18.72">Iftar</button>
+          <button class="preset-btn" data-hour="19.25">Maghrib</button>
+          <button class="preset-btn" data-hour="21.80">Isha</button>
+        </div>
+        <div class="row-btns">
+          <button class="preset-btn" id="btn-play-cycle">▶ Play 24h Cycle</button>
+        </div>
+      </div>
+
+      <!-- Hijri Lunar Phase -->
+      <div class="ctrl-section">
+        <div class="ctrl-header">
+          <span>Hijri Lunar Phase</span>
+          <span class="ctrl-value" id="lbl-moon">Ramadan 3 · Crescent</span>
+        </div>
+        <input type="range" id="slider-moon" min="1" max="29.5" step="0.5" value="3" />
+        <div class="row-btns">
+          <button class="preset-btn active" data-moon="3">Hilal (3)</button>
+          <button class="preset-btn" data-moon="8">Quarter</button>
+          <button class="preset-btn" data-moon="15">Badr (15)</button>
+          <button class="preset-btn" data-moon="26">Waning</button>
+        </div>
+      </div>
+
+      <!-- Wheel Layout (Rub-el-Hizb + Left/Right Thumb-Arc) & Audio -->
+      <div class="ctrl-section">
+        <div class="ctrl-header">
+          <span>Wheel Layout (Handedness)</span>
+        </div>
+        <div class="row-btns">
+          <button class="preset-btn active" id="btn-wheel-rub">Rub-el-Hizb</button>
+          <button class="preset-btn" id="btn-wheel-arc-r">Arc (Right)</button>
+          <button class="preset-btn" id="btn-wheel-arc-l">Arc (Left)</button>
+        </div>
+        <div class="ctrl-header" style="margin-top:4px;">
+          <span>Audio Resonance</span>
+        </div>
+        <div class="row-btns">
+          <button class="preset-btn" data-audio="chimes">Chimes</button>
+          <button class="preset-btn" data-audio="hum">Hum</button>
+          <button class="preset-btn active" data-audio="both">Both</button>
+          <button class="preset-btn" data-audio="off">Muted</button>
+        </div>
+      </div>
+
+      <!-- Live State Readout -->
+      <div class="state-readout" id="state-readout"></div>
+    </aside>
+  </div>
+
+  <!-- Floating Bottom Variant Switcher -->
+  <nav class="proto-switcher" aria-label="Prototype Variant Switcher">
+    <button class="proto-arrow" id="proto-prev" title="Previous variant (←)">←</button>
+    <div class="proto-label" id="proto-label">
+      Variant A · Full 3D Three.js Corner
+      <small>Real-time 3D lighting &amp; unlit-to-lit lanterns · ← / →</small>
+    </div>
+    <button class="proto-arrow" id="proto-next" title="Next variant (→)">→</button>
+  </nav>
+
+  <script type="module">
+    import * as THREE from 'three';
+
+    // =========================================================================
+    // 1. DOMAIN DATA
+    // =========================================================================
+    const INTENTIONS = [
+      { id: 'health',    label: 'For Health & Healing',    short: 'Health & Healing',    tint: '#f7a072', hex: 0xf7a072, glow: 'rgba(247, 160, 114, 0.92)', noteHz: 293.66, svg: '<path d="M12 20s-7-4.4-8.8-8.6C2 8.6 3.7 5.5 6.8 5.5c1.9 0 3.3 1 5.2 2.9 1.9-1.9 3.3-2.9 5.2-2.9 3.1 0 4.8 3.1 3.6 5.9C19 15.6 12 20 12 20Z"/>' },
+      { id: 'guidance',  label: 'For Guidance & Clarity',  short: 'Guidance & Clarity',  tint: '#f8cc70', hex: 0xf8cc70, glow: 'rgba(248, 204, 112, 0.92)', noteHz: 329.63, svg: '<polygon points="12 2.8 14.4 9.6 21.2 12 14.4 14.4 12 21.2 9.6 14.4 2.8 12 9.6 9.6 12 2.8"/><circle cx="12" cy="12" r="1.5"/>' },
+      { id: 'peace',     label: 'For Peace & Ease',        short: 'Peace & Ease',        tint: '#8cd6c7', hex: 0x8cd6c7, glow: 'rgba(140, 214, 199, 0.88)', noteHz: 392.00, svg: '<path d="M5 19c2-6 7-11 14-13-1 7-6 12-13 13Z"/><path d="M5 19c3-3 7-6 11-9"/>' },
+      { id: 'family',    label: 'For Family & Loved Ones', short: 'Family & Loved Ones', tint: '#f5b963', hex: 0xf5b963, glow: 'rgba(245, 185, 99, 0.94)',  noteHz: 440.00, svg: '<path d="M4 11.5 12 5l8 6.5"/><path d="M6.5 10v8.5h11V10"/><path d="M10.2 18.5v-4.2a1.8 1.8 0 0 1 3.6 0v4.2"/>' },
+      { id: 'hardship',  label: 'For Those in Hardship',   short: 'Those in Hardship',   tint: '#d9b5f2', hex: 0xd9b5f2, glow: 'rgba(217, 181, 242, 0.88)', noteHz: 493.88, svg: '<path d="M15.8 4.8a7.4 7.4 0 1 0 3.4 12.8 6 6 0 1 1-3.4-12.8Z"/><path d="M16.5 9.5l.8 1.7 1.7.8-1.7.8-.8 1.7-.8-1.7-1.7-.8 1.7-.8.8-1.7Z"/>' },
+      { id: 'gratitude', label: 'For Gratitude & Barakah', short: 'Gratitude & Barakah', tint: '#ffd77a', hex: 0xffd77a, glow: 'rgba(255, 215, 122, 0.95)', noteHz: 523.25, svg: '<circle cx="12" cy="12" r="3.6"/><path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.9 1.9M16.6 16.6l1.9 1.9M18.5 5.5l-1.9 1.9M7.4 16.6l-1.9 1.9"/>' },
+      { id: 'knowledge', label: 'For Knowledge & Growth',  short: 'Knowledge & Growth',  tint: '#94c5f8', hex: 0x94c5f8, glow: 'rgba(148, 197, 248, 0.88)', noteHz: 587.33, svg: '<path d="M4 6.5c2.8-.8 5.6-.4 8 1.5 2.4-1.9 5.2-2.3 8-1.5v11.8c-2.8-.8-5.6-.4-8 1.5-2.4-1.9-5.2-2.3-8-1.5V6.5Z"/><path d="M12 8v11.8"/>' },
+      { id: 'quiet',     label: 'A Quiet Dua',             short: 'A Quiet Dua',         tint: '#ffe6b8', hex: 0xffe6b8, glow: 'rgba(255, 230, 184, 0.94)', noteHz: 659.25, subtitle: 'Unspoken, in the heart', svg: '<path d="M12 3.5c2.8 3.6 5.2 6.5 5.2 10a5.2 5.2 0 1 1-10.4 0c0-3.5 2.4-6.4 5.2-10Z"/><path d="M12 11.2c1.1 1.4 1.8 2.4 1.8 3.5a1.8 1.8 0 1 1-3.6 0c0-1.1.7-2.1 1.8-3.5Z"/>' }
+    ];
+
+    const AVATAR_STYLES = [
+      { id: 'cloak',  color: '#f3d19c', svg: '<circle cx="12" cy="7.5" r="3"/><path d="M6.5 20c.8-4.5 2.4-8.2 5.5-8.2s4.7 3.7 5.5 8.2Z"/>' },
+      { id: 'hood',   color: '#9ed8cf', svg: '<path d="M12 4.5c2.6 0 4.2 2 4.2 4.5 0 1.4-.5 2.4-1.2 3.1 1.7 1.3 2.8 4.1 3.2 7.9H5.8c.4-3.8 1.5-6.6 3.2-7.9-.7-.7-1.2-1.7-1.2-3.1C7.8 6.5 9.4 4.5 12 4.5Z"/>' },
+      { id: 'scarf',  color: '#f2b199', svg: '<circle cx="12" cy="7.5" r="3"/><path d="M7.5 19.5 9.5 12h5l2 7.5Z"/><path d="M14.2 12.2c2 .4 3.4 1.6 4.1 3.3"/>' },
+      { id: 'turban', color: '#d8c2f0', svg: '<ellipse cx="12" cy="7.2" rx="3.8" ry="3.1"/><path d="M6.5 20c.7-4.4 2.5-7.6 5.5-7.6s4.8 3.2 5.5 7.6Z"/>' },
+      { id: 'shawl',  color: '#ffd996', svg: '<circle cx="12" cy="7.5" r="2.9"/><path d="M5.5 19.5c1-4.8 3.1-8 6.5-8s5.5 3.2 6.5 8Z"/>' }
+    ];
+
+    const AVATAR_STATES = [
+      { id: 'Reflecting', icon: '🌙', aura: '#f5c77e', hex: 0xf5c77e, copy: 'Quiet reflection in your Majlis' },
+      { id: 'Reading',    icon: '📖', aura: '#ffe3a8', hex: 0xffe3a8, copy: 'Reading by soft lantern light' },
+      { id: 'Resting',    icon: '🛋️', aura: '#9cd6cb', hex: 0x9cd6cb, copy: 'Resting comfortably on cushions' },
+      { id: 'Cooking',    icon: '☕', aura: '#f29a5e', hex: 0xf29a5e, copy: 'Brewing warm tea for the Courtyard' },
+      { id: 'Working',    icon: '✍️', aura: '#a8c6f8', hex: 0xa8c6f8, copy: 'Quietly studying alongside others' },
+      { id: 'Travelling', icon: '🚶', aura: '#d9b5f2', hex: 0xd9b5f2, copy: 'Strolling gently through the Courtyard' },
+    ];
+
+    const VARIANTS = {
+      A: {
+        key: 'A',
+        name: 'Full 3D Three.js Corner',
+        shortSub: 'Real-time 3D lighting, unlit-to-lit lanterns, live blooms',
+        desc: 'True stylized 3D Asymmetric Corner Courtyard in Three.js. Every 5-prayer sun/moon shift, lit hanging Dua Lantern, Pass Tea wave, and Say Ameen bloom genuinely illuminates the sandstone arches, water, and 3D silhouette robes.',
+      },
+      B: {
+        key: 'B',
+        name: '2.5D Painted Plate (Station-Asym)',
+        shortSub: 'Concept plate + upper-arranged unlit-to-lit lanterns',
+        desc: 'Painted 2D concept plate (Station-Asym) behind a live GLSL3 sky cutout, with all 16 unlit-to-lit hanging Dua Lanterns arranged neatly across the upper colonnade & garlands plus screen-space glow washes.',
+      }
+    };
+    const VARIANT_ORDER = ['A', 'B'];
+
+    // =========================================================================
+    // 2. APP STATE
+    // =========================================================================
+    const params = new URLSearchParams(window.location.search);
+    const paramV = (params.get('variant') || 'A').toUpperCase();
+    const state = {
+      variant: VARIANTS[paramV] ? paramV : 'A',
+      hour: 18.72,
+      hijriDay: 3.0,
+      playingCycle: false,
+      hudHidden: false,
+      showGlints: true,
+      quietMode: false,
+      audioMode: 'both',    // 'chimes' | 'hum' | 'both' | 'off'
+      wheelLayout: 'rub',   // 'rub' | 'arc-r' | 'arc-l'
+      playerStateIdx: 0,
+      openSheet: null,
+      wheelOpen: false,
+      targetedHookId: null,
+      inspectedLanternId: null,
+      ameenWindow: null,
+      ameenQueue: [],
+      ameenCooldownTimer: null,
+      teaPulse: 0,
+      fountainPulse: 0,
+      ameenBloom: 0,
+      lastAction: 'Compare Full 3D (A) vs 2.5D Plate (B) with ← / →',
+    };
+
+    let nextLanternUid = 100;
+    const hookLanterns = new Array(16).fill(null);
+    const boardLanterns = [];
+    const ameenSaidSet = new Set();
+    const emberFlights = [];
+    const steamPuffs = [];
+
+    function createLantern({ hookId, intentionIdx, prayerWindow, ageHours = 0, isNew = false }) {
+      const intention = INTENTIONS[intentionIdx % INTENTIONS.length];
+      const avatarStyle = AVATAR_STYLES[(nextLanternUid * 7) % AVATAR_STYLES.length];
+      return {
+        id: `ln-${nextLanternUid++}`,
+        hookId,
+        intention,
+        avatarStyle,
+        prayerWindow,
+        ageHours,
+        angle: isNew ? (Math.random() > 0.5 ? 0.34 : -0.34) : (Math.random() - 0.5) * 0.04,
+        angVel: isNew ? (Math.random() - 0.5) * 0.65 : 0,
+        rekindle: isNew ? 1.0 : 0.0,
+        phase: Math.random() * Math.PI * 2,
+      };
+    }
+
+    // Seed 8 lit lanterns (leaving 8 clearly visible UNLIT hanging lanterns!)
+    [
+      { hookId: 0,  intentionIdx: 3, prayerWindow: 'Iftar Glow', ageHours: 0.1 },
+      { hookId: 2,  intentionIdx: 1, prayerWindow: 'Iftar Glow', ageHours: 0.4 },
+      { hookId: 5,  intentionIdx: 5, prayerWindow: 'Asr',        ageHours: 0.9 },
+      { hookId: 7,  intentionIdx: 2, prayerWindow: 'Asr',        ageHours: 1.3 },
+      { hookId: 9,  intentionIdx: 0, prayerWindow: 'Dhuhr',      ageHours: 1.7 },
+      { hookId: 11, intentionIdx: 4, prayerWindow: 'Duha',       ageHours: 2.0 },
+      { hookId: 13, intentionIdx: 7, prayerWindow: 'Fajr',       ageHours: 2.4 },
+      { hookId: 15, intentionIdx: 6, prayerWindow: 'Suhoor Glow',ageHours: 2.7 },
+    ].forEach(s => {
+      const l = createLantern(s);
+      hookLanterns[s.hookId] = l;
+      boardLanterns.push(l);
+    });
+    [
+      { hookId: null, intentionIdx: 0, prayerWindow: 'Fajr', ageHours: 5.5 },
+      { hookId: null, intentionIdx: 3, prayerWindow: 'Suhoor Glow', ageHours: 8.1 },
+    ].forEach(s => boardLanterns.push(createLantern(s)));
+
+    // =========================================================================
+    // 3. AUDIO: HARMONIC CHIMES + WARM VOCAL-FORMANT NASHEED HUM
+    // =========================================================================
+    let audioCtx = null;
+    function getAudio() {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      return audioCtx;
+    }
+
+    function playChime(freq = 440, duration = 0.95, gainPeak = 0.065) {
+      if (state.quietMode || (state.audioMode !== 'chimes' && state.audioMode !== 'both')) return;
+      try {
+        const ctxA = getAudio();
+        const now = ctxA.currentTime;
+        const osc1 = ctxA.createOscillator();
+        const osc2 = ctxA.createOscillator();
+        const g = ctxA.createGain();
+        osc1.type = 'sine';
+        osc2.type = 'triangle';
+        osc1.frequency.setValueAtTime(freq, now);
+        osc2.frequency.setValueAtTime(freq * 1.5, now);
+        g.gain.setValueAtTime(0.0001, now);
+        g.gain.exponentialRampToValueAtTime(gainPeak, now + 0.035);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+        osc1.connect(g); osc2.connect(g); g.connect(ctxA.destination);
+        osc1.start(now); osc2.start(now);
+        osc1.stop(now + duration + 0.05); osc2.stop(now + duration + 0.05);
+      } catch (_) {}
+    }
+
+    // Warm low vocal-formant hum (soft "mmmm / Ameen" choir swell)
+    function playWarmHum(rootHz = 146.83, duration = 1.9, gainPeak = 0.065) {
+      if (state.quietMode || (state.audioMode !== 'hum' && state.audioMode !== 'both')) return;
+      try {
+        const ctxA = getAudio();
+        const now = ctxA.currentTime;
+        const master = ctxA.createGain();
+        master.gain.setValueAtTime(0.0001, now);
+        master.gain.exponentialRampToValueAtTime(gainPeak, now + 0.32);
+        master.gain.exponentialRampToValueAtTime(gainPeak * 0.72, now + duration * 0.65);
+        master.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+        // Two warm vowel formants ("oo / aa" soft choral resonance)
+        const f1 = ctxA.createBiquadFilter();
+        f1.type = 'bandpass'; f1.frequency.setValueAtTime(340, now); f1.Q.setValueAtTime(3.2, now);
+        const f2 = ctxA.createBiquadFilter();
+        f2.type = 'bandpass'; f2.frequency.setValueAtTime(760, now); f2.Q.setValueAtTime(4.0, now);
+
+        // Root + fifth + warm octave detuned voices
+        [rootHz, rootHz * 1.004, rootHz * 1.498, rootHz * 2.0].forEach((f, idx) => {
+          const osc = ctxA.createOscillator();
+          osc.type = idx < 2 ? 'sawtooth' : 'triangle';
+          osc.frequency.setValueAtTime(f, now);
+          const vg = ctxA.createGain();
+          vg.gain.value = idx < 2 ? 0.35 : 0.22;
+          osc.connect(vg);
+          vg.connect(f1);
+          vg.connect(f2);
+          osc.start(now);
+          osc.stop(now + duration + 0.08);
+        });
+
+        f1.connect(master);
+        f2.connect(master);
+        master.connect(ctxA.destination);
+      } catch (_) {}
+    }
+
+    function playResonance(noteHz, isAmeen = false) {
+      if (isAmeen) {
+        playChime(noteHz, 1.15, 0.055);
+        setTimeout(() => playChime(noteHz * 1.25, 1.1, 0.045), 75);
+        setTimeout(() => playChime(noteHz * 1.5, 1.2, 0.045), 150);
+        playWarmHum(146.83, 2.2, 0.075); // D3 warm choral hum
+      } else {
+        playChime(noteHz, 0.85, 0.055);
+        playWarmHum(noteHz * 0.5, 1.2, 0.042);
+      }
+    }
+
+    // =========================================================================
+    // 4. FIVE-PRAYER SOLAR / LUNAR ATMOSPHERE MODEL
+    // =========================================================================
+    const PRAYER_KEYFRAMES = [
+      { h:  0.00, z: 0x050919, ho: 0x111a34, dir: 0x6284c9, dirI: 0.35, amb: 0x1a2444, ambI: 0.55, grade: '#1b274f', gradeOp: 0.56, night: 1.00, lant: 1.10, bright: 0.74, name: 'Isha' },
+      { h:  3.80, z: 0x060b20, ho: 0x162244, dir: 0x7aa0e8, dirI: 0.38, amb: 0x1d284c, ambI: 0.58, grade: '#1e2c59', gradeOp: 0.52, night: 0.96, lant: 1.15, bright: 0.78, name: 'Isha' },
+      { h:  4.60, z: 0x0d1538, ho: 0x4b3f66, dir: 0xb6b8f5, dirI: 0.55, amb: 0x2d2c54, ambI: 0.68, grade: '#36325e', gradeOp: 0.40, night: 0.72, lant: 1.35, bright: 0.86, name: 'Isha' },
+      { h:  5.45, z: 0x1b2756, ho: 0xc26e68, dir: 0xf7a886, dirI: 1.05, amb: 0x4c3a54, ambI: 0.78, grade: '#70495e', gradeOp: 0.28, night: 0.30, lant: 0.90, bright: 0.95, name: 'Fajr' },
+      { h:  6.70, z: 0x2c568e, ho: 0xe8ab74, dir: 0xffd2a1, dirI: 1.85, amb: 0x6b6070, ambI: 0.85, grade: '#c4966e', gradeOp: 0.16, night: 0.04, lant: 0.32, bright: 1.08, name: 'Duha' },
+      { h:  9.20, z: 0x286cb0, ho: 0xe6cfa8, dir: 0xffe8c2, dirI: 2.25, amb: 0x7b7888, ambI: 0.95, grade: '#e3d0b1', gradeOp: 0.10, night: 0.00, lant: 0.16, bright: 1.14, name: 'Duha' },
+      { h: 12.50, z: 0x1d63a8, ho: 0xd8c39e, dir: 0xfff2d9, dirI: 2.50, amb: 0x828496, ambI: 1.00, grade: '#e6d8be', gradeOp: 0.08, night: 0.00, lant: 0.12, bright: 1.16, name: 'Dhuhr' },
+      { h: 16.00, z: 0x224c8c, ho: 0xe2a86b, dir: 0xffc67d, dirI: 2.05, amb: 0x6b5c6e, ambI: 0.86, grade: '#c98e55', gradeOp: 0.18, night: 0.00, lant: 0.28, bright: 1.07, name: 'Asr' },
+      { h: 18.55, z: 0x281d4e, ho: 0xd96638, dir: 0xff9a4d, dirI: 1.35, amb: 0x452d47, ambI: 0.72, grade: '#7d3f3d', gradeOp: 0.22, night: 0.18, lant: 1.20, bright: 0.99, name: 'Asr' },
+      { h: 19.10, z: 0x1c143d, ho: 0xb83c34, dir: 0xff7b42, dirI: 0.85, amb: 0x32213d, ambI: 0.64, grade: '#4b2a46', gradeOp: 0.30, night: 0.44, lant: 1.40, bright: 0.92, name: 'Maghrib' },
+      { h: 20.40, z: 0x080d22, ho: 0x1a2142, dir: 0x6e8ed1, dirI: 0.38, amb: 0x1c2545, ambI: 0.56, grade: '#1e274a', gradeOp: 0.50, night: 0.94, lant: 1.10, bright: 0.78, name: 'Isha' },
+      { h: 24.00, z: 0x050919, ho: 0x111a34, dir: 0x6284c9, dirI: 0.35, amb: 0x1a2444, ambI: 0.55, grade: '#1b274f', gradeOp: 0.56, night: 1.00, lant: 1.10, bright: 0.74, name: 'Isha' },
+    ];
+
+    function smoothBell(x, start, peak, end) {
+      if (x <= start || x >= end) return 0;
+      const t = x < peak ? (x - start) / (peak - start) : (end - x) / (end - peak);
+      return t * t * (3 - 2 * t);
+    }
+
+    const _cA = new THREE.Color();
+    const _cB = new THREE.Color();
+    function lerpHex(hexA, hexB, t) { _cA.setHex(hexA); _cB.setHex(hexB); return _cA.clone().lerp(_cB, t); }
+
+    function evaluateAtmosphere(hour) {
+      const h = ((hour % 24) + 24) % 24;
+      let i = 0;
+      while (i < PRAYER_KEYFRAMES.length - 2 && h > PRAYER_KEYFRAMES[i + 1].h) i++;
+      const a = PRAYER_KEYFRAMES[i], b = PRAYER_KEYFRAMES[i + 1];
+      const rawT = (h - a.h) / Math.max(b.h - a.h, 0.0001);
+      const t = rawT * rawT * (3 - 2 * rawT);
+
+      const suhoorGlow = smoothBell(h, 3.83, 4.72, 5.58);
+      const iftarGlow  = smoothBell(h, 17.92, 18.82, 19.67);
+
+      const daySpan = (h - 6.3) / (18.95 - 6.3);
+      const sunAngle = daySpan * Math.PI;
+      const sunX = -Math.cos(sunAngle) * 0.36;
+      const sunY = Math.sin(sunAngle) * 0.34 + 0.02;
+
+      const moonHour = ((h - 18.3 + 24) % 24);
+      const moonSpan = moonHour / 12.6;
+      const moonAngle = moonSpan * Math.PI;
+      const moonX = -Math.cos(moonAngle) * 0.32;
+      const moonY = Math.sin(moonAngle) * 0.24 + 0.14;
+      const moonVisible = moonSpan >= -0.05 && moonSpan <= 1.05 ? Math.sin(THREE.MathUtils.clamp(moonSpan, 0, 1) * Math.PI) : 0;
+
+      let prayerName = 'Isha';
+      if (h >= 5.33 && h < 6.67) prayerName = 'Fajr';
+      else if (h >= 6.67 && h < 12.5) prayerName = 'Duha';
+      else if (h >= 12.5 && h < 16.0) prayerName = 'Dhuhr';
+      else if (h >= 16.0 && h < 18.92) prayerName = 'Asr';
+      else if (h >= 18.92 && h < 20.42) prayerName = 'Maghrib';
+
+      let pillText = '', pillClass = 'hud-pill', activeWindow = prayerName;
+      if (suhoorGlow > 0.08) {
+        activeWindow = 'Suhoor Glow';
+        const mins = Math.round((5.33 - h) * 60);
+        pillText = mins > 0 ? `🌙 Suhoor Glow · Fajr in ${mins}m` : `🌙 Suhoor Glow · Fajr entered`;
+        pillClass = 'hud-pill suhoor-pill';
+      } else if (iftarGlow > 0.08) {
+        activeWindow = 'Iftar Glow';
+        const mins = Math.round((18.92 - h) * 60);
+        pillText = mins > 0 ? `✨ Iftar Glow · Maghrib in ${mins}m` : `✨ Iftar Glow · Maghrib entered`;
+        pillClass = 'hud-pill iftar-pill';
+      } else {
+        const targets = [{ name: 'Fajr', h: 5.33 }, { name: 'Sunrise (Duha)', h: 6.67 }, { name: 'Dhuhr', h: 12.5 }, { name: 'Asr', h: 16.0 }, { name: 'Maghrib', h: 18.92 }, { name: 'Isha', h: 20.42 }, { name: 'Fajr', h: 29.33 }];
+        const next = targets.find(x => x.h > h) || targets[targets.length - 1];
+        const diffMin = Math.round((next.h - h) * 60);
+        const hh = Math.floor(diffMin / 60), mm = diffMin % 60;
+        pillText = hh > 0 ? `${next.name} · ${hh}h ${mm}m` : `${next.name} · ${mm}m`;
+      }
+
+      const nightFactor = THREE.MathUtils.lerp(a.night, b.night, t);
+      _cA.set(a.grade); _cB.set(b.grade);
+      return {
+        zenith: lerpHex(a.z, b.z, t),
+        horizon: lerpHex(a.ho, b.ho, t),
+        dirColor: lerpHex(a.dir, b.dir, t),
+        dirInt: THREE.MathUtils.lerp(a.dirI, b.dirI, t),
+        ambColor: lerpHex(a.amb, b.amb, t),
+        ambInt: THREE.MathUtils.lerp(a.ambI, b.ambI, t),
+        gradeColor: '#' + _cA.clone().lerp(_cB, t).getHexString(),
+        gradeOp: THREE.MathUtils.lerp(a.gradeOp, b.gradeOp, t),
+        bright: THREE.MathUtils.lerp(a.bright, b.bright, t),
+        nightFactor,
+        lanternBoost: THREE.MathUtils.lerp(a.lant, b.lant, t) + suhoorGlow * 0.35 + iftarGlow * 0.55,
+        suhoorGlow, iftarGlow,
+        sunPos: new THREE.Vector2(sunX, sunY),
+        moonPos: new THREE.Vector2(moonX, moonY),
+        moonVisible: THREE.MathUtils.clamp(moonVisible * (0.28 + 0.72 * nightFactor), 0, 1),
+        activeWindow, pillText, pillClass,
+      };
+    }
+
+    function hijriPhaseInfo(day) {
+      const d = ((day - 1) % 29.53) + 1;
+      const angle = ((d - 1) / 29.53) * Math.PI * 2.0;
+      const dir = new THREE.Vector3(Math.sin(angle), 0.14, -Math.cos(angle)).normalize();
+      const illumination = 0.5 * (1.0 - Math.cos(angle));
+      let label = 'New Moon';
+      if (d < 2.0) label = 'Hilal';
+      else if (d < 6.5) label = 'Waxing Crescent';
+      else if (d < 8.5) label = 'First Quarter';
+      else if (d < 13.5) label = 'Waxing Gibbous';
+      else if (d < 16.5) label = 'Full Moon (Badr)';
+      else if (d < 21.5) label = 'Waning Gibbous';
+      else if (d < 23.5) label = 'Last Quarter';
+      else label = 'Waning Crescent';
+      return { day: d, dir, illumination, label };
+    }
+
+    // =========================================================================
+    // 5. THREE.JS WEBGL2 SETUP: GLSL3 SKY + FULL 3D ASYMMETRIC CORNER COURTYARD
+    // =========================================================================
+    const glCanvas = document.getElementById('gl-canvas');
+    const frameEl = document.getElementById('viewport-frame');
+
+    THREE.ColorManagement.enabled = true;
+    const renderer = new THREE.WebGLRenderer({ canvas: glCanvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.AgXToneMapping;
+    renderer.toneMappingExposure = 1.06;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.autoClear = false;
+
+    // --- Pass 1: Procedural GLSL3 Sky Scene ---
+    const skyScene = new THREE.Scene();
+    const skyCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
+    skyCam.position.z = 1;
+
+    const skyUniforms = {
+      uResolution:   { value: new THREE.Vector2(390, 693) },
+      uTime:         { value: 0 },
+      uFrame:        { value: 0 },
+      uHorizonY:     { value: 0.72 },
+      uZenithColor:  { value: new THREE.Color(0x1c143d) },
+      uHorizonColor: { value: new THREE.Color(0xb83c34) },
+      uSunPos:       { value: new THREE.Vector2(0.2, 0.1) },
+      uMoonPos:      { value: new THREE.Vector2(-0.18, 0.24) },
+      uMoonVisible:  { value: 0.7 },
+      uMoonPhaseDir: { value: new THREE.Vector3(0.6, 0.14, -0.78).normalize() },
+      uMoonIllum:    { value: 0.1 },
+      uNightFactor:  { value: 0.4 },
+      uSuhoorGlow:   { value: 0.0 },
+      uIftarGlow:    { value: 0.8 },
+      uAmeenShimmer: { value: 0.0 },
+    };
+
+    const skyMat = new THREE.ShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      toneMapped: true,
+      depthWrite: false,
+      uniforms: skyUniforms,
+      vertexShader: /* glsl */ `out vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }`,
+      fragmentShader: /* glsl */ `
+        precision highp float;
+        in vec2 vUv;
+        out vec4 fragColor;
+        #define gl_FragColor fragColor
+        uniform vec2 uResolution; uniform float uTime; uniform int uFrame; uniform float uHorizonY;
+        uniform vec3 uZenithColor; uniform vec3 uHorizonColor; uniform vec2 uSunPos; uniform vec2 uMoonPos;
+        uniform float uMoonVisible; uniform vec3 uMoonPhaseDir; uniform float uMoonIllum;
+        uniform float uNightFactor; uniform float uSuhoorGlow; uniform float uIftarGlow; uniform float uAmeenShimmer;
+
+        uint pcgHash(uint v){ uint s=v*747796405u+2891336453u; uint w=((s>>((s>>28u)+4u))^s)*277803737u; return (w>>22u)^w; }
+        float uintToUnit(uint h){ return float(h>>8u)*(1.0/16777216.0); }
+        float hash12(vec2 p){ uvec2 q=uvec2(ivec2(floor(p))); return uintToUnit(pcgHash(q.x+pcgHash(q.y))); }
+        vec2 hash22(vec2 p){ uvec2 q=uvec2(ivec2(floor(p))); uint h1=pcgHash(q.x+pcgHash(q.y)); uint h2=pcgHash(h1^0x9e3779b9u); return vec2(uintToUnit(h1),uintToUnit(h2)); }
+
+        vec3 linearSrgbToOklab(vec3 c){
+          vec3 lms=c*mat3(0.4122214708,0.5363325363,0.0514459929,0.2119034982,0.6806995451,0.1073969566,0.0883024619,0.2817188376,0.6299787005);
+          lms=sign(lms)*pow(abs(lms),vec3(1.0/3.0));
+          return lms*mat3(0.2104542553,0.7936177850,-0.0040720468,1.9779984951,-2.4285922050,0.4505937099,0.0259040371,0.7827717662,-0.8086757660);
+        }
+        vec3 oklabToLinearSrgb(vec3 lab){
+          vec3 lms=lab*mat3(1.0,0.3963377774,0.2158037573,1.0,-0.1055613458,-0.0638541728,1.0,-0.0894841775,-1.2914855480);
+          lms=lms*lms*lms;
+          return lms*mat3(4.0767416621,-3.3077115913,0.2309699292,-1.2684380046,2.6097574011,-0.3413193965,-0.0041960863,-0.7034186147,1.7076147010);
+        }
+        vec3 mixOklab(vec3 a, vec3 b, float t){ return max(oklabToLinearSrgb(mix(linearSrgbToOklab(a),linearSrgbToOklab(b),t)),0.0); }
+        vec3 sunDisk(vec3 rd, vec3 sunDir, float ar, float pa){
+          float ang=acos(clamp(dot(rd,sunDir),-1.0,1.0));
+          float edge=1.0-smoothstep(ar-pa,ar+pa,ang);
+          float r=clamp(ang/ar,0.0,1.0);
+          float mu=sqrt(max(1.0-r*r,0.0));
+          return edge*pow(vec3(mu),vec3(0.397,0.503,0.652));
+        }
+        float lunarDiskLight(vec2 xy, vec3 ld){ float r2=dot(xy,xy); if(r2>1.0) return 0.0; return max(dot(vec3(xy,sqrt(max(1.0-r2,0.0))),ld),0.0); }
+        float fillAA(float d, float px){ return clamp(0.5-d/px,0.0,1.0); }
+        vec3 ditherTPDF(vec2 fc, int frame){ vec2 r=hash22(floor(fc)+7919.0*float(frame%1024)); return vec3((r.x+r.y-1.0)/255.0); }
+
+        void main() {
+          vec2 sUv = gl_FragCoord.xy / max(uResolution, vec2(1.0));
+          float aspect = uResolution.x / max(uResolution.y, 1.0);
+          vec2 skyP = vec2((sUv.x - 0.5) * 2.0 * aspect, (sUv.y - uHorizonY) * 2.2);
+          float y = clamp(skyP.y * 1.45, 0.0, 1.0);
+
+          float moonNightLight = uMoonIllum * uMoonVisible * uNightFactor;
+          vec3 col = mixOklab(
+            uHorizonColor + vec3(0.026, 0.048, 0.088) * moonNightLight,
+            uZenithColor + vec3(0.012, 0.024, 0.052) * moonNightLight,
+            pow(y, 0.62)
+          );
+
+          vec3 rd = normalize(vec3(skyP.x * 0.85, max(skyP.y, -0.15), 1.4));
+          vec3 sunDir = normalize(vec3(uSunPos.x * 0.85, uSunPos.y, 1.4));
+          float sunAbove = smoothstep(-0.12, 0.06, uSunPos.y);
+          float mu = max(dot(rd, sunDir), 0.0);
+          vec3 sunTint = mix(vec3(1.0, 0.44, 0.16), vec3(1.0, 0.86, 0.62), smoothstep(0.0, 0.35, uSunPos.y));
+          col += sunAbove * sunTint * (0.28 * pow(mu, 5.0) + 0.65 * pow(mu, 36.0));
+          float pxAng = 2.0 / (max(uResolution.y, 1.0) * 1.4);
+          col += sunAbove * sunDisk(rd, sunDir, 0.042, pxAng * 1.5) * mix(vec3(8.5, 3.0, 0.9), vec3(13.0, 11.5, 8.5), smoothstep(0.0, 0.35, uSunPos.y));
+
+          float horBand = exp(-12.0 * y * y);
+          float wideBand = exp(-3.2 * y * y);
+          col += uSuhoorGlow * (vec3(0.42, 0.54, 0.96) * wideBand * 0.55 + vec3(1.15, 0.72, 0.48) * horBand * 0.95);
+          float azimLobe = exp(-2.8 * (skyP.x - uSunPos.x * 0.7) * (skyP.x - uSunPos.x * 0.7));
+          col += uIftarGlow * (vec3(1.55, 0.58, 0.18) * horBand * (0.75 + 0.85 * azimLobe) + vec3(0.95, 0.34, 0.22) * wideBand * 0.38);
+
+          if (uNightFactor > 0.02 && skyP.y > -0.02) {
+            vec2 starUv = skyP * 44.0; vec2 cell = floor(starUv); vec2 f = fract(starUv) - 0.5;
+            float rnd = hash12(cell);
+            if (rnd > 0.935) {
+              vec2 jitter = (hash22(cell + 17.0) - 0.5) * 0.68;
+              float dist = length(f - jitter);
+              float twinkle = 0.65 + 0.35 * sin(uTime * (1.8 + rnd * 3.5) + rnd * 62.8);
+              float starBright = smoothstep(0.11, 0.015, dist) * twinkle * smoothstep(0.02, 0.24, y);
+              vec3 starTint = mix(vec3(0.75, 0.86, 1.0), vec3(1.0, 0.91, 0.76), hash12(cell + 91.0));
+              col += starTint * starBright * uNightFactor * mix(1.0, 0.58, moonNightLight) * 1.45;
+            }
+          }
+
+          if (uMoonVisible > 0.01 && skyP.y > -0.05) {
+            float moonRadius = 0.068;
+            vec2 moonLocal = (skyP - uMoonPos) / moonRadius;
+            float diskMask = fillAA(length(moonLocal) - 1.0, 2.0 / (max(uResolution.y, 1.0) * moonRadius));
+            float haloTight = exp(-2.5 * length(moonLocal)) * (0.06 + 0.20 * uMoonIllum);
+            float haloWide  = exp(-0.75 * length(moonLocal)) * (0.015 + 0.085 * uMoonIllum);
+            col += vec3(0.58, 0.74, 1.0) * (haloTight + haloWide) * uMoonVisible * (0.35 + 0.65 * uNightFactor);
+            if (diskMask > 0.001) {
+              float lit = lunarDiskLight(moonLocal, uMoonPhaseDir);
+              vec3 moonCol = vec3(1.0, 0.95, 0.85) * (lit * 2.2 + 0.035 * (0.3 + 0.7 * uNightFactor));
+              col = mix(col, max(col * 0.15, moonCol), diskMask * clamp(lit * 1.6 + uNightFactor * 0.85, 0.0, 1.0) * uMoonVisible);
+            }
+          }
+
+          col += uAmeenShimmer * vec3(1.0, 0.76, 0.36) * exp(-2.8 * (y - 0.3) * (y - 0.3)) * 0.42;
+          fragColor = vec4(col, 1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+          fragColor.rgb += ditherTPDF(gl_FragCoord.xy, uFrame);
+        }
+      `,
+    });
+    skyScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), skyMat));
+
+    // --- Pass 2: Full 3D Asymmetric Intimate Corner Courtyard (Variant A) ---
+    const worldScene = new THREE.Scene();
+    const worldCam = new THREE.PerspectiveCamera(42, 9 / 16, 0.1, 120);
+    // Framed for 9:16 portrait so ALL 16 hanging lanterns, all 6 Majlis, corner portal, & Lantern Stand sit cleanly in-frame!
+    worldCam.position.set(1.3, 14.8, 19.6);
+    worldCam.lookAt(-0.25, 1.35, -0.4);
+
+    // Real-time 3D Lights (reacting to 5-prayer sun/moon, lit lanterns, Pass Tea, Say Ameen bloom!)
+    const hemiLight = new THREE.HemisphereLight(0x8899cc, 0x3b2824, 0.68);
+    worldScene.add(hemiLight);
+
+    const sunMoonLight = new THREE.DirectionalLight(0xffad66, 1.45);
+    sunMoonLight.position.set(9, 14, 7);
+    sunMoonLight.castShadow = true;
+    sunMoonLight.shadow.mapSize.set(1024, 1024);
+    sunMoonLight.shadow.camera.near = 1;
+    sunMoonLight.shadow.camera.far = 42;
+    sunMoonLight.shadow.camera.left = -12;
+    sunMoonLight.shadow.camera.right = 12;
+    sunMoonLight.shadow.camera.top = 12;
+    sunMoonLight.shadow.camera.bottom = -12;
+    sunMoonLight.shadow.bias = -0.0008;
+    worldScene.add(sunMoonLight);
+
+    // Dynamic room-wide warmth bloom light (fires on Say Ameen & Pass Tea!)
+    const ameenBloomLight = new THREE.PointLight(0xffb85c, 0, 28, 1.4);
+    ameenBloomLight.position.set(0, 5.2, 0);
+    worldScene.add(ameenBloomLight);
+
+    const teaBloomLight = new THREE.PointLight(0xffc978, 0, 18, 1.5);
+    teaBloomLight.position.set(-1.3, 1.6, 4.4);
+    worldScene.add(teaBloomLight);
+
+    // Warm fountain ambient glow
+    const fountainLight = new THREE.PointLight(0x9ed8ff, 1.1, 8, 1.8);
+    fountainLight.position.set(0.1, 1.3, -0.3);
+    worldScene.add(fountainLight);
+
+    // Materials (Warm sandstone, carved cedar, rich woven rugs, Fresnel-style dark silhouette robes)
+    const matSandstone = new THREE.MeshStandardMaterial({ color: 0xc8a47c, roughness: 0.88, metalness: 0.04 });
+    const matSandstoneDark = new THREE.MeshStandardMaterial({ color: 0x9c7b5a, roughness: 0.92, metalness: 0.04 });
+    const matFloorTile = new THREE.MeshStandardMaterial({ color: 0xb5926e, roughness: 0.84, metalness: 0.05 });
+    const matWood = new THREE.MeshStandardMaterial({ color: 0x5d3b26, roughness: 0.78, metalness: 0.08 });
+    const matBrass = new THREE.MeshStandardMaterial({ color: 0xdca54c, roughness: 0.34, metalness: 0.78 });
+    const matIronUnlit = new THREE.MeshStandardMaterial({ color: 0x262129, roughness: 0.65, metalness: 0.55 });
+    const matGlassUnlit = new THREE.MeshStandardMaterial({ color: 0x3b3645, roughness: 0.35, metalness: 0.15, transparent: true, opacity: 0.62 });
+    const matWater = new THREE.MeshStandardMaterial({ color: 0x3f7a8c, roughness: 0.15, metalness: 0.25, emissive: 0x163848, emissiveIntensity: 0.45 });
+    const matParchment = new THREE.MeshStandardMaterial({ color: 0xf0dfc2, roughness: 0.85, emissive: 0x3d2c18, emissiveIntensity: 0.25 });
+
+    // Courtyard Floor (Flagstone grid)
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(19, 0.4, 19), matFloorTile);
+    floor.position.set(0, -0.2, 0);
+    floor.receiveShadow = true;
+    worldScene.add(floor);
+
+    // Subtle stone paving lines
+    const tileGrid = new THREE.GridHelper(18, 12, 0x876a4f, 0x8f7154);
+    tileGrid.position.y = 0.01;
+    tileGrid.material.transparent = true;
+    tileGrid.material.opacity = 0.26;
+    worldScene.add(tileGrid);
+
+    // Shared extruded pointed Islamic arch geometry (real arches, not flat lintels!)
+    function makePointedArchGeo(width = 2.4, height = 4.2, depth = 0.52) {
+      const hw = width * 0.5;
+      const shape = new THREE.Shape();
+      shape.moveTo(-hw, 0);
+      shape.lineTo(hw, 0);
+      shape.lineTo(hw, height);
+      shape.lineTo(-hw, height);
+      shape.closePath();
+
+      // Pointed Islamic arch opening
+      const hole = new THREE.Path();
+      const aw = width * 0.36;
+      const springY = height * 0.50;
+      const apexY = height * 0.80;
+      hole.moveTo(-aw, 0);
+      hole.lineTo(-aw, springY);
+      hole.quadraticCurveTo(-aw * 0.92, apexY * 0.88, 0, apexY);
+      hole.quadraticCurveTo(aw * 0.92, apexY * 0.88, aw, springY);
+      hole.lineTo(aw, 0);
+      hole.closePath();
+      shape.holes.push(hole);
+
+      const geo = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: true, bevelThickness: 0.04, bevelSize: 0.04, bevelSegments: 2 });
+      geo.translate(0, 0, -depth * 0.5);
+      return geo;
+    }
+    const sharedArchGeo = makePointedArchGeo(2.4, 4.2, 0.52);
+
+    // Helper: Build an Islamic pointed-arch colonnade bay
+    function buildArchBay(x, z, rotY, width = 2.4, height = 4.2) {
+      const g = new THREE.Group();
+      g.position.set(x, 0, z);
+      g.rotation.y = rotY;
+
+      const archMesh = new THREE.Mesh(sharedArchGeo, matSandstone);
+      archMesh.castShadow = true; archMesh.receiveShadow = true;
+      g.add(archMesh);
+
+      // Decorative parapet cornice
+      const cornice = new THREE.Mesh(new THREE.BoxGeometry(width + 0.06, 0.24, 0.68), matSandstoneDark);
+      cornice.position.set(0, height + 0.12, 0);
+      cornice.castShadow = true;
+      g.add(cornice);
+
+      // Recessed walkway shadow wall behind the arch
+      const backWalk = new THREE.Mesh(new THREE.BoxGeometry(width + 0.04, height, 0.26), matSandstoneDark);
+      backWalk.position.set(0, height * 0.5, -1.25);
+      backWalk.receiveShadow = true;
+      g.add(backWalk);
+
+      const ceil = new THREE.Mesh(new THREE.BoxGeometry(width + 0.04, 0.22, 1.4), matSandstone);
+      ceil.position.set(0, height - 0.12, -0.62);
+      g.add(ceil);
+
+      worldScene.add(g);
+    }
+
+    // Back Colonnade (5 pointed arches neatly inside 9:16 width!)
+    const backArchXs = [-4.6, -2.3, 0.0, 2.3, 4.6];
+    backArchXs.forEach(ax => buildArchBay(ax, -5.6, 0, 2.3, 4.2));
+
+    // Right Colonnade (3 pointed arches wrapping down the right edge)
+    [-3.3, -1.0, 1.3].forEach(az => buildArchBay(5.75, az, -Math.PI / 2, 2.3, 4.2));
+
+    // Left Corner Portal Tower + Foreground Intimate Corner Wall (Variant B's signature cozy enclosure!)
+    const cornerPortal = new THREE.Mesh(new THREE.BoxGeometry(2.3, 5.2, 2.0), matSandstone);
+    cornerPortal.position.set(-5.7, 2.6, -5.3);
+    cornerPortal.castShadow = true; cornerPortal.receiveShadow = true;
+    worldScene.add(cornerPortal);
+
+    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(1.1, 4.0, 7.2), matSandstone);
+    leftWall.position.set(-5.35, 2.0, -0.6);
+    leftWall.castShadow = true; leftWall.receiveShadow = true;
+    worldScene.add(leftWall);
+
+    // Carved Hero Recessed Alcove on the intimate left wall
+    const alcoveFrame = new THREE.Mesh(new THREE.BoxGeometry(0.32, 2.2, 1.55), matSandstoneDark);
+    alcoveFrame.position.set(-4.74, 1.85, 1.25);
+    worldScene.add(alcoveFrame);
+
+    // Central Octagonal Water Fountain
+    const fountainGroup = new THREE.Group();
+    fountainGroup.position.set(0.15, 0, -0.35);
+    const basinOuter = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 1.9, 0.62, 8), matSandstone);
+    basinOuter.position.y = 0.31; basinOuter.castShadow = true; basinOuter.receiveShadow = true;
+    fountainGroup.add(basinOuter);
+    const basinWater = new THREE.Mesh(new THREE.CylinderGeometry(1.48, 1.48, 0.56, 8), matWater);
+    basinWater.position.y = 0.34;
+    fountainGroup.add(basinWater);
+    const spoutBase = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.36, 1.05, 8), matSandstoneDark);
+    spoutBase.position.y = 0.65;
+    fountainGroup.add(spoutBase);
+    const spoutBowl = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.22, 0.25, 8), matSandstone);
+    spoutBowl.position.y = 1.15;
+    fountainGroup.add(spoutBowl);
+    worldScene.add(fountainGroup);
+
+    // 6 Open-Front Hexagonal Majlis Clusters (6×5 = 30 avatars!)
+    // Player's intimate foreground-left corner Majlis + 5 neighbor clusters
+    const RUG_COLORS = [0x9e3d35, 0x38507d, 0x346b5c, 0xa8643a, 0x6b3f5e, 0x8c4738];
+    const ROBE_COLORS = [0x1c1b29, 0x242034, 0x192530, 0x2b2029, 0x1f262e];
+
+    const majlisDefs = [
+      { x: -1.35, z:  4.25, scale: 1.18, isPlayer: true,  rug: RUG_COLORS[0] }, // Foreground-left intimate player Majlis!
+      { x:  3.35, z:  2.75, scale: 0.92, isPlayer: false, rug: RUG_COLORS[1] },
+      { x:  3.85, z: -0.95, scale: 0.84, isPlayer: false, rug: RUG_COLORS[2] },
+      { x:  2.35, z: -3.55, scale: 0.78, isPlayer: false, rug: RUG_COLORS[3] },
+      { x: -0.95, z: -3.75, scale: 0.78, isPlayer: false, rug: RUG_COLORS[4] },
+      { x: -3.55, z: -1.85, scale: 0.84, isPlayer: false, rug: RUG_COLORS[5] },
+    ];
+
+    let playerAvatarMesh = null;
+    let playerAuraRing = null;
+    const groundedLampLights = [];
+
+    function createSilhouetteAvatar(isPlayer, idx) {
+      const g = new THREE.Group();
+      const robeMat = new THREE.MeshStandardMaterial({
+        color: isPlayer ? 0x26243a : ROBE_COLORS[idx % ROBE_COLORS.length],
+        roughness: 0.78,
+        metalness: 0.06,
+        emissive: isPlayer ? 0x2c2015 : 0x0b0912,
+        emissiveIntensity: isPlayer ? 0.35 : 0.15,
+      });
+      // Seated robe body
+      const body = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.78, 9), robeMat);
+      body.position.y = 0.39; body.castShadow = true;
+      g.add(body);
+      // Shoulders / shawl
+      const shawl = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 8), robeMat);
+      shawl.scale.set(1.18, 0.72, 1.0);
+      shawl.position.y = 0.64;
+      g.add(shawl);
+      // Head silhouette (hooded / kufi / hijab)
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.155, 10, 10), robeMat);
+      head.position.y = 0.92; head.castShadow = true;
+      g.add(head);
+      // Warm embroidered trim accent (reads beautifully under lantern light)
+      const trim = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.022, 6, 14), matBrass);
+      trim.rotation.x = Math.PI / 2;
+      trim.position.y = 0.76;
+      g.add(trim);
+      return g;
+    }
+
+    majlisDefs.forEach((m, mIdx) => {
+      const g = new THREE.Group();
+      g.position.set(m.x, 0, m.z);
+      g.scale.setScalar(m.scale);
+
+      // Hexagonal woven rug
+      const rug = new THREE.Mesh(
+        new THREE.CylinderGeometry(1.58, 1.62, 0.08, 6),
+        new THREE.MeshStandardMaterial({ color: m.rug, roughness: 0.92 })
+      );
+      rug.position.y = 0.04; rug.receiveShadow = true;
+      g.add(rug);
+
+      // Low carved wooden parapet on the back 4 sides (OPEN FRONT on the foreground side for sightlines!)
+      for (let side = 0; side < 4; side++) {
+        const ang = (side * Math.PI / 3) - Math.PI * 0.83;
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.34, 0.1), matWood);
+        rail.position.set(Math.cos(ang) * 1.46, 0.21, Math.sin(ang) * 1.46);
+        rail.rotation.y = -ang + Math.PI / 2;
+        rail.castShadow = true;
+        g.add(rail);
+      }
+
+      // Central brass tea & dates table
+      const trayTop = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.44, 0.07, 14), matBrass);
+      trayTop.position.y = 0.34; trayTop.castShadow = true;
+      g.add(trayTop);
+      const trayLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 0.32, 8), matWood);
+      trayLeg.position.y = 0.16;
+      g.add(trayLeg);
+      // Brass dallah teapot
+      const pot = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.26, 10), matBrass);
+      pot.position.set(-0.08, 0.50, -0.05);
+      g.add(pot);
+
+      // 5 seated silhouettes around the open-front hexagon (angles leave front open!)
+      const seatAngles = [-2.55, -1.92, -1.25, -0.58, 2.55];
+      seatAngles.forEach((sa, sIdx) => {
+        const isMe = m.isPlayer && sIdx === 4;
+        const av = createSilhouetteAvatar(isMe, mIdx * 5 + sIdx);
+        av.position.set(Math.cos(sa) * 1.02, 0.08, Math.sin(sa) * 1.02);
+        av.lookAt(m.x, 0.08, m.z);
+        g.add(av);
+        if (isMe) {
+          playerAvatarMesh = av;
+          playerAuraRing = new THREE.Mesh(
+            new THREE.RingGeometry(0.36, 0.48, 24),
+            new THREE.MeshBasicMaterial({ color: 0xf5c77e, transparent: true, opacity: 0.48, side: THREE.DoubleSide })
+          );
+          playerAuraRing.rotation.x = -Math.PI / 2;
+          playerAuraRing.position.set(av.position.x, 0.10, av.position.z);
+          g.add(playerAuraRing);
+        }
+      });
+
+      // Grounded Ambient Floor Lamp (clearly distinct from HANGING Dua Lanterns!)
+      if (mIdx < 3) {
+        const lampStand = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 0.45, 6), matWood);
+        lampStand.position.set(1.68, 0.22, 0.55);
+        g.add(lampStand);
+        const lampGlow = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.11, 0.11, 0.26, 6),
+          new THREE.MeshStandardMaterial({ color: 0xffe0a3, emissive: 0xffa844, emissiveIntensity: 2.2 })
+        );
+        lampGlow.position.set(1.68, 0.58, 0.55);
+        g.add(lampGlow);
+        if (mIdx === 0) {
+          const pLight = new THREE.PointLight(0xffad52, 2.2, 7.5, 1.7);
+          pLight.position.set(m.x + 1.9, 0.85, m.z + 0.6);
+          worldScene.add(pLight);
+          groundedLampLights.push(pLight);
+        }
+      }
+
+      worldScene.add(g);
+    });
+
+    // Diegetic Lantern Stand / Table + Easel Scroll Board (bottom-left foreground!)
+    const standGroup = new THREE.Group();
+    standGroup.position.set(-3.35, 0, 5.55);
+    standGroup.rotation.y = 0.28;
+    const tblTop = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.10, 0.72), matWood);
+    tblTop.position.y = 0.68; tblTop.castShadow = true;
+    standGroup.add(tblTop);
+    [[-0.52, -0.26], [0.52, -0.26], [-0.52, 0.26], [0.52, 0.26]].forEach(([lx, lz]) => {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.68, 0.08), matWood);
+      leg.position.set(lx, 0.34, lz);
+      standGroup.add(leg);
+    });
+    // Scroll on easel beside table
+    const scrollBoard = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.88, 0.05), matParchment);
+    scrollBoard.position.set(0.88, 0.56, 0.18);
+    scrollBoard.rotation.x = -0.25;
+    scrollBoard.rotation.y = -0.18;
+    standGroup.add(scrollBoard);
+    // Warm table lamp
+    const tblLamp = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.09, 0.11, 0.24, 6),
+      new THREE.MeshStandardMaterial({ color: 0xffe4ad, emissive: 0xffaa44, emissiveIntensity: 2.0 })
+    );
+    tblLamp.position.set(-0.22, 0.85, 0);
+    standGroup.add(tblLamp);
+    worldScene.add(standGroup);
+
+    // =========================================================================
+    // 6. 16 PHYSICAL 3D HANGING DUA LANTERNS (All 16 visible UNLIT from start!)
+    //    Neatly arranged along the upper colonnade arches, catenary garland,
+    //    and carved hero left alcove — zero clutter, 100% readable!
+    // =========================================================================
+    const LANTERN_3D_POS = [
+      // 5 Back Colonnade Pointed Arches (all 5 framed cleanly across top of 9:16!)
+      { x: -4.6, y: 3.35, z: -5.45, kind: 'archway', chain: 0.58 },
+      { x: -2.3, y: 3.35, z: -5.45, kind: 'archway', chain: 0.58 },
+      { x:  0.0, y: 3.35, z: -5.45, kind: 'archway', chain: 0.58 },
+      { x:  2.3, y: 3.35, z: -5.45, kind: 'archway', chain: 0.58 },
+      { x:  4.6, y: 3.35, z: -5.45, kind: 'archway', chain: 0.58 },
+      // 6 Sweeping Upper Catenary Garland Lanterns (all 6 clearly in-frame!)
+      { x: -3.75, y: 4.35, z: -3.70, kind: 'garland', chain: 0.48 },
+      { x: -2.25, y: 4.02, z: -3.55, kind: 'garland', chain: 0.48 },
+      { x: -0.75, y: 3.85, z: -3.45, kind: 'garland', chain: 0.48 },
+      { x:  0.75, y: 3.85, z: -3.45, kind: 'garland', chain: 0.48 },
+      { x:  2.25, y: 4.02, z: -3.55, kind: 'garland', chain: 0.48 },
+      { x:  3.75, y: 4.35, z: -3.70, kind: 'garland', chain: 0.48 },
+      // 3 Right Colonnade Arches
+      { x:  5.45, y: 3.35, z: -3.3, kind: 'archway', chain: 0.58 },
+      { x:  5.45, y: 3.35, z: -1.0, kind: 'archway', chain: 0.58 },
+      { x:  5.45, y: 3.35, z:  1.3, kind: 'archway', chain: 0.58 },
+      // 2 Left Intimate Wall Alcove / Sconce Hooks
+      { x: -4.58, y: 2.55, z:  1.25, kind: 'alcove', chain: 0.34 },
+      { x: -4.58, y: 3.30, z: -2.10, kind: 'alcove', chain: 0.46 },
+    ];
+
+    // Draw the 3D catenary garland cord connecting the 6 garland hooks
+    const garlandCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-4.95, 4.70, -3.95),
+      new THREE.Vector3(-3.75, 4.35, -3.70),
+      new THREE.Vector3(-0.75, 3.85, -3.45),
+      new THREE.Vector3( 0.75, 3.85, -3.45),
+      new THREE.Vector3( 3.75, 4.35, -3.70),
+      new THREE.Vector3( 5.20, 4.70, -3.95),
+    ]);
+    const cordMesh = new THREE.Mesh(
+      new THREE.TubeGeometry(garlandCurve, 32, 0.024, 6, false),
+      matIronUnlit
+    );
+    worldScene.add(cordMesh);
+
+    const lantern3DNodes = [];
+    // Shared pool of 4 dynamic Three.js point lights positioned on the most recently lit lanterns
+    // so lit lanterns genuinely cast colored warm light onto the 3D sandstone walls & arches!
+    const lanternPoolLights = [];
+    for (let i = 0; i < 4; i++) {
+      const pl = new THREE.PointLight(0xffb866, 0, 9.5, 1.6);
+      worldScene.add(pl);
+      lanternPoolLights.push(pl);
+    }
+
+    LANTERN_3D_POS.forEach((pos, idx) => {
+      const pivot = new THREE.Group();
+      pivot.position.set(pos.x, pos.y, pos.z);
+
+      const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, pos.chain, 5), matIronUnlit);
+      chain.position.y = -pos.chain * 0.5;
+      pivot.add(chain);
+
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(0.19, 0.16, 6), matIronUnlit);
+      cap.position.y = -pos.chain - 0.05;
+      pivot.add(cap);
+
+      const glassMat = matGlassUnlit.clone();
+      const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.13, 0.34, 6), glassMat);
+      glass.position.y = -pos.chain - 0.28;
+      pivot.add(glass);
+
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.08, 0.09, 6), matIronUnlit);
+      base.position.y = -pos.chain - 0.48;
+      pivot.add(base);
+
+      worldScene.add(pivot);
+      lantern3DNodes.push({ pivot, glass, glassMat, pos, worldAnchor: new THREE.Vector3(pos.x, pos.y - pos.chain - 0.28, pos.z) });
+    });
+
+    // 3D World Anchors for Diegetic Fixtures (projected to screen for crisp hit-testing & glints)
+    const FIXTURES_3D = {
+      lanternTable: new THREE.Vector3(-2.95, 0.72, 5.55),
+      teaTray:      new THREE.Vector3(-1.35, 0.42, 4.25),
+      playerAvatar: new THREE.Vector3(-2.35, 0.75, 4.92),
+      fountain:     new THREE.Vector3( 0.15, 0.75, -0.35),
+    };
+
+    // =========================================================================
+    // 7. VARIANT B (2.5D PAINTED PLATE) CLEANLY ARRANGED UPPER HOOKS & FIXTURES
+    // =========================================================================
+    const HOOKS_25D = [
+      // 7 Arched Colonnade Hooks (neatly arranged along the upper arches!)
+      { id: 0,  x: 0.184, y: 0.268, kind: 'archway', chainLen: 0.018, scale: 0.94 },
+      { id: 1,  x: 0.376, y: 0.290, kind: 'archway', chainLen: 0.016, scale: 0.82 },
+      { id: 2,  x: 0.460, y: 0.296, kind: 'archway', chainLen: 0.016, scale: 0.80 },
+      { id: 3,  x: 0.558, y: 0.296, kind: 'archway', chainLen: 0.016, scale: 0.80 },
+      { id: 4,  x: 0.678, y: 0.298, kind: 'archway', chainLen: 0.016, scale: 0.82 },
+      { id: 5,  x: 0.768, y: 0.292, kind: 'archway', chainLen: 0.016, scale: 0.84 },
+      { id: 6,  x: 0.918, y: 0.310, kind: 'archway', chainLen: 0.018, scale: 0.88 },
+      // 7 Upper Catenary Garland Hooks (even spacing across the upper sky/cornice!)
+      { id: 7,  x: 0.340, y: 0.236, kind: 'garland', chainLen: 0.014, scale: 0.84 },
+      { id: 8,  x: 0.440, y: 0.252, kind: 'garland', chainLen: 0.014, scale: 0.84 },
+      { id: 9,  x: 0.545, y: 0.260, kind: 'garland', chainLen: 0.014, scale: 0.84 },
+      { id: 10, x: 0.650, y: 0.260, kind: 'garland', chainLen: 0.014, scale: 0.84 },
+      { id: 11, x: 0.755, y: 0.252, kind: 'garland', chainLen: 0.014, scale: 0.84 },
+      { id: 12, x: 0.855, y: 0.240, kind: 'garland', chainLen: 0.014, scale: 0.84 },
+      { id: 13, x: 0.945, y: 0.228, kind: 'garland', chainLen: 0.014, scale: 0.86 },
+      // 2 Hero Left Wall Alcove / Sconce Lanterns
+      { id: 14, x: 0.116, y: 0.576, kind: 'alcove',  chainLen: 0.010, scale: 1.12 },
+      { id: 15, x: 0.274, y: 0.510, kind: 'alcove',  chainLen: 0.015, scale: 1.04 },
+    ];
+
+    const FIXTURES_25D = {
+      lanternTable: { x: 0.175, y: 0.875, rx: 0.135, ry: 0.068 },
+      teaTray:      { x: 0.368, y: 0.742, rx: 0.088, ry: 0.042 },
+      playerAvatar: { x: 0.228, y: 0.768, rx: 0.085, ry: 0.056 },
+      fountain:     { x: 0.505, y: 0.510, rx: 0.125, ry: 0.048 },
+    };
+
+    // =========================================================================
+    // 8. 2D INTERACTIVE OVERLAY CANVAS & UNIFIED PROJECTION
+    // =========================================================================
+    const fxCanvas = document.getElementById('fx-canvas');
+    const ctx = fxCanvas.getContext('2d');
+    const plateWrap = document.getElementById('plate-wrap');
+    const plateImg = document.getElementById('plate-img');
+    const plateGrade = document.getElementById('plate-grade');
+    const plateBloomWash = document.getElementById('plate-bloom-wash');
+
+    let vpW = 390, vpH = 693, dpr = 1;
+    let hoverTarget = null;
+    const _projV = new THREE.Vector3();
+
+    function project3D(vec3) {
+      _projV.copy(vec3).project(worldCam);
+      return {
+        x: (_projV.x * 0.5 + 0.5) * vpW,
+        y: (-_projV.y * 0.5 + 0.5) * vpH,
+        scale: vpW / 390,
+      };
+    }
+
+    function plateToPx(nx, ny) {
+      const plateAspect = 1530 / 2720;
+      const vpAspect = vpW / Math.max(vpH, 1);
+      let drawW, drawH, offX, offY;
+      if (vpAspect > plateAspect) {
+        drawW = vpW; drawH = vpW / plateAspect; offX = 0; offY = (vpH - drawH) * 0.5;
+      } else {
+        drawH = vpH; drawW = vpH * plateAspect; offX = (vpW - drawW) * 0.5; offY = 0;
+      }
+      return { x: offX + nx * drawW, y: offY + ny * drawH, scale: drawW / 390 };
+    }
+
+    function getHookScreenPos(idx) {
+      if (state.variant === 'A') {
+        return project3D(lantern3DNodes[idx].worldAnchor);
+      }
+      const h = HOOKS_25D[idx];
+      const p = plateToPx(h.x, h.y);
+      return { x: p.x, y: p.y + h.chainLen * vpH + 6, anchorX: p.x, anchorY: p.y, scale: p.scale * h.scale };
+    }
+
+    function getFixtureScreenPos(key) {
+      if (state.variant === 'A') {
+        const p = project3D(FIXTURES_3D[key]);
+        const r = key === 'lanternTable' ? 38 : (key === 'fountain' ? 44 : 30);
+        return { x: p.x, y: p.y, rx: r * p.scale, ry: r * 0.68 * p.scale, scale: p.scale };
+      }
+      const f = FIXTURES_25D[key];
+      const p = plateToPx(f.x, f.y);
+      return { x: p.x, y: p.y, rx: f.rx * vpW, ry: f.ry * vpH, scale: p.scale };
+    }
+
+    function resizeCanvases() {
+      const rect = frameEl.getBoundingClientRect();
+      vpW = Math.max(1, Math.round(rect.width));
+      vpH = Math.max(1, Math.round(rect.height));
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+      renderer.setSize(vpW, vpH, false);
+      worldCam.aspect = vpW / vpH;
+      worldCam.updateProjectionMatrix();
+      skyUniforms.uResolution.value.set(vpW * dpr, vpH * dpr);
+
+      fxCanvas.width = Math.round(vpW * dpr);
+      fxCanvas.height = Math.round(vpH * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    function drawDiegeticGlint(px, py, rx, ry, t, isHovered) {
+      if (!state.showGlints && !isHovered) return;
+      const pulse = 0.5 + 0.5 * Math.sin(t * 2.3 + px * 0.03);
+      const alpha = isHovered ? 0.85 : (state.hudHidden ? 0.36 + 0.24 * pulse : 0.18 + 0.14 * pulse);
+
+      ctx.save();
+      const grad = ctx.createRadialGradient(px, py, 0, px, py, rx * 1.25);
+      grad.addColorStop(0, `rgba(255, 224, 168, ${alpha * 0.36})`);
+      grad.addColorStop(1, 'rgba(245, 185, 99, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.ellipse(px, py, rx * 1.25, ry * 1.25, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = isHovered ? 'rgba(255, 236, 195, 0.9)' : `rgba(255, 220, 164, ${alpha * 0.65})`;
+      ctx.lineWidth = isHovered ? 1.5 : 1.0;
+      ctx.setLineDash([3, 4]);
+      ctx.beginPath();
+      ctx.ellipse(px, py, rx * 0.78, ry * 0.78, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Draw UNLIT or LIT hanging lantern in Variant B (2.5D Plate)
+    function draw25DLantern(hook, lantern, atmo, t, isHovered) {
+      const p = plateToPx(hook.x, hook.y);
+      const s = p.scale * hook.scale;
+      const chainPx = hook.chainLen * vpH;
+      const ang = lantern ? lantern.angle : Math.sin(t * 0.8 + hook.id) * 0.025;
+      const lx = p.x + Math.sin(ang) * chainPx;
+      const ly = p.y + Math.cos(ang) * chainPx;
+
+      ctx.save();
+      ctx.strokeStyle = 'rgba(215, 178, 128, 0.65)';
+      ctx.lineWidth = Math.max(1, 1.15 * s);
+      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(lx, ly); ctx.stroke();
+
+      if (!lantern) {
+        // UNLIT HANGING LANTERN (clearly visible dark wrought-iron cage from the start!)
+        ctx.translate(lx, ly);
+        ctx.rotate(-ang * 0.9);
+        ctx.fillStyle = '#251e2b';
+        ctx.strokeStyle = isHovered ? '#ffe5b0' : 'rgba(220, 195, 160, 0.58)';
+        ctx.lineWidth = isHovered ? 1.5 : 1.0;
+        ctx.beginPath();
+        ctx.moveTo(-4.6 * s, 2.5 * s);
+        ctx.quadraticCurveTo(0, -2.5 * s, 4.6 * s, 2.5 * s);
+        ctx.closePath();
+        ctx.fill(); ctx.stroke();
+
+        ctx.fillStyle = 'rgba(42, 36, 54, 0.78)';
+        ctx.beginPath();
+        ctx.roundRect(-4.4 * s, 2.5 * s, 8.8 * s, 10.2 * s, 2.0 * s);
+        ctx.fill(); ctx.stroke();
+
+        // Subtle inviting glint on unlit lantern so players know they can tap to light it!
+        if (state.showGlints || isHovered) {
+          const pulse = 0.5 + 0.5 * Math.sin(t * 2.1 + hook.id * 0.9);
+          ctx.fillStyle = `rgba(255, 220, 160, ${isHovered ? 0.75 : 0.22 + pulse * 0.26})`;
+          ctx.beginPath();
+          ctx.arc(0, 7.6 * s, (isHovered ? 3.2 : 1.9) * s, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+        return;
+      }
+
+      // LIT HANGING DUA LANTERN
+      const ageFade = Math.max(0.45, 1.0 - (lantern.ageHours / 3.4) * 0.55);
+      const flicker = 0.93 + 0.07 * Math.sin(t * 5.2 + lantern.phase);
+      const glowMult = (0.65 + 0.55 * atmo.lanternBoost) * ageFade * flicker + lantern.rekindle * 0.85 + state.ameenBloom * 0.45;
+
+      const haloR = (26 + 10 * glowMult) * s;
+      const grad = ctx.createRadialGradient(lx, ly + 7 * s, 1, lx, ly + 7 * s, haloR);
+      grad.addColorStop(0, lantern.intention.tint);
+      grad.addColorStop(0.28, lantern.intention.glow.replace(/[\d.]+\)$/, `${Math.min(0.68, 0.34 * glowMult)})`));
+      grad.addColorStop(1, 'rgba(245, 185, 99, 0)');
+      ctx.globalCompositeOperation = 'screen';
+      ctx.fillStyle = grad;
+      ctx.beginPath(); ctx.arc(lx, ly + 7 * s, haloR, 0, Math.PI * 2); ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
+
+      ctx.translate(lx, ly);
+      ctx.rotate(-ang * 0.9);
+      ctx.fillStyle = '#3b2620';
+      ctx.strokeStyle = isHovered ? '#fff2d6' : 'rgba(245, 198, 130, 0.85)';
+      ctx.lineWidth = isHovered ? 1.4 : 0.9;
+      ctx.beginPath(); ctx.moveTo(-4.6 * s, 2.5 * s); ctx.quadraticCurveTo(0, -2.5 * s, 4.6 * s, 2.5 * s); ctx.closePath();
+      ctx.fill(); ctx.stroke();
+
+      ctx.fillStyle = lantern.intention.tint;
+      ctx.beginPath(); ctx.roundRect(-4.6 * s, 2.5 * s, 9.2 * s, 10.5 * s, 2.2 * s); ctx.fill(); ctx.stroke();
+
+      ctx.fillStyle = '#fff9ec';
+      ctx.beginPath(); ctx.ellipse(0, 7.8 * s, 2.1 * s, 3.4 * s, 0, 0, Math.PI * 2); ctx.fill();
+
+      if (lantern.rekindle > 0.02) {
+        ctx.strokeStyle = `rgba(255, 240, 196, ${lantern.rekindle * 0.85})`;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.arc(0, 7 * s, (10 + (1 - lantern.rekindle) * 26) * s, 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    function renderFxCanvas(dt, t, atmo) {
+      ctx.clearRect(0, 0, vpW, vpH);
+
+      // Variant B: draw garland cord & 2.5D unlit/lit lanterns
+      if (state.variant === 'B') {
+        ctx.save();
+        ctx.strokeStyle = `rgba(38, 26, 36, ${0.42 + 0.25 * atmo.nightFactor})`;
+        ctx.lineWidth = 1.3;
+        const p0 = plateToPx(0.32, 0.225), p1 = plateToPx(0.63, 0.270), p2 = plateToPx(0.96, 0.220);
+        ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.quadraticCurveTo(p1.x, p1.y, p2.x, p2.y); ctx.stroke();
+        ctx.restore();
+
+        for (let i = 0; i < 16; i++) {
+          const isHov = hoverTarget && hoverTarget.type === 'hook' && hoverTarget.id === i;
+          draw25DLantern(HOOKS_25D[i], hookLanterns[i], atmo, t, isHov);
+        }
+      } else {
+        // Variant A (Full 3D): soft screen-space halo & unlit glint overlays synced to 3D lantern anchors
+        for (let i = 0; i < 16; i++) {
+          const p = getHookScreenPos(i);
+          const l = hookLanterns[i];
+          const isHov = hoverTarget && hoverTarget.type === 'hook' && hoverTarget.id === i;
+          if (l) {
+            const haloR = (20 + 8 * atmo.lanternBoost + l.rekindle * 14 + state.ameenBloom * 10) * p.scale;
+            ctx.save();
+            ctx.globalCompositeOperation = 'screen';
+            const grad = ctx.createRadialGradient(p.x, p.y, 1, p.x, p.y, haloR);
+            grad.addColorStop(0, l.intention.glow.replace(/[\d.]+\)$/, '0.55)'));
+            grad.addColorStop(1, 'rgba(245, 185, 99, 0)');
+            ctx.fillStyle = grad;
+            ctx.beginPath(); ctx.arc(p.x, p.y, haloR, 0, Math.PI * 2); ctx.fill();
+            if (l.rekindle > 0.02) {
+              ctx.strokeStyle = `rgba(255, 240, 196, ${l.rekindle * 0.85})`;
+              ctx.lineWidth = 1.5;
+              ctx.beginPath(); ctx.arc(p.x, p.y, (10 + (1 - l.rekindle) * 24) * p.scale, 0, Math.PI * 2); ctx.stroke();
+            }
+            ctx.restore();
+          } else if (state.showGlints || isHov) {
+            const pulse = 0.5 + 0.5 * Math.sin(t * 2.1 + i * 0.9);
+            ctx.save();
+            ctx.strokeStyle = isHov ? '#ffe8b8' : `rgba(255, 220, 160, ${0.28 + pulse * 0.32})`;
+            ctx.lineWidth = isHov ? 1.5 : 1.0;
+            ctx.beginPath(); ctx.arc(p.x, p.y, (isHov ? 11 : 7 + pulse * 2) * p.scale, 0, Math.PI * 2); ctx.stroke();
+            ctx.restore();
+          }
+        }
+      }
+
+      // Pass Tea & Dates golden hospitality wave across all 6 Majlis clusters
+      if (state.teaPulse > 0.005) {
+        const progress = 1 - state.teaPulse;
+        const centers = state.variant === 'A'
+          ? majlisDefs.map(m => project3D(new THREE.Vector3(m.x, 0.35, m.z)))
+          : [
+              { x: 0.37, y: 0.74 }, { x: 0.87, y: 0.60 }, { x: 0.91, y: 0.46 },
+              { x: 0.72, y: 0.44 }, { x: 0.49, y: 0.42 }, { x: 0.31, y: 0.45 }
+            ].map(c => plateToPx(c.x, c.y));
+
+        centers.forEach((mp, idx) => {
+          const localP = Math.max(0, Math.min(1, (progress - idx * 0.08) * 1.4));
+          if (localP <= 0 || localP >= 1) return;
+          const r = (14 + localP * 56) * mp.scale;
+          ctx.save();
+          ctx.strokeStyle = `rgba(255, 214, 140, ${(1 - localP) * 0.68})`;
+          ctx.lineWidth = 2.0 * (1 - localP * 0.5);
+          ctx.beginPath(); ctx.ellipse(mp.x, mp.y, r, r * 0.54, 0, 0, Math.PI * 2); ctx.stroke();
+          ctx.restore();
+        });
+      }
+
+      // Tea steam puffs
+      for (let i = steamPuffs.length - 1; i >= 0; i--) {
+        const sp = steamPuffs[i];
+        sp.life -= dt * 0.45;
+        if (sp.life <= 0) { steamPuffs.splice(i, 1); continue; }
+        sp.y -= dt * 18;
+        sp.x += Math.sin(t * 2.5 + sp.seed) * dt * 7;
+        ctx.save();
+        ctx.fillStyle = `rgba(255, 238, 212, ${sp.life * 0.34})`;
+        ctx.beginPath(); ctx.arc(sp.x, sp.y, sp.r * (1.4 - sp.life * 0.4), 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
+
+      // Diegetic Glints on the 3 ground fixtures (Lantern Table, Tea Tray, Player Avatar)
+      ['lanternTable', 'teaTray', 'playerAvatar'].forEach(key => {
+        const fp = getFixtureScreenPos(key);
+        const isHov = hoverTarget && hoverTarget.type === 'fixture' && hoverTarget.id === key;
+        drawDiegeticGlint(fp.x, fp.y, fp.rx, fp.ry, t, isHov);
+      });
+
+      // Ember-Arc Flights
+      for (let i = emberFlights.length - 1; i >= 0; i--) {
+        const ef = emberFlights[i];
+        ef.t += dt / ef.duration;
+        if (ef.t >= 1) { ef.onArrive(); emberFlights.splice(i, 1); continue; }
+        const ease = 1 - Math.pow(1 - ef.t, 3);
+        const cx = (ef.x0 + ef.x1) * 0.5;
+        const cy = Math.min(ef.y0, ef.y1) - 70;
+        const x = (1 - ease) * (1 - ease) * ef.x0 + 2 * (1 - ease) * ease * cx + ease * ease * ef.x1;
+        const y = (1 - ease) * (1 - ease) * ef.y0 + 2 * (1 - ease) * ease * cy + ease * ease * ef.y1;
+        ctx.save();
+        ctx.globalCompositeOperation = 'screen';
+        const g = ctx.createRadialGradient(x, y, 1, x, y, 18);
+        g.addColorStop(0, '#fffaf0'); g.addColorStop(0.4, ef.intention.tint); g.addColorStop(1, 'rgba(245, 185, 99, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.arc(x, y, 18, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    // =========================================================================
+    // 9. HIT TESTING
+    // =========================================================================
+    function hitTestCanvas(clientX, clientY) {
+      const rect = fxCanvas.getBoundingClientRect();
+      const x = clientX - rect.left, y = clientY - rect.top;
+
+      let bestHook = null, bestDist = 23;
+      for (let i = 0; i < 16; i++) {
+        const p = getHookScreenPos(i);
+        const d = Math.hypot(x - p.x, y - p.y);
+        if (d < bestDist) { bestDist = d; bestHook = i; }
+      }
+      if (bestHook !== null) return { type: 'hook', id: bestHook };
+
+      for (const key of ['lanternTable', 'teaTray', 'playerAvatar', 'fountain']) {
+        const fp = getFixtureScreenPos(key);
+        const norm = ((x - fp.x) / fp.rx) ** 2 + ((y - fp.y) / fp.ry) ** 2;
+        if (norm <= 1.0) return { type: 'fixture', id: key };
+      }
+      return null;
+    }
+
+    fxCanvas.addEventListener('pointermove', (e) => {
+      hoverTarget = hitTestCanvas(e.clientX, e.clientY);
+      fxCanvas.style.cursor = hoverTarget ? 'pointer' : 'default';
+    });
+    fxCanvas.addEventListener('pointerleave', () => { hoverTarget = null; });
+    fxCanvas.addEventListener('click', (e) => {
+      if (state.wheelOpen) return;
+      const hit = hitTestCanvas(e.clientX, e.clientY);
+      if (!hit) { if (state.openSheet) closeAllSheets(); return; }
+      if (hit.type === 'hook') {
+        const l = hookLanterns[hit.id];
+        if (l) openInspectSheet(l);
+        else openLanternWheel(hit.id);
+      } else if (hit.type === 'fixture') {
+        if (hit.id === 'lanternTable') { openSheet('board'); state.lastAction = 'Tapped Lantern Stand → Station Board'; }
+        else if (hit.id === 'teaTray') triggerPassTea();
+        else if (hit.id === 'playerAvatar') { openSheet('state'); state.lastAction = 'Tapped your Avatar → Avatar State'; }
+        else if (hit.id === 'fountain') {
+          state.fountainPulse = 1.0;
+          playChime(523.25, 1.0, 0.05);
+          showToast('Cool fountain water ripples softly across the Courtyard');
+        }
+        updateReadout();
+      }
+    });
+
+    // =========================================================================
+    // 10. ACTIONS, SHEETS, FAST-DISMISS + CALM-PACED AMEEN QUEUE
+    // =========================================================================
+    let toastTimer = null;
+    const toastEl = document.getElementById('ambient-toast');
+    function showToast(msg) {
+      if (state.quietMode) return;
+      toastEl.textContent = msg;
+      toastEl.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2500);
+    }
+
+    function triggerPassTea() {
+      state.teaPulse = 1.0;
+      playChime(293.66, 0.9, 0.05);
+      setTimeout(() => playChime(369.99, 0.9, 0.045), 75);
+      setTimeout(() => playChime(440.00, 1.0, 0.045), 150);
+      const tp = getFixtureScreenPos('teaTray');
+      for (let i = 0; i < 6; i++) {
+        steamPuffs.push({ x: tp.x + (Math.random() - 0.5) * 20, y: tp.y - 6, r: 4 + Math.random() * 5, life: 1.0, seed: Math.random() * 10 });
+      }
+      showToast('Warm tea & dates shared around the Courtyard');
+      state.lastAction = 'Passed Tea & Dates (warm ripple across 6 Majlis)';
+      updateReadout();
+    }
+
+    const sheets = {
+      board: document.getElementById('sheet-board'),
+      inspect: document.getElementById('sheet-inspect'),
+      state: document.getElementById('sheet-state'),
+    };
+    const hudDock = document.getElementById('hud-dock');
+
+    function syncStackingOffsets() {
+      let sheetH = 0;
+      let dockOff = state.hudHidden ? 16 : 86;
+      if (state.wheelOpen) {
+        // Reserve full wheel + hold-tooltip height so live Say Ameen prompts stack cleanly ABOVE both!
+        sheetH = 362;
+        dockOff = 8;
+      } else if (state.openSheet && sheets[state.openSheet]) {
+        sheetH = sheets[state.openSheet].offsetHeight + 18;
+        dockOff = 8;
+      }
+      frameEl.style.setProperty('--sheet-height', `${sheetH}px`);
+      frameEl.style.setProperty('--dock-offset', `${dockOff}px`);
+      hudDock.classList.toggle('receded', Boolean(state.openSheet) || state.wheelOpen);
+    }
+
+    function openSheet(name) {
+      Object.entries(sheets).forEach(([k, el]) => el.classList.toggle('open', k === name));
+      state.openSheet = name;
+      if (name === 'board') renderBoardList();
+      if (name === 'state') renderStateGrid();
+      requestAnimationFrame(syncStackingOffsets);
+      updateReadout();
+    }
+
+    function closeAllSheets() {
+      Object.values(sheets).forEach(el => el.classList.remove('open'));
+      state.openSheet = null;
+      state.inspectedLanternId = null;
+      requestAnimationFrame(syncStackingOffsets);
+      updateReadout();
+    }
+    document.querySelectorAll('[data-close-sheet]').forEach(b => b.addEventListener('click', closeAllSheets));
+
+    function openInspectSheet(lantern) {
+      state.inspectedLanternId = lantern.id;
+      document.getElementById('inspect-title').textContent = lantern.intention.label;
+      document.getElementById('inspect-meta').textContent = `Lit during ${lantern.prayerWindow} · Anonymous traveler`;
+      const glyph = document.getElementById('inspect-glyph');
+      glyph.style.color = lantern.intention.tint;
+      glyph.style.background = `${lantern.intention.tint}1c`;
+      glyph.innerHTML = `<svg viewBox="0 0 24 24">${lantern.intention.svg}</svg>`;
+      const btn = document.getElementById('btn-inspect-ameen');
+      const already = ameenSaidSet.has(lantern.id);
+      btn.textContent = already ? 'Intention held ✦' : 'Say Ameen';
+      btn.classList.toggle('held', already);
+      openSheet('inspect');
+    }
+
+    document.getElementById('btn-inspect-ameen').addEventListener('click', () => {
+      const l = boardLanterns.find(x => x.id === state.inspectedLanternId);
+      if (!l || ameenSaidSet.has(l.id)) return;
+      sayAmeenForLantern(l, false);
+      openInspectSheet(l);
+    });
+    document.getElementById('btn-inspect-board').addEventListener('click', () => openSheet('board'));
+    document.getElementById('btn-board-light').addEventListener('click', () => { closeAllSheets(); openLanternWheel(null); });
+
+    function renderBoardList() {
+      const list = document.getElementById('board-list');
+      list.innerHTML = '';
+      boardLanterns.slice(0, 18).forEach(l => {
+        const held = ameenSaidSet.has(l.id);
+        const row = document.createElement('div');
+        row.className = 'board-row' + (state.ameenWindow && state.ameenWindow.lanternId === l.id ? ' active-highlight' : '');
+        row.innerHTML = `
+          <div class="board-avatar" style="color:${l.avatarStyle.color}"><svg viewBox="0 0 24 24">${l.avatarStyle.svg}</svg></div>
+          <div class="board-info">
+            <div class="board-label"><span class="dot" style="background:${l.intention.tint};"></span><span>${l.intention.label}</span></div>
+            <div class="board-meta">Lit during ${l.prayerWindow}${l.hookId !== null ? ' · Hanging in Courtyard' : ''}</div>
+          </div>
+          <button class="board-ameen-btn ${held ? 'held' : ''}">${held ? 'Intention held' : 'Say Ameen'}</button>
+        `;
+        row.querySelector('button').addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (ameenSaidSet.has(l.id)) return;
+          sayAmeenForLantern(l, false);
+          renderBoardList();
+        });
+        list.appendChild(row);
+      });
+    }
+
+    function renderStateGrid() {
+      const grid = document.getElementById('state-grid');
+      grid.innerHTML = '';
+      AVATAR_STATES.forEach((st, idx) => {
+        const card = document.createElement('button');
+        card.className = 'state-card' + (state.playerStateIdx === idx ? ' active' : '');
+        card.innerHTML = `<span class="emoji">${st.icon}</span><span>${st.id}</span>`;
+        card.addEventListener('click', () => {
+          state.playerStateIdx = idx;
+          document.getElementById('act-state-icon').textContent = st.icon;
+          document.getElementById('act-state-label').textContent = st.id;
+          if (playerAuraRing) playerAuraRing.material.color.setHex(st.hex);
+          playChime(392.0, 0.55, 0.045);
+          showToast(st.copy);
+          renderStateGrid();
+          updateReadout();
+        });
+        grid.appendChild(card);
+      });
+      const qBtn = document.getElementById('btn-sheet-quiet');
+      qBtn.textContent = state.quietMode ? '🌙 Quiet On' : '🔕 Off';
+      qBtn.classList.toggle('active', state.quietMode);
+    }
+
+    // --- 8-Icon Wheel (Rub-el-Hizb + Left/Right Quarter-Circle Thumb-Arc) ---
+    const wheelBackdrop = document.getElementById('wheel-backdrop');
+    const rubWheel = document.getElementById('rub-wheel');
+    const thumbArc = document.getElementById('thumb-arc');
+    const thumbArcSvg = document.getElementById('thumb-arc-svg');
+    const wheelTooltip = document.getElementById('wheel-tooltip');
+
+    function buildWheelButtons() {
+      rubWheel.querySelectorAll('.wheel-petal').forEach(el => el.remove());
+      thumbArc.querySelectorAll('.wheel-petal').forEach(el => el.remove());
+
+      INTENTIONS.forEach((intent, idx) => {
+        const angle = (idx / 8) * Math.PI * 2 - Math.PI / 2;
+        rubWheel.appendChild(makePetalBtn(intent, idx, 118 + Math.cos(angle) * 88, 118 + Math.sin(angle) * 88));
+      });
+
+      const isLeft = state.wheelLayout === 'arc-l';
+      thumbArc.classList.toggle('left-hand', isLeft);
+      thumbArc.classList.toggle('right-hand', !isLeft);
+
+      // Quarter-circle corner arc (mirrored cleanly for Left vs Right hand!)
+      const rightCoords = [[36, 184], [62, 118], [116, 62], [186, 30], [92, 188], [118, 134], [160, 92], [210, 74]];
+      const coords = isLeft ? rightCoords.map(([x, y]) => [256 - x, y]) : rightCoords;
+
+      thumbArcSvg.innerHTML = isLeft
+        ? `<path d="M 224 194 A 188 188 0 0 0 32 22" fill="none" stroke="rgba(245, 185, 99, 0.34)" stroke-width="1.4" stroke-dasharray="4 5" />
+           <path d="M 178 202 A 136 136 0 0 0 28 72" fill="none" stroke="rgba(245, 185, 99, 0.22)" stroke-width="1.1" />`
+        : `<path d="M 32 194 A 188 188 0 0 1 224 22" fill="none" stroke="rgba(245, 185, 99, 0.34)" stroke-width="1.4" stroke-dasharray="4 5" />
+           <path d="M 78 202 A 136 136 0 0 1 228 72" fill="none" stroke="rgba(245, 185, 99, 0.22)" stroke-width="1.1" />`;
+
+      INTENTIONS.forEach((intent, idx) => {
+        thumbArc.appendChild(makePetalBtn(intent, idx, coords[idx][0], coords[idx][1]));
+      });
+    }
+
+    function makePetalBtn(intent, idx, x, y) {
+      const btn = document.createElement('button');
+      btn.className = 'wheel-petal';
+      btn.style.left = `${x}px`; btn.style.top = `${y}px`;
+      btn.style.color = intent.tint;
+      btn.style.setProperty('--petal-glow', intent.glow);
+      btn.innerHTML = `<svg viewBox="0 0 24 24">${intent.svg}</svg>`;
+
+      let holdTimer = null, didHold = false;
+      const showTip = () => {
+        didHold = true; btn.classList.add('holding');
+        document.getElementById('wheel-tooltip-title').textContent = intent.label;
+        document.getElementById('wheel-tooltip-sub').textContent = intent.subtitle || 'Release to hide · Tap to light';
+        wheelTooltip.classList.add('visible');
+      };
+      const hideTip = () => { clearTimeout(holdTimer); btn.classList.remove('holding'); wheelTooltip.classList.remove('visible'); };
+
+      btn.addEventListener('pointerdown', (e) => { e.stopPropagation(); didHold = false; holdTimer = setTimeout(showTip, 180); });
+      btn.addEventListener('pointerup', (e) => {
+        e.stopPropagation();
+        const wasHold = didHold; hideTip();
+        if (!wasHold) lightLanternFromWheel(idx, e.clientX, e.clientY);
+      });
+      btn.addEventListener('pointerleave', hideTip);
+      btn.addEventListener('pointercancel', hideTip);
+      return btn;
+    }
+    buildWheelButtons();
+
+    function openLanternWheel(targetHookId = null) {
+      if (state.openSheet) closeAllSheets();
+      state.targetedHookId = targetHookId;
+      state.wheelOpen = true;
+      wheelBackdrop.classList.add('open');
+      rubWheel.classList.toggle('open', state.wheelLayout === 'rub');
+      thumbArc.classList.toggle('open', state.wheelLayout !== 'rub');
+      document.getElementById('rub-center').innerHTML = targetHookId !== null ? 'Chosen<br/>lantern' : 'Hold for<br/>intention';
+      syncStackingOffsets();
+      updateReadout();
+    }
+
+    function closeLanternWheel() {
+      state.wheelOpen = false; state.targetedHookId = null;
+      wheelBackdrop.classList.remove('open'); rubWheel.classList.remove('open'); thumbArc.classList.remove('open'); wheelTooltip.classList.remove('visible');
+      syncStackingOffsets();
+    }
+    wheelBackdrop.addEventListener('click', (e) => { if (e.target === wheelBackdrop) closeLanternWheel(); });
+
+    function pickTargetHook(explicitHookId) {
+      if (explicitHookId !== null && explicitHookId !== undefined) return explicitHookId;
+      const empties = [];
+      for (let i = 0; i < 16; i++) if (!hookLanterns[i]) empties.push(i);
+      if (empties.length > 0) return empties[Math.floor(Math.random() * empties.length)];
+      let oldest = 0;
+      for (let i = 1; i < 16; i++) if (hookLanterns[i].ageHours > hookLanterns[oldest].ageHours) oldest = i;
+      return oldest;
+    }
+
+    function lightLanternFromWheel(intentionIdx, clientX, clientY) {
+      const hookId = pickTargetHook(state.targetedHookId);
+      const rect = fxCanvas.getBoundingClientRect();
+      closeLanternWheel();
+      launchEmberToHook(hookId, intentionIdx, clientX ? clientX - rect.left : vpW * 0.5, clientY ? clientY - rect.top : vpH * 0.72, true);
+    }
+
+    function launchEmberToHook(hookId, intentionIdx, startX, startY, openAmeen = true) {
+      const dest = getHookScreenPos(hookId);
+      const intention = INTENTIONS[intentionIdx % INTENTIONS.length];
+      const atmo = evaluateAtmosphere(state.hour);
+      playResonance(intention.noteHz, false);
+
+      emberFlights.push({
+        x0: startX, y0: startY, x1: dest.x, y1: dest.y, t: 0, duration: 0.56, intention,
+        onArrive: () => {
+          const l = createLantern({ hookId, intentionIdx, prayerWindow: atmo.activeWindow, ageHours: 0, isNew: true });
+          hookLanterns[hookId] = l;
+          boardLanterns.unshift(l);
+          playChime(intention.noteHz * 1.5, 1.0, 0.045);
+          if (state.openSheet === 'board') renderBoardList();
+          if (openAmeen) queueAmeenWindow(l);
+          state.lastAction = `Ignited lantern (${intention.short})`;
+          updateReadout();
+        },
+      });
+    }
+
+    // --- Ephemeral Say Ameen: Fast dismiss after tap + calm ~4.2s breathing gap before next queued! ---
+    const ameenCard = document.getElementById('ameen-prompt-card');
+    const ameenIconBadge = document.getElementById('ameen-icon-badge');
+    const ameenTitle = document.getElementById('ameen-title');
+    const ameenGlowFill = document.getElementById('ameen-glow-fill');
+    const ameenCta = document.getElementById('ameen-cta');
+
+    function queueAmeenWindow(lantern) {
+      if (state.ameenWindow || state.ameenCooldownTimer) {
+        if (state.ameenQueue.length < 6) state.ameenQueue.push(lantern);
+        updateReadout();
+        return;
+      }
+      startAmeenWindow(lantern);
+    }
+
+    function startAmeenWindow(lantern) {
+      state.ameenWindow = {
+        lanternId: lantern.id,
+        lantern,
+        startedAt: performance.now(),
+        durationMs: 9000,
+        saidAmeen: ameenSaidSet.has(lantern.id),
+      };
+      ameenIconBadge.style.color = lantern.intention.tint;
+      ameenIconBadge.style.borderColor = `${lantern.intention.tint}66`;
+      ameenIconBadge.innerHTML = `<svg viewBox="0 0 24 24">${lantern.intention.svg}</svg>`;
+      ameenTitle.textContent = lantern.intention.label;
+      ameenCta.textContent = 'Say Ameen';
+      ameenCta.classList.remove('held');
+      ameenGlowFill.style.transform = 'scaleX(1)';
+      ameenCard.classList.add('visible');
+      syncStackingOffsets();
+      updateReadout();
+    }
+
+    function dismissAmeenWindow(calmDelayMs = 4200) {
+      ameenCard.classList.remove('visible');
+      state.ameenWindow = null;
+      updateReadout();
+      if (state.ameenQueue.length > 0 && !state.ameenCooldownTimer) {
+        // Calm unhurried breathing gap before the next queued intention surfaces!
+        state.ameenCooldownTimer = setTimeout(() => {
+          state.ameenCooldownTimer = null;
+          if (state.ameenQueue.length > 0 && !state.ameenWindow) {
+            startAmeenWindow(state.ameenQueue.shift());
+          }
+        }, calmDelayMs);
+      }
+    }
+
+    function sayAmeenForLantern(lantern, isLiveWindow = true) {
+      if (!lantern) return;
+      ameenSaidSet.add(lantern.id);
+      lantern.rekindle = 1.0;
+      lantern.angVel += (Math.random() > 0.5 ? 0.25 : -0.25);
+      // Room-wide warmth bloom (lights up 3D sandstone walls & robes in Variant A!)
+      state.ameenBloom = Math.min(1.0, state.ameenBloom + (isLiveWindow ? 1.0 : 0.55));
+      playResonance(lantern.intention.noteHz, true);
+
+      if (isLiveWindow && state.ameenWindow && state.ameenWindow.lanternId === lantern.id) {
+        state.ameenWindow.saidAmeen = true;
+        ameenCta.textContent = 'Intention held ✦';
+        ameenCta.classList.add('held');
+        // Dismiss quickly (~650ms) so player returns to the Courtyard, then keep calm 4.2s pace for queue!
+        setTimeout(() => dismissAmeenWindow(4200), 650);
+      }
+      showToast('Ameen — warm light blooms across the Courtyard');
+      state.lastAction = `Said Ameen → dismissed cleanly (calm queue pace)`;
+      updateReadout();
+    }
+
+    ameenCta.addEventListener('click', () => {
+      if (!state.ameenWindow || state.ameenWindow.saidAmeen) return;
+      sayAmeenForLantern(state.ameenWindow.lantern, true);
+    });
+
+    // =========================================================================
+    // 11. CONTROLS & VARIANT SWITCHING
+    // =========================================================================
+    document.getElementById('act-state').addEventListener('click', () => openSheet('state'));
+    document.getElementById('act-tea').addEventListener('click', triggerPassTea);
+    document.getElementById('act-lantern').addEventListener('click', () => openLanternWheel(null));
+    document.getElementById('act-board').addEventListener('click', () => openSheet('board'));
+
+    function setQuietMode(on) {
+      state.quietMode = on;
+      document.getElementById('btn-quiet').classList.toggle('active', on);
+      document.getElementById('btn-quiet').textContent = on ? '🌙 Quiet' : '🔕 Quiet';
+      if (playerAuraRing) playerAuraRing.material.color.setHex(on ? 0x62c4b8 : AVATAR_STATES[state.playerStateIdx].hex);
+      if (state.openSheet === 'state') renderStateGrid();
+      updateReadout();
+    }
+    document.getElementById('btn-quiet').addEventListener('click', () => setQuietMode(!state.quietMode));
+    document.getElementById('btn-sheet-quiet').addEventListener('click', () => setQuietMode(!state.quietMode));
+
+    function setHudHidden(hidden) {
+      state.hudHidden = hidden;
+      document.getElementById('game-hud').classList.toggle('hidden', hidden);
+      document.getElementById('btn-hud-restore').classList.toggle('visible', hidden);
+      document.getElementById('lbl-hud-status').textContent = hidden ? 'HUD Off (Diegetic)' : 'HUD On';
+      const btn = document.getElementById('btn-toggle-hud');
+      btn.textContent = hidden ? 'Turn HUD On' : 'Toggle HUD Off';
+      btn.classList.toggle('teal-active', hidden);
+      btn.classList.toggle('active', !hidden);
+      syncStackingOffsets();
+      updateReadout();
+    }
+    document.getElementById('btn-hide-hud').addEventListener('click', () => setHudHidden(true));
+    document.getElementById('btn-hud-restore').addEventListener('click', () => setHudHidden(false));
+    document.getElementById('btn-toggle-hud').addEventListener('click', () => setHudHidden(!state.hudHidden));
+
+    document.getElementById('btn-toggle-glints').addEventListener('click', (e) => {
+      state.showGlints = !state.showGlints;
+      e.target.textContent = state.showGlints ? 'Glints: On' : 'Glints: Off';
+      e.target.classList.toggle('active', state.showGlints);
+    });
+
+    document.getElementById('btn-sim-ameen').addEventListener('click', () => {
+      launchEmberToHook(pickTargetHook(null), Math.floor(Math.random() * 8), vpW * 0.5, vpH * 0.62, true);
+    });
+    document.getElementById('btn-sim-burst').addEventListener('click', () => {
+      [0, 1, 2].forEach(step => {
+        setTimeout(() => {
+          launchEmberToHook(pickTargetHook(null), Math.floor(Math.random() * 8), vpW * (0.28 + step * 0.22), vpH * 0.66, true);
+        }, step * 580);
+      });
+      state.lastAction = 'Queued 3 lanterns — tap Say Ameen to feel fast dismiss + calm pace';
+      updateReadout();
+    });
+    document.getElementById('btn-test-stack').addEventListener('click', () => {
+      openSheet('board');
+      setTimeout(() => launchEmberToHook(pickTargetHook(null), Math.floor(Math.random() * 8), vpW * 0.5, vpH * 0.52, true), 260);
+    });
+
+    const sliderTime = document.getElementById('slider-time');
+    const sliderMoon = document.getElementById('slider-moon');
+    const timePresets = document.querySelectorAll('[data-hour]');
+    const moonPresets = document.querySelectorAll('[data-moon]');
+
+    function setHour(h) {
+      state.hour = ((h % 24) + 24) % 24;
+      sliderTime.value = state.hour;
+      timePresets.forEach(b => b.classList.toggle('active', Math.abs(parseFloat(b.dataset.hour) - state.hour) < 0.25));
+      updateAtmosphereUI();
+    }
+    function setMoon(d) {
+      state.hijriDay = d;
+      sliderMoon.value = d;
+      moonPresets.forEach(b => b.classList.toggle('active', Math.abs(parseFloat(b.dataset.moon) - d) < 1.2));
+      const info = hijriPhaseInfo(d);
+      document.getElementById('lbl-moon').textContent = `Ramadan ${Math.round(info.day)} · ${info.label}`;
+    }
+
+    sliderTime.addEventListener('input', (e) => { state.playingCycle = false; setHour(parseFloat(e.target.value)); });
+    timePresets.forEach(b => b.addEventListener('click', () => { state.playingCycle = false; setHour(parseFloat(b.dataset.hour)); }));
+    sliderMoon.addEventListener('input', (e) => setMoon(parseFloat(e.target.value)));
+    moonPresets.forEach(b => b.addEventListener('click', () => setMoon(parseFloat(b.dataset.moon))));
+
+    document.getElementById('btn-play-cycle').addEventListener('click', (e) => {
+      state.playingCycle = !state.playingCycle;
+      e.target.classList.toggle('active', state.playingCycle);
+      e.target.textContent = state.playingCycle ? '⏸ Pause 24h Cycle' : '▶ Play 24h Cycle';
+    });
+
+    function setWheelLayout(layout) {
+      state.wheelLayout = layout;
+      document.getElementById('btn-wheel-rub').classList.toggle('active', layout === 'rub');
+      document.getElementById('btn-wheel-arc-r').classList.toggle('active', layout === 'arc-r');
+      document.getElementById('btn-wheel-arc-l').classList.toggle('active', layout === 'arc-l');
+      buildWheelButtons();
+      if (state.wheelOpen) openLanternWheel(state.targetedHookId);
+      updateReadout();
+    }
+    document.getElementById('btn-wheel-rub').addEventListener('click', () => setWheelLayout('rub'));
+    document.getElementById('btn-wheel-arc-r').addEventListener('click', () => setWheelLayout('arc-r'));
+    document.getElementById('btn-wheel-arc-l').addEventListener('click', () => setWheelLayout('arc-l'));
+
+    document.querySelectorAll('[data-audio]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.audioMode = btn.dataset.audio;
+        document.querySelectorAll('[data-audio]').forEach(b => b.classList.toggle('active', b === btn));
+        if (state.audioMode !== 'off') playResonance(440, state.audioMode === 'hum');
+        updateReadout();
+      });
+    });
+
+    function applyVariant(key, pushUrl = true) {
+      const v = VARIANTS[key] || VARIANTS.A;
+      state.variant = v.key;
+      plateWrap.classList.toggle('active', v.key === 'B');
+      skyUniforms.uHorizonY.value = v.key === 'A' ? 0.68 : 0.76;
+      document.getElementById('variant-desc').textContent = v.desc;
+      document.getElementById('proto-label').innerHTML = `Variant ${v.key} · ${v.name}<small>${v.shortSub} · ← / →</small>`;
+      if (pushUrl) {
+        const url = new URL(window.location.href);
+        url.searchParams.set('variant', v.key);
+        window.history.replaceState({}, '', url);
+      }
+      updateReadout();
+    }
+
+    function cycleVariant(dir) {
+      const idx = VARIANT_ORDER.indexOf(state.variant);
+      applyVariant(VARIANT_ORDER[(idx + dir + VARIANT_ORDER.length) % VARIANT_ORDER.length], true);
+    }
+    document.getElementById('proto-prev').addEventListener('click', () => cycleVariant(-1));
+    document.getElementById('proto-next').addEventListener('click', () => cycleVariant(1));
+    window.addEventListener('keydown', (e) => {
+      const tag = document.activeElement?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (e.key === 'ArrowLeft') { e.preventDefault(); cycleVariant(-1); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); cycleVariant(1); }
+      else if (e.key === 'Escape') { closeLanternWheel(); closeAllSheets(); }
+    });
+
+    // =========================================================================
+    // 12. RENDER LOOP (SYNCING 3D LIGHTS, 16 LANTERNS, & 2.5D FALLBACK)
+    // =========================================================================
+    let cachedAtmo = evaluateAtmosphere(state.hour);
+    function updateAtmosphereUI() {
+      cachedAtmo = evaluateAtmosphere(state.hour);
+      const pill = document.getElementById('hud-prayer-pill');
+      pill.textContent = cachedAtmo.pillText;
+      pill.className = cachedAtmo.pillClass;
+      const hh = Math.floor(state.hour), mm = Math.floor((state.hour - hh) * 60);
+      document.getElementById('lbl-time').textContent = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} · ${cachedAtmo.activeWindow}`;
+
+      // Variant B plate grading
+      const moonInfo = hijriPhaseInfo(state.hijriDay);
+      const moonLift = moonInfo.illumination * cachedAtmo.moonVisible * cachedAtmo.nightFactor * 0.08;
+      plateImg.style.filter = `brightness(${(cachedAtmo.bright + moonLift).toFixed(3)}) contrast(1.03)`;
+      plateGrade.style.background = cachedAtmo.gradeColor;
+      plateGrade.style.opacity = Math.max(0.06, cachedAtmo.gradeOp - moonLift * 0.9).toFixed(3);
+    }
+
+    function updateReadout() {
+      const v = VARIANTS[state.variant];
+      const lit = hookLanterns.filter(Boolean).length;
+      document.getElementById('state-readout').textContent =
+        `variant : ${v.key} (${v.name})\n` +
+        `hud     : ${state.hudHidden ? 'OFF (100% diegetic)' : 'ON'} | audio: ${state.audioMode}\n` +
+        `ameen   : ${state.ameenWindow ? 'ACTIVE' : (state.ameenCooldownTimer ? 'calm gap...' : 'idle')} (queued: ${state.ameenQueue.length})\n` +
+        `lanterns: ${lit} lit / ${16 - lit} unlit hanging | wheel: ${state.wheelLayout}\n` +
+        `last    : ${state.lastAction}`;
+    }
+
+    let prevMs = performance.now(), frameCount = 0;
+
+    function animate(nowMs) {
+      requestAnimationFrame(animate);
+      const dt = Math.min(0.05, (nowMs - prevMs) / 1000);
+      prevMs = nowMs;
+      const t = nowMs * 0.001;
+      frameCount++;
+
+      if (state.playingCycle) setHour(state.hour + dt * 1.15);
+      if (state.teaPulse > 0) state.teaPulse = Math.max(0, state.teaPulse - dt * 0.55);
+      if (state.fountainPulse > 0) state.fountainPulse = Math.max(0, state.fountainPulse - dt * 1.2);
+      if (state.ameenBloom > 0) state.ameenBloom = Math.max(0, state.ameenBloom - dt * 0.42);
+
+      if (state.ameenWindow && !state.ameenWindow.saidAmeen) {
+        const remain = Math.max(0, 1 - (nowMs - state.ameenWindow.startedAt) / state.ameenWindow.durationMs);
+        ameenGlowFill.style.transform = `scaleX(${remain.toFixed(4)})`;
+        if (remain <= 0) dismissAmeenWindow(1800);
+      }
+
+      // Update GLSL3 Sky uniforms
+      const moonInfo = hijriPhaseInfo(state.hijriDay);
+      skyUniforms.uTime.value = t;
+      skyUniforms.uFrame.value = frameCount;
+      skyUniforms.uZenithColor.value.copy(cachedAtmo.zenith);
+      skyUniforms.uHorizonColor.value.copy(cachedAtmo.horizon);
+      skyUniforms.uSunPos.value.copy(cachedAtmo.sunPos);
+      skyUniforms.uMoonPos.value.copy(cachedAtmo.moonPos);
+      skyUniforms.uMoonVisible.value = cachedAtmo.moonVisible;
+      skyUniforms.uMoonPhaseDir.value.copy(moonInfo.dir);
+      skyUniforms.uMoonIllum.value = moonInfo.illumination;
+      skyUniforms.uNightFactor.value = cachedAtmo.nightFactor;
+      skyUniforms.uSuhoorGlow.value = cachedAtmo.suhoorGlow;
+      skyUniforms.uIftarGlow.value = cachedAtmo.iftarGlow;
+      skyUniforms.uAmeenShimmer.value = state.ameenBloom;
+
+      // Update pendulum physics & 3D lantern meshes / dynamic point lights
+      let poolIdx = 0;
+      for (let i = 0; i < 16; i++) {
+        const l = hookLanterns[i];
+        const node = lantern3DNodes[i];
+        if (l) {
+          const breeze = Math.sin(t * 0.9 + i * 0.7) * 0.02;
+          l.angVel += (-9.2 * Math.sin(l.angle - breeze) - 1.65 * l.angVel) * dt;
+          l.angle += l.angVel * dt;
+          if (l.rekindle > 0) l.rekindle = Math.max(0, l.rekindle - dt * 0.85);
+
+          node.pivot.rotation.z = l.angle;
+          node.glassMat.color.setHex(l.intention.hex);
+          node.glassMat.emissive.setHex(l.intention.hex);
+          node.glassMat.emissiveIntensity = (1.6 + 1.4 * cachedAtmo.lanternBoost) + l.rekindle * 2.4 + state.ameenBloom * 1.2;
+          node.glassMat.opacity = 0.96;
+
+          // Assign top lit lanterns to real 3D point lights so arches & walls glow warmly!
+          if (poolIdx < lanternPoolLights.length && (i === 0 || i === 2 || i === 5 || i === 14 || l.rekindle > 0.1)) {
+            const pl = lanternPoolLights[poolIdx++];
+            pl.position.copy(node.worldAnchor);
+            pl.color.setHex(l.intention.hex);
+            pl.intensity = (1.8 + 1.6 * cachedAtmo.lanternBoost) + l.rekindle * 3.0 + state.ameenBloom * 1.8;
+          }
+        } else {
+          // Unlit hanging iron lantern gently sways in the breeze!
+          node.pivot.rotation.z = Math.sin(t * 0.8 + i) * 0.022;
+          node.glassMat.color.setHex(0x3b3645);
+          node.glassMat.emissive.setHex(0x000000);
+          node.glassMat.emissiveIntensity = 0;
+          node.glassMat.opacity = 0.58;
+        }
+      }
+      while (poolIdx < lanternPoolLights.length) lanternPoolLights[poolIdx++].intensity = 0;
+
+      // Update 3D Scene Real-Time Lights (5-Prayer + Moon + Say Ameen Bloom + Pass Tea!)
+      const moonLift3D = moonInfo.illumination * cachedAtmo.moonVisible * cachedAtmo.nightFactor * 0.35;
+      sunMoonLight.color.copy(cachedAtmo.dirColor);
+      sunMoonLight.intensity = cachedAtmo.dirInt + moonLift3D;
+      sunMoonLight.position.set(cachedAtmo.sunPos.x * 24, Math.max(4, 14 - cachedAtmo.nightFactor * 5), 8);
+
+      hemiLight.color.copy(cachedAtmo.ambColor);
+      hemiLight.intensity = cachedAtmo.ambInt + moonLift3D * 0.5;
+
+      // Real 3D room-wide Say Ameen & Pass Tea warmth blooms!
+      ameenBloomLight.intensity = state.ameenBloom * 14.0;
+      teaBloomLight.intensity = state.teaPulse * 9.0;
+      fountainLight.intensity = 1.0 + state.fountainPulse * 2.5 + Math.sin(t * 2.6) * 0.12;
+      groundedLampLights.forEach(pl => pl.intensity = 1.4 + 1.8 * cachedAtmo.lanternBoost);
+
+      // Variant B screen-space bloom wash (so you can feel the difference vs true 3D lighting!)
+      plateBloomWash.style.background = `radial-gradient(circle at 50% 48%, rgba(255, 196, 110, ${(state.ameenBloom * 0.42 + state.teaPulse * 0.25).toFixed(3)}), transparent 76%)`;
+
+      // Render WebGL2 passes
+      renderer.clear();
+      renderer.render(skyScene, skyCam);
+      if (state.variant === 'A') {
+        renderer.clearDepth();
+        renderer.render(worldScene, worldCam);
+      }
+
+      renderFxCanvas(dt, t, cachedAtmo);
+    }
+
+    window.addEventListener('resize', resizeCanvases);
+    applyVariant(state.variant, false);
+    setMoon(state.hijriDay);
+    setHour(state.hour);
+    resizeCanvases();
+    syncStackingOffsets();
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>
