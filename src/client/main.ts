@@ -13,6 +13,7 @@ import type {
 } from "../shared/types";
 import { createCourtyardScene, type LanternTarget } from "./scene/courtyard-scene";
 import { createDiegeticGlint, isDiegeticHit, type DiegeticHitTarget, type DiegeticGlint } from "./scene/diegetic-hit";
+import { createAuthClient, type AuthUser } from "./state/auth-client";
 import { QuietBuffer, type HospitalityEvent } from "./state/quiet-buffer";
 import { loadStationPrayerDay, resolveDisplayTimeZone } from "./state/station-clock";
 import {
@@ -30,12 +31,14 @@ import {
   savePreferredStationId,
 } from "./state/storage";
 import { connectCourtyard, type CourtyardConnection } from "./state/ws-client";
+import { createAuthSheet, type AuthSheet } from "./ui/auth-sheet";
 import { createAvatarSheet, type AvatarSheet } from "./ui/avatar-sheet";
 import { createBottomDock } from "./ui/bottom-dock";
 import { createHorizonPill } from "./ui/horizon-pill";
 import { createIntentionWheel, type IntentionWheel } from "./ui/intention-wheel";
 import { createLanternGlint, type LanternGlint } from "./ui/lantern-glint";
 import { createStationSheet, type StationSheet } from "./ui/station-sheet";
+import { createHospitalityToast } from "./ui/toast";
 import { createTopHud, type TopHud } from "./ui/top-hud";
 
 function requireElement<T extends Element>(selector: string): T {
@@ -57,15 +60,19 @@ let quietMode = false;
 const anonToken = ensureAnonToken();
 
 const hospitality = new QuietBuffer(() => quietMode);
+const toast = createHospitalityToast(hudRoot);
 let lastSelfTarget: DiegeticHitTarget | null = null;
+let lastTeaTrayTarget: DiegeticHitTarget | null = null;
 let hud: TopHud | null = null;
 let avatarSheet: AvatarSheet | null = null;
 let stationSheet: StationSheet | null = null;
+let authSheet: AuthSheet | null = null;
 let glint: DiegeticGlint | null = null;
 let lanternGlint: LanternGlint | null = null;
 let wheel: IntentionWheel | null = null;
 let calmNotice: HTMLElement | null = null;
 let noticeTimer: number | null = null;
+let teaGlint: DiegeticGlint | null = null;
 let connection: CourtyardConnection | null = null;
 let overflowReroutes = 0;
 let lanternTargets: LanternTarget[] = [];
@@ -165,33 +172,49 @@ function displayTimeZone(): string {
 }
 
 let warmthPulses = 0;
+let lastLocalTeaAt = Number.NEGATIVE_INFINITY;
+
+/** Ignore our own server echo: the tap already rippled optimistically. */
+const TEA_ECHO_GUARD_MS = 600;
 
 function updateGlint(): void {
-  const show = hud?.isHidden() === true && avatarSheet?.isOpen() !== true;
+  const show =
+    hud?.isHidden() === true && avatarSheet?.isOpen() !== true && authSheet?.isOpen() !== true;
   glint?.update(lastSelfTarget, show);
   lanternGlint?.update(chooseLanternGlintTarget(lanternTargets), show);
+  teaGlint?.update(lastTeaTrayTarget, show);
 }
 
 function updateHospitalityDataset(): void {
   document.body.dataset.quietBuffered = String(hospitality.size());
 }
 
-function pulseWarmth(): void {
+function showHospitality(label: string): void {
+  document.body.dataset.hospitality = label;
+  toast.show(label);
+}
+
+function pulseWarmth(label?: string): void {
   scene.pulseWarmth();
   warmthPulses += 1;
   document.body.dataset.warmthPulses = String(warmthPulses);
   ripple.classList.remove("is-active");
   void ripple.offsetWidth;
   ripple.classList.add("is-active");
+  if (label) showHospitality(label);
+}
+
+function passTea(): void {
+  // One tap, no target-picking: fire-and-forget to the Courtyard.
+  lastLocalTeaAt = performance.now();
+  connection?.send({ type: "pass_tea" });
+  pulseWarmth(COPY.teaShared);
 }
 
 function releaseHospitality(): void {
   const events = hospitality.release();
   events.forEach((event: HospitalityEvent, index) => {
-    window.setTimeout(() => {
-      document.body.dataset.hospitality = event.label;
-      pulseWarmth();
-    }, index * 450);
+    window.setTimeout(() => pulseWarmth(event.label), index * 450);
   });
   updateHospitalityDataset();
 }
@@ -242,6 +265,7 @@ function setQuietMode(next: boolean): void {
   connection?.send({ type: "update_quiet", quietMode: next });
 
   if (quietMode) {
+    toast.hide();
     updateHospitalityDataset();
   } else {
     releaseHospitality();
@@ -276,7 +300,23 @@ const scene = createCourtyardScene(canvas, {
     document.body.dataset.litLanterns = String(targets.filter((target) => target.lit).length);
     updateGlint();
   },
+  onTeaTrayTarget(target) {
+    lastTeaTrayTarget = target;
+    updateGlint();
+  },
 });
+
+const authClient = createAuthClient();
+
+function applyAuth(next: AuthUser | null): void {
+  document.body.dataset.authState = next ? "signed-in" : "anonymous";
+  document.body.dataset.displayNameSet = String(next?.displayName != null);
+  hud?.setAuth(next !== null);
+  authSheet?.setAuth(next);
+}
+
+document.body.dataset.authState = "anonymous";
+document.body.dataset.displayNameSet = "false";
 
 hud = createTopHud(hudRoot, {
   quietMode,
@@ -289,6 +329,13 @@ hud = createTopHud(hudRoot, {
   },
   onPlaceClick() {
     stationSheet?.toggle();
+  },
+  onAccount() {
+    authSheet?.open();
+  },
+  // Ticket #34 owns full Caravan creation; for now both modes open the account sheet.
+  onModeSelect() {
+    authSheet?.open();
   },
 });
 
@@ -353,9 +400,22 @@ wheel = createIntentionWheel(sheetRoot, {
   },
 });
 
+authSheet = createAuthSheet(sheetRoot, {
+  client: authClient,
+  getAvatarStyle: () => avatarStyle,
+  onAuthChange(next) {
+    applyAuth(next);
+  },
+  onOpenChange(open) {
+    document.body.dataset.authOpen = String(open);
+    updateGlint();
+  },
+});
+
 const dock = createBottomDock(dockRoot, {
   state: avatarState,
   onAvatarState: openAvatarSheet,
+  onPassTea: passTea,
   onLight() {
     wheel?.open(null);
   },
@@ -363,6 +423,11 @@ const dock = createBottomDock(dockRoot, {
 
 glint = createDiegeticGlint(diegeticRoot, openAvatarSheet);
 lanternGlint = createLanternGlint(diegeticRoot, (hookIndex) => wheel?.open(hookIndex));
+teaGlint = createDiegeticGlint(diegeticRoot, passTea, {
+  testId: "tea-tray-glint",
+  label: "Pass Tea & Dates",
+  className: "diegetic-glint--tea",
+});
 updateGlint();
 
 document.body.dataset.avatarState = avatarState;
@@ -375,6 +440,7 @@ document.body.dataset.lanternHookPoints = "[]";
 document.body.dataset.litLanterns = "0";
 document.body.dataset.lanternLitEvents = "0";
 document.body.dataset.lastLitHook = "";
+document.body.dataset.warmthPulses = "0";
 
 scene.start();
 
@@ -389,6 +455,10 @@ canvas.addEventListener("pointerdown", (event) => {
 
   if (isDiegeticHit(lastSelfTarget, event.clientX, event.clientY)) {
     openAvatarSheet();
+    return;
+  }
+  if (isDiegeticHit(lastTeaTrayTarget, event.clientX, event.clientY)) {
+    passTea();
     return;
   }
   pulseWarmth();
@@ -509,7 +579,10 @@ async function startRealtime(): Promise<void> {
         } else if (message.type === "lantern_cooldown") {
           pendingLanternSource = null;
           showCalmNotice(message.message);
-        } else if (message.type === "tea_shared") {
+        } else if (message.type === "tea_ripple") {
+          // Our own optimistic tap already rippled; only companions' pulses
+          // need fresh feedback. Quiet Mode holds theirs silently.
+          if (performance.now() - lastLocalTeaAt < TEA_ECHO_GUARD_MS) return;
           const event: HospitalityEvent = {
             id: crypto.randomUUID(),
             kind: "tea",
@@ -518,7 +591,7 @@ async function startRealtime(): Promise<void> {
           if (hospitality.receive(event)) {
             updateHospitalityDataset();
           } else {
-            pulseWarmth();
+            pulseWarmth(event.label);
           }
         }
       },
@@ -548,6 +621,11 @@ applyStationChrome();
 void loadClock();
 void startRealtime();
 
+void (async () => {
+  const restored = await authClient.me();
+  if (restored.ok) applyAuth(restored.value);
+})();
+
 window.addEventListener("pagehide", () => {
   window.clearInterval(clockTicker);
   if (noticeTimer !== null) window.clearTimeout(noticeTimer);
@@ -555,11 +633,14 @@ window.addEventListener("pagehide", () => {
   scene.stop();
   glint?.destroy();
   lanternGlint?.destroy();
+  teaGlint?.destroy();
   wheel?.destroy();
   calmNotice?.remove();
+  toast.destroy();
   dock.destroy();
   avatarSheet?.destroy();
   stationSheet?.destroy();
+  authSheet?.destroy();
   horizonPill.destroy();
   hud?.destroy();
 });

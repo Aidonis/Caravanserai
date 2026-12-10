@@ -5,6 +5,8 @@ import type { AvatarState } from "../../shared/types";
 export interface BottomDockOptions {
   state: AvatarState;
   onAvatarState(): void;
+  /** One-tap group-wide hospitality, also reachable on the diegetic tea tray. */
+  onPassTea(): void;
   /** Opens the lower-middle intention wheel for a dock-chosen wall hook. */
   onLight?(): void;
 }
@@ -14,78 +16,77 @@ export interface BottomDock {
   destroy(): void;
 }
 
+interface DockButtonParts {
+  button: HTMLButtonElement;
+  glyph: HTMLSpanElement;
+  label: HTMLSpanElement;
+}
+
 const LANTERN_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6"/><path d="M10 3v2h4V3"/><path d="M8 8l2-3h4l2 3"/><path d="M6 9h12l-1.2 9H7.2L6 9Z"/><path d="M12 11v5"/></svg>`;
 
-/**
- * The thumb-zone action dock. Every action maps 1:1 to an in-world fixture:
- * Avatar State to the player's own silhouette, Light to the hanging Lantern
- * wall. Later hospitality actions can keep extending this dock.
- */
-export function createBottomDock(container: HTMLElement, options: BottomDockOptions): BottomDock {
-  const dock = document.createElement("div");
-  dock.className = "bottom-dock";
-  dock.dataset.testid = "bottom-dock";
-
-  const stateButton = document.createElement("button");
-  stateButton.type = "button";
-  stateButton.className = "dock-button";
-  stateButton.dataset.testid = "dock-avatar-state";
-  stateButton.setAttribute("aria-haspopup", "dialog");
+function createDockButton(testId: string, eyebrowCopy: string, glyphContent: string): DockButtonParts {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "dock-button";
+  button.dataset.testid = testId;
 
   const glyph = document.createElement("span");
   glyph.className = "dock-button__glyph";
+  glyph.innerHTML = glyphContent;
   glyph.setAttribute("aria-hidden", "true");
 
   const labelWrap = document.createElement("span");
   labelWrap.className = "dock-button__copy";
   const eyebrow = document.createElement("span");
   eyebrow.className = "dock-button__eyebrow";
-  eyebrow.textContent = COPY.avatarState;
+  eyebrow.textContent = eyebrowCopy;
   const label = document.createElement("span");
   label.className = "dock-button__label";
   labelWrap.appendChild(eyebrow);
   labelWrap.appendChild(label);
 
-  stateButton.appendChild(glyph);
-  stateButton.appendChild(labelWrap);
-  stateButton.addEventListener("click", options.onAvatarState);
-  dock.appendChild(stateButton);
+  button.appendChild(glyph);
+  button.appendChild(labelWrap);
+  return { button, glyph, label };
+}
 
-  const lightButton = document.createElement("button");
-  lightButton.type = "button";
-  lightButton.className = "dock-button";
-  lightButton.dataset.testid = "dock-light";
-  lightButton.setAttribute("aria-haspopup", "dialog");
-  lightButton.setAttribute("aria-label", COPY.lightLanternTitle);
+/**
+ * The thumb-zone action dock. Every action maps 1:1 to an in-world fixture:
+ * Avatar State to the player's own silhouette, Pass Tea to the Majlis tea tray,
+ * and Light to the hanging Dua Lantern wall.
+ */
+export function createBottomDock(container: HTMLElement, options: BottomDockOptions): BottomDock {
+  const dock = document.createElement("div");
+  dock.className = "bottom-dock";
+  dock.dataset.testid = "bottom-dock";
 
-  const lightGlyph = document.createElement("span");
-  lightGlyph.className = "dock-button__glyph dock-button__glyph--lantern";
-  lightGlyph.innerHTML = LANTERN_ICON;
-  lightGlyph.setAttribute("aria-hidden", "true");
+  const state = createDockButton("dock-avatar-state", COPY.avatarState, "✦");
+  state.button.setAttribute("aria-haspopup", "dialog");
+  state.button.addEventListener("click", options.onAvatarState);
 
-  const lightCopy = document.createElement("span");
-  lightCopy.className = "dock-button__copy";
-  const lightEyebrow = document.createElement("span");
-  lightEyebrow.className = "dock-button__eyebrow";
-  lightEyebrow.textContent = COPY.lightLanternTitle;
-  const lightLabel = document.createElement("span");
-  lightLabel.className = "dock-button__label";
-  lightLabel.textContent = COPY.lightLantern;
-  lightCopy.appendChild(lightEyebrow);
-  lightCopy.appendChild(lightLabel);
+  const tea = createDockButton("dock-pass-tea", COPY.hospitality, "🫖");
+  tea.label.textContent = COPY.passTea;
+  tea.button.setAttribute("aria-label", COPY.passTea);
+  tea.button.addEventListener("click", options.onPassTea);
 
-  lightButton.appendChild(lightGlyph);
-  lightButton.appendChild(lightCopy);
-  lightButton.addEventListener("click", () => options.onLight?.());
-  dock.appendChild(lightButton);
+  const light = createDockButton("dock-light", COPY.lightLanternTitle, "");
+  light.glyph.classList.add("dock-button__glyph--lantern");
+  light.glyph.innerHTML = LANTERN_ICON;
+  light.label.textContent = COPY.lightLantern;
+  light.button.setAttribute("aria-haspopup", "dialog");
+  light.button.setAttribute("aria-label", COPY.lightLanternTitle);
+  light.button.addEventListener("click", () => options.onLight?.());
 
+  dock.appendChild(state.button);
+  dock.appendChild(tea.button);
+  dock.appendChild(light.button);
   container.appendChild(dock);
 
-  function setState(state: AvatarState): void {
-    const meta = AVATAR_STATE_META[state];
-    glyph.textContent = meta.glyph;
-    label.textContent = meta.label;
-    stateButton.setAttribute("aria-label", `${COPY.avatarState}: ${meta.label}`);
+  function setState(next: AvatarState): void {
+    const meta = AVATAR_STATE_META[next];
+    state.glyph.textContent = meta.glyph;
+    state.label.textContent = meta.label;
+    state.button.setAttribute("aria-label", `${COPY.avatarState}: ${meta.label}`);
   }
 
   setState(options.state);

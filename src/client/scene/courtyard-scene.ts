@@ -20,6 +20,7 @@ import { AVATAR_NATURAL_HEIGHT, createAvatarMesh, disposeAvatar } from "./avatar
 import type { DiegeticHitTarget } from "./diegetic-hit";
 import { createPlateMaterial } from "./plate-shader";
 import { createStageRenderer, VIEW_HEIGHT, type StageRenderer } from "./renderer";
+import { createWarmthRipples } from "./ripples";
 import { createSkyMaterial, type SkyUniforms } from "./sky-shader";
 
 const PLATE_URL = "/plates/station-asym.jpg";
@@ -38,6 +39,8 @@ interface AvatarEntry {
 interface ClusterGlow {
   sprite: THREE.Sprite;
   clusterIndex: number;
+  baseOpacity: number;
+  phase: number;
 }
 
 interface LanternNode {
@@ -78,6 +81,8 @@ export interface CourtyardSceneOptions {
   onSelfTarget?(target: DiegeticHitTarget | null): void;
   /** Streams the sixteen projected hanging cages for hit-testing and glints. */
   onLanternTargets?(targets: LanternTarget[]): void;
+  /** Streams the projected foreground Majlis tea & dates tray. */
+  onTeaTrayTarget?(target: DiegeticHitTarget | null): void;
 }
 
 export interface CourtyardScene {
@@ -99,6 +104,7 @@ export interface CourtyardScene {
   getLanternTargets(): LanternTarget[];
   /** The nearest hanging cage under a screen point, or null. */
   lanternTargetAt(clientX: number, clientY: number): number | null;
+  getTeaTrayTarget(): DiegeticHitTarget | null;
   markConnected(): void;
   dispose(): void;
 }
@@ -529,10 +535,30 @@ export function createCourtyardScene(
     glow.scale.set(slot.radius * 2.1, slot.radius * 1.2, 1);
     glow.position.set(0, 1.4, 1.1);
     cluster.add(glow);
-    clusterGlows.push({ sprite: glow, clusterIndex: slotIndex });
+    clusterGlows.push({
+      sprite: glow,
+      clusterIndex: slotIndex,
+      baseOpacity: 0.08,
+      phase: slotIndex * 0.9,
+    });
 
     scene.add(cluster);
   }
+
+  const ripples = createWarmthRipples(
+    scene,
+    MAJLIS_CLUSTER_SLOTS.map((slot) => ({
+      x: slot.x,
+      y: slot.y,
+      z: 0.6,
+      radius: slot.radius,
+    })),
+  );
+
+  // The local hero Majlis tray is the diegetic Pass Tea & Dates fixture.
+  const heroSlot = MAJLIS_CLUSTER_SLOTS[0];
+  const teaTrayPoint = new THREE.Vector3(heroSlot.x, heroSlot.y + 0.55, 1.3);
+  const teaTrayScreenPoint = new THREE.Vector3();
 
   const avatars = new Map<string, AvatarEntry>();
   let selfConnectionId: string | null = null;
@@ -546,6 +572,7 @@ export function createCourtyardScene(
   let viewportWidth = 1;
   let viewportHeight = 1;
   const selfTargetPoint = new THREE.Vector3();
+  const viewportSpan = () => Math.min(viewportWidth, viewportHeight);
 
   const buildAvatar = (
     key: string,
@@ -633,8 +660,8 @@ export function createCourtyardScene(
       // slotIndex 0 is the local cluster; rotate counts the same way as seats.
       const clusterIndex = (localMajlisIndex + glow.clusterIndex) % MAJLIS_CLUSTER_SLOTS.length;
       const populated = counts[clusterIndex] ?? 0;
-      (glow.sprite.material as THREE.SpriteMaterial).opacity =
-        populated > 0 ? 0.24 + Math.min(populated, 5) * 0.07 : 0.08;
+      glow.baseOpacity = populated > 0 ? 0.24 + Math.min(populated, 5) * 0.07 : 0.08;
+      (glow.sprite.material as THREE.SpriteMaterial).opacity = glow.baseOpacity;
     }
   };
 
@@ -653,7 +680,15 @@ export function createCourtyardScene(
 
     const x = (selfTargetPoint.x * 0.5 + 0.5) * viewportWidth;
     const y = (-selfTargetPoint.y * 0.5 + 0.5) * viewportHeight;
-    const radius = Math.max(30, Math.min(viewportWidth, viewportHeight) * 0.12);
+    const radius = Math.max(30, viewportSpan() * 0.12);
+    return { x, y, radius };
+  };
+
+  const getTeaTrayTarget = (): DiegeticHitTarget | null => {
+    teaTrayScreenPoint.copy(teaTrayPoint).project(stage.camera);
+    const x = (teaTrayScreenPoint.x * 0.5 + 0.5) * viewportWidth;
+    const y = (-teaTrayScreenPoint.y * 0.5 + 0.5) * viewportHeight;
+    const radius = Math.max(28, viewportSpan() * 0.075);
     return { x, y, radius };
   };
 
@@ -818,7 +853,15 @@ export function createCourtyardScene(
     warmthLight.intensity = warmthLevel * 260;
 
     updateLanternTargets();
+    ripples.update(elapsed);
+
+    // Passive co-presence glow breathes very slowly over populated Majlis.
+    for (const glow of clusterGlows) {
+      const breath = 0.92 + 0.08 * Math.sin(elapsed * 0.9 + glow.phase);
+      (glow.sprite.material as THREE.SpriteMaterial).opacity = glow.baseOpacity * breath;
+    }
     options.onSelfTarget?.(getSelfTarget());
+    options.onTeaTrayTarget?.(getTeaTrayTarget());
     stage.render();
   };
 
@@ -846,6 +889,7 @@ export function createCourtyardScene(
     },
     pulseWarmth() {
       warmthLevel = 1;
+      ripples.trigger((performance.now() - startedAt) / 1000);
     },
     setSelf(connectionId, majlisIndex) {
       selfConnectionId = connectionId;
@@ -862,6 +906,7 @@ export function createCourtyardScene(
     nudgeLantern,
     getLanternTargets,
     lanternTargetAt,
+    getTeaTrayTarget,
     markConnected() {
       warmthLevel = Math.max(warmthLevel, 0.35);
     },
@@ -882,6 +927,7 @@ export function createCourtyardScene(
       cageGeometry.dispose();
       cageMaterial.dispose();
       ironMaterial.dispose();
+      ripples.dispose();
       glowTexture.dispose();
       plateMaterial.dispose();
       skyMaterial.dispose();

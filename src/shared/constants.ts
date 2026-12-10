@@ -13,6 +13,12 @@ export const COURTYARD_FULL_CLOSE_CODE = 4001;
 export const COURTYARD_FULL_CLOSE_REASON = "courtyard_full";
 
 /**
+ * Simultaneous Pass Tea & Dates pulses inside this window coalesce into a
+ * single space-wide warmth ripple (Spec #22 §6 / ticket #28).
+ */
+export const TEA_COALESCE_MS = 120;
+
+/**
  * Seat angles around an open-front hexagon (y-up world space).
  * The camera-facing edge at -PI/2 is deliberately left empty so the tea tray and
  * every avatar stay unoccluded. Seat 0 sits on the back edge, centred on PI/2.

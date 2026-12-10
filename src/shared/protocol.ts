@@ -89,9 +89,12 @@ export interface SnapshotMessage {
   snapshot: VisitorSnapshot[];
 }
 
-export interface TeaSharedMessage {
-  type: "tea_shared";
-  connectionId: string;
+/**
+ * One coalesced, space-wide warmth ripple. Deliberately carries no sender
+ * connectionId, display name or numeric count: Pass Tea is anonymous hospitality.
+ */
+export interface TeaRippleMessage {
+  type: "tea_ripple";
 }
 
 /** A lantern update arrives one-by-one during bursts, never as a batch. */
@@ -110,7 +113,7 @@ export interface LanternCooldownMessage {
 export type ServerMessage =
   | WelcomeMessage
   | SnapshotMessage
-  | TeaSharedMessage
+  | TeaRippleMessage
   | OverflowMessage
   | LanternsMessage
   | LanternCooldownMessage;
@@ -227,8 +230,8 @@ export function parseServerMessage(raw: string): ServerMessage | null {
     if (!Array.isArray(parsed.snapshot) || !parsed.snapshot.every(isVisitorSnapshot)) return null;
     return parsed as unknown as SnapshotMessage;
   }
-  if (parsed.type === "tea_shared" && typeof parsed.connectionId === "string") {
-    return { type: "tea_shared", connectionId: parsed.connectionId };
+  if (parsed.type === "tea_ripple") {
+    return { type: "tea_ripple" };
   }
   if (
     parsed.type === "overflow" &&
