@@ -1,23 +1,40 @@
 import { Server, type Connection, type ConnectionContext } from "partyserver";
 
+import {
+  advanceAmeenPacing,
+  createAmeenPacingState,
+  enqueueAmeenWindow,
+  nextAmeenWakeAt,
+  resonanceTierForCount,
+} from "../shared/ameen";
 import { generateAvatarStyle, isValidAvatarStyle } from "../shared/avatar";
 import {
+  AMEEN_COALESCE_MS,
   CARAVAN_INVITE_TTL_MS,
   CARAVAN_MAX_MEMBERS,
   CARAVAN_NAME_MAX_LENGTH,
   CARAVAN_SUCCESSION_WINDOW_MS,
+  LANTERN_COOLDOWN_MS,
+  LANTERN_ROLLING_TTL_MS,
 } from "../shared/constants";
-import { caravanDepartureCopy } from "../shared/copy";
+import { CARAVAN_COPY, caravanDepartureCopy } from "../shared/copy";
+import { isIntentionId } from "../shared/intentions";
 import { isAvatarState, parseClientMessage } from "../shared/protocol";
+import type {
+  LightLanternMessage,
+  SayAmeenMessage,
+} from "../shared/protocol";
 import type {
   AvatarState,
   AvatarStyle,
+  CaravanLantern,
   CaravanMemberView,
   CaravanSnapshot,
+  IntentionId,
   PendingKeeperHandoff,
 } from "../shared/types";
 import { authenticateSession, type AuthenticatedSession } from "./auth";
-import type { Env } from "./env";
+import type { Clock, Env } from "./env";
 import { systemClock } from "./env";
 import { isRecord, mintInviteCode, readJson } from "./helpers";
 import { jsonResponse } from "./http";
@@ -40,6 +57,16 @@ interface MemberRow {
   last_avatar_state: string;
   joined_at: number;
   last_seen_at: number;
+}
+
+interface CaravanLanternRow {
+  id: string;
+  user_id: string;
+  intention_id: string;
+  prayer_window: string;
+  lit_at: number;
+  display_name: string;
+  avatar_style_json: string;
 }
 
 interface PresenceEntry {
@@ -94,9 +121,9 @@ interface RemoveBody extends GovernanceBody {
 }
 
 /** Prefer the caller's injected timestamp, falling back to the shared Clock. */
-function requestNow(body: { now?: unknown } | null): number {
+function requestNow(body: { now?: unknown } | null, clock: Clock): number {
   const value = body?.now;
-  return typeof value === "number" && Number.isFinite(value) ? value : systemClock.now();
+  return typeof value === "number" && Number.isFinite(value) ? value : clock.now();
 }
 
 function parseStyle(value: unknown): AvatarStyle {
@@ -123,10 +150,38 @@ function parseStyleJson(value: string): AvatarStyle {
  */
 export class CaravanDO extends Server<Env> {
   private readonly presence = new Map<string, PresenceEntry>();
+  private clock: Clock = systemClock;
+  private ameen = createAmeenPacingState();
+  private ameenSaid = new Set<string>();
+  private ameenCoalesceTimer: ReturnType<typeof setTimeout> | null = null;
 
   async onStart(): Promise<void> {
     this.ensureSchema();
     this.presence.clear();
+    this.ameen = createAmeenPacingState();
+    this.ameenSaid.clear();
+    this.pruneLanterns(this.clock.now());
+    // Keep the shared alarm honest from a cold start, even before the first
+    // socket writes: it still wakes for the earliest lantern expiry.
+    this.scheduleNextAlarm();
+  }
+
+  /**
+   * Edge Clock seam used by the worker test harness. Production always keeps
+   * the system clock; injecting time never changes the public protocol.
+   */
+  setClock(clock: Clock): void {
+    this.clock = clock;
+  }
+
+  async onAlarm(): Promise<void> {
+    // One alarm serves both the Ameen timeline and the rolling lantern day.
+    // A lantern that rests between writes is pruned here and broadcast so
+    // every companion's rack empties without waiting for another message.
+    const pruned = this.pruneLanterns(this.clock.now());
+    if (pruned > 0) this.broadcastLanterns(null);
+    this.advanceAmeenTimeline();
+    this.scheduleNextAlarm();
   }
 
   /**
@@ -166,11 +221,30 @@ export class CaravanDO extends Server<Env> {
     // A member's single active Caravan Dua Lantern and the Welcome Kettle
     // hospitality queued for an away member (Spec #22 §2). Removal cleans both.
     this.sql`CREATE TABLE IF NOT EXISTS caravan_lanterns (
-      user_id TEXT PRIMARY KEY,
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL UNIQUE,
       intention_id TEXT NOT NULL,
       prayer_window TEXT NOT NULL,
       lit_at INTEGER NOT NULL
     )`;
+
+    // An earlier local build keyed this table by user_id without a lantern id.
+    // Add the column in place and backfill it, so persisted dev rows survive a
+    // schema change instead of being dropped (CODING_STANDARDS.md).
+    const lanternColumns = this.sql<{ name: string }>`
+      SELECT name FROM pragma_table_info('caravan_lanterns')`;
+    if (!lanternColumns.some((column) => column.name === "id")) {
+      this.sql`ALTER TABLE caravan_lanterns ADD COLUMN id TEXT`;
+      this.sql`
+        UPDATE caravan_lanterns
+           SET id = 'caravan-lantern-' || lower(hex(randomblob(16)))
+         WHERE id IS NULL`;
+      this.sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_caravan_lanterns_id
+        ON caravan_lanterns (id)`;
+    }
+
+    this.sql`CREATE INDEX IF NOT EXISTS idx_caravan_lanterns_lit_at
+      ON caravan_lanterns (lit_at)`;
 
     this.sql`CREATE TABLE IF NOT EXISTS welcome_kettle (
       recipient_user_id TEXT PRIMARY KEY,
@@ -230,7 +304,7 @@ export class CaravanDO extends Server<Env> {
   }
 
   async onConnect(connection: Connection, ctx: ConnectionContext): Promise<void> {
-    const now = systemClock.now();
+    const now = this.clock.now();
     const session = await authenticateSession(ctx.request, this.env, now);
     if (!session) {
       connection.close(4003, "caravan_sign_in_required");
@@ -259,6 +333,7 @@ export class CaravanDO extends Server<Env> {
     caravan = this.readCaravan() ?? caravan;
 
     this.presence.set(connection.id, { userId: session.userId, quietMode: false });
+    this.pruneLanterns(now);
 
     connection.send(
       JSON.stringify({
@@ -267,9 +342,11 @@ export class CaravanDO extends Server<Env> {
         selfUserId: session.userId,
         slotIndex: member.slot_index,
         caravan: this.snapshot(caravan),
+        ameenWindow: this.ameen.window,
       }),
     );
     this.broadcastSnapshot(caravan, [connection.id]);
+    this.advanceAmeenTimeline();
   }
 
   onMessage(connection: Connection, message: ArrayBuffer | ArrayBufferView | string): void {
@@ -280,6 +357,10 @@ export class CaravanDO extends Server<Env> {
     const presence = this.presence.get(connection.id);
     const caravan = this.readCaravan();
     if (!presence || !caravan) return;
+
+    // Every message is a chance to close an expired window or end a gap even
+    // if a hibernated alarm was missed.
+    this.advanceAmeenTimeline();
 
     switch (parsed.type) {
       case "identify":
@@ -301,20 +382,223 @@ export class CaravanDO extends Server<Env> {
       case "pass_tea":
         this.broadcast(JSON.stringify({ type: "caravan_tea_shared", userId: presence.userId }));
         return;
+      case "light_lantern":
+        this.lightLantern(connection, presence.userId, parsed);
+        return;
+      case "say_ameen":
+        this.sayAmeen(connection.id, parsed);
+        return;
+      case "rekindle_lantern": {
+        // A quiet answer to an older lantern: only the shimmer travels, never a
+        // new Ameen Window. The sender already shimmered locally. Only a
+        // lantern that still exists in this Caravan may re-kindle.
+        const active = this.sql<{ id: string }>`
+          SELECT id FROM caravan_lanterns
+           WHERE id = ${parsed.lanternId}
+             AND lit_at > ${this.clock.now() - LANTERN_ROLLING_TTL_MS}`[0];
+        if (!active) return;
+        this.broadcast(
+          JSON.stringify({ type: "lantern_rekindled", lanternId: parsed.lanternId }),
+          [connection.id],
+        );
+        return;
+      }
     }
 
-    this.sql`UPDATE members SET last_seen_at = ${systemClock.now()} WHERE user_id = ${presence.userId}`;
+    this.sql`UPDATE members SET last_seen_at = ${this.clock.now()} WHERE user_id = ${presence.userId}`;
     this.broadcastSnapshot(caravan);
   }
 
   onClose(connection: Connection): void {
     const presence = this.presence.get(connection.id);
     this.presence.delete(connection.id);
+    // A departed socket must not keep a Say Ameen stake in the next tier.
+    this.ameenSaid.delete(connection.id);
     if (presence) {
-      this.sql`UPDATE members SET last_seen_at = ${systemClock.now()} WHERE user_id = ${presence.userId}`;
+      this.sql`UPDATE members SET last_seen_at = ${this.clock.now()} WHERE user_id = ${presence.userId}`;
+    }
+    if (this.presence.size === 0) {
+      // No one is present to gather around; the collective pause rests until
+      // the next lantern is lit.
+      this.ameen = createAmeenPacingState();
+      this.ameenSaid.clear();
+      if (this.ameenCoalesceTimer !== null) {
+        clearTimeout(this.ameenCoalesceTimer);
+        this.ameenCoalesceTimer = null;
+      }
+      // Keep the shared alarm for the rolling lantern day even while the
+      // Caravan is empty, so a later arrival never meets a stale lantern.
+      this.scheduleNextAlarm();
     }
     const caravan = this.readCaravan();
     if (caravan) this.broadcastSnapshot(caravan);
+  }
+
+  /** Prune lanterns older than the rolling day on load, snapshot and writes. */
+  private pruneLanterns(now: number): number {
+    const expired = this.sql<{ id: string }>`
+      SELECT id FROM caravan_lanterns WHERE lit_at <= ${now - LANTERN_ROLLING_TTL_MS}`;
+    if (expired.length === 0) return 0;
+    this.sql`DELETE FROM caravan_lanterns WHERE lit_at <= ${now - LANTERN_ROLLING_TTL_MS}`;
+    return expired.length;
+  }
+
+  /**
+   * Read every active lantern joined with its member's name and avatar, so a
+   * companion inspecting directly in-scene always sees the named lighter.
+   */
+  private readCaravanLanterns(now: number): CaravanLantern[] {
+    this.pruneLanterns(now);
+    const rows = this.sql<CaravanLanternRow>`
+      SELECT l.id, l.user_id, l.intention_id, l.prayer_window, l.lit_at,
+             m.display_name, m.avatar_style_json
+      FROM caravan_lanterns l
+      JOIN members m ON m.user_id = l.user_id
+      ORDER BY l.lit_at ASC
+    `;
+    const lanterns: CaravanLantern[] = [];
+    for (const row of rows) {
+      if (!isIntentionId(row.intention_id)) continue;
+      lanterns.push({
+        id: row.id,
+        userId: row.user_id,
+        displayName: row.display_name,
+        avatarStyle: parseStyleJson(row.avatar_style_json),
+        intentionId: row.intention_id,
+        prayerWindow: row.prayer_window,
+        litAt: row.lit_at,
+      });
+    }
+    return lanterns;
+  }
+
+  /** Broadcast the complete named lantern list (and which one just lit). */
+  private broadcastLanterns(litLanternId: string | null): void {
+    this.broadcast(
+      JSON.stringify({
+        type: "caravan_lanterns",
+        lanterns: this.readCaravanLanterns(this.clock.now()),
+        litLanternId,
+      }),
+    );
+  }
+
+  /**
+   * One active lantern per member, gently replaced after the fifteen-minute
+   * cooldown. It is named by the member's Display Name and never leaves the
+   * private Caravan.
+   */
+  private lightLantern(
+    connection: Connection,
+    userId: string,
+    message: LightLanternMessage,
+  ): void {
+    const now = this.clock.now();
+    this.pruneLanterns(now);
+
+    const member = this.findMember(userId);
+    if (!member) return;
+
+    const existing = this.sql<{ lit_at: number }>`
+      SELECT lit_at FROM caravan_lanterns WHERE user_id = ${userId}
+    `[0];
+    if (existing && now - existing.lit_at < LANTERN_COOLDOWN_MS) {
+      connection.send(
+        JSON.stringify({ type: "lantern_cooldown", message: CARAVAN_COPY.lanternCooldown }),
+      );
+      return;
+    }
+
+    this.sql`DELETE FROM caravan_lanterns WHERE user_id = ${userId}`;
+    const lanternId = `caravan-lantern-${crypto.randomUUID()}`;
+    const trimmedWindow = message.prayerWindow.trim();
+    const prayerWindow = trimmedWindow.length > 0 ? trimmedWindow : message.prayerWindow;
+    this.sql`INSERT INTO caravan_lanterns (id, user_id, intention_id, prayer_window, lit_at)
+              VALUES (${lanternId}, ${userId}, ${message.intentionId}, ${prayerWindow}, ${now})`;
+
+    this.broadcastLanterns(lanternId);
+    this.noteLanternForAmeen(lanternId, message.intentionId);
+  }
+
+  /** Pair a newly lit named lantern with the shared collective pause. */
+  private noteLanternForAmeen(lanternId: string, intentionId: IntentionId): void {
+    const events = enqueueAmeenWindow(this.ameen, { lanternId, intentionId }, this.clock.now());
+    this.applyAmeenEvents(events);
+  }
+
+  private advanceAmeenTimeline(): void {
+    const events = advanceAmeenPacing(this.ameen, this.clock.now());
+    this.applyAmeenEvents(events);
+  }
+
+  private applyAmeenEvents(events: ReturnType<typeof advanceAmeenPacing>): void {
+    for (const event of events) {
+      if (event.type === "opened") {
+        // A fresh window begins a fresh collective pause with no stored taps.
+        this.ameenSaid.clear();
+        this.broadcast(JSON.stringify({ type: "ameen_window", window: event.window }));
+      } else {
+        this.broadcast(JSON.stringify({ type: "ameen_window", window: null }));
+      }
+    }
+    this.scheduleNextAlarm();
+  }
+
+  /**
+   * Coalesce simultaneous Say Ameen taps into one shared resonance tier. The
+   * per-connection set never leaves this method; only warmth travels.
+   */
+  private sayAmeen(connectionId: string, message: SayAmeenMessage): void {
+    const window = this.ameen.window;
+    if (!window || window.id !== message.windowId || window.lanternId !== message.lanternId) {
+      return;
+    }
+    if (this.ameenSaid.has(connectionId)) return;
+    this.ameenSaid.add(connectionId);
+    if (this.ameenCoalesceTimer !== null) return;
+
+    this.ameenCoalesceTimer = setTimeout(() => {
+      this.ameenCoalesceTimer = null;
+      const active = this.ameen.window;
+      if (!active || active.id !== message.windowId) return;
+      const resonanceTier = resonanceTierForCount(this.ameenSaid.size);
+      if (resonanceTier <= active.resonanceTier) return;
+      active.resonanceTier = resonanceTier;
+      this.broadcast(
+        JSON.stringify({
+          type: "ameen_resonance",
+          windowId: active.id,
+          lanternId: active.lanternId,
+          resonanceTier,
+        }),
+      );
+    }, AMEEN_COALESCE_MS);
+  }
+
+  /**
+   * The single DO alarm wakes for whichever comes first: the next Ameen
+   * window/breathing gap, or the earliest named lantern resting at its day's
+   * end. Coordinating both here keeps the rack honest without extra timers.
+   */
+  private scheduleNextAlarm(): void {
+    const candidates: number[] = [];
+    const ameenAt = nextAmeenWakeAt(this.ameen);
+    if (ameenAt !== null) candidates.push(ameenAt);
+    const lanternAt = this.nextLanternExpiryAt();
+    if (lanternAt !== null) candidates.push(lanternAt);
+    if (candidates.length === 0) {
+      void this.ctx.storage.deleteAlarm();
+      return;
+    }
+    // Never ask for an alarm in the past; a just-expired lantern wakes now.
+    void this.ctx.storage.setAlarm(Math.max(this.clock.now(), Math.min(...candidates)));
+  }
+
+  /** The instant the oldest active lantern reaches the end of its rolling day. */
+  private nextLanternExpiryAt(): number | null {
+    const row = this.sql<{ expires_at: number | null }>`
+      SELECT MIN(lit_at) + ${LANTERN_ROLLING_TTL_MS} AS expires_at FROM caravan_lanterns`[0];
+    return row?.expires_at ?? null;
   }
 
   private async handleCreate(request: Request): Promise<Response> {
@@ -322,7 +606,7 @@ export class CaravanDO extends Server<Env> {
     const existing = this.readCaravan();
     if (existing) return jsonResponse({ caravan: this.snapshot(existing) });
 
-    const now = requestNow(body);
+    const now = requestNow(body, this.clock);
     const name = typeof body?.name === "string" ? body.name.trim() : "";
     const inviteCode = typeof body?.inviteCode === "string" ? body.inviteCode : mintInviteCode(this.name);
     const inviteExpiresAt =
@@ -350,7 +634,7 @@ export class CaravanDO extends Server<Env> {
     const caravan = this.readCaravan();
     if (!caravan) return jsonResponse({ ok: false, error: "caravan_not_found" }, 404);
 
-    const fresh = this.ensureInvite(caravan, requestNow(body));
+    const fresh = this.ensureInvite(caravan, requestNow(body, this.clock));
     return jsonResponse({ caravan: this.snapshot(fresh) });
   }
 
@@ -359,7 +643,7 @@ export class CaravanDO extends Server<Env> {
     const caravan = this.readCaravan();
     if (!caravan) return jsonResponse({ status: "expired", caravanName: null });
 
-    const now = requestNow(body);
+    const now = requestNow(body, this.clock);
     const code = typeof body?.code === "string" ? body.code : "";
     const expired =
       caravan.invite_expires_at === null || caravan.invite_expires_at <= now || code !== caravan.invite_code;
@@ -380,7 +664,7 @@ export class CaravanDO extends Server<Env> {
     const userId = typeof body?.userId === "string" ? body.userId : "";
     if (!userId) return jsonResponse({ ok: false, error: "invalid_user" }, 400);
 
-    const now = requestNow(body);
+    const now = requestNow(body, this.clock);
     const existing = this.findMember(userId);
     if (existing) {
       const displayName = typeof body?.displayName === "string" ? body.displayName.trim() : "";
@@ -415,7 +699,7 @@ export class CaravanDO extends Server<Env> {
 
   private async handleLeave(request: Request): Promise<Response> {
     const body = await readJson(request);
-    const now = requestNow(body);
+    const now = requestNow(body, this.clock);
     const userId = typeof body?.userId === "string" ? body.userId : "";
     const caravan = this.readCaravan();
     if (!caravan) return jsonResponse({ ok: true, dissolved: true });
@@ -433,6 +717,9 @@ export class CaravanDO extends Server<Env> {
       await this.dissolve();
       return jsonResponse({ ok: true, dissolved: true });
     }
+
+    // No ghost lantern remains where a departed member used to travel.
+    this.broadcastLanterns(null);
 
     // A departing Keeper ends any offer still in flight; a departing target
     // also clears the offer because it can no longer be accepted.
@@ -481,7 +768,7 @@ export class CaravanDO extends Server<Env> {
     const gate = this.requireKeeper(body, this.readCaravan());
     if (!gate.ok) return gate.response;
 
-    const fresh = this.rotateInvite(gate.caravan, requestNow(body));
+    const fresh = this.rotateInvite(gate.caravan, requestNow(body, this.clock));
     this.broadcastSnapshot(fresh);
     return jsonResponse({ ok: true, caravan: this.snapshot(fresh) });
   }
@@ -500,7 +787,7 @@ export class CaravanDO extends Server<Env> {
   /** Offer the Keeper role to another member; a single pending offer exists. */
   private async handleOfferHandoff(request: Request): Promise<Response> {
     const body = (await readJson(request)) as HandoffBody | null;
-    const now = requestNow(body);
+    const now = requestNow(body, this.clock);
     const gate = this.requireKeeper(body, this.readCaravan());
     if (!gate.ok) return gate.response;
     const { caravan, userId } = gate;
@@ -573,7 +860,7 @@ export class CaravanDO extends Server<Env> {
    */
   private async handleRemove(request: Request): Promise<Response> {
     const body = (await readJson(request)) as RemoveBody | null;
-    const now = requestNow(body);
+    const now = requestNow(body, this.clock);
     const gate = this.requireKeeper(body, this.readCaravan());
     if (!gate.ok) return gate.response;
     const { caravan, userId } = gate;
@@ -610,6 +897,9 @@ export class CaravanDO extends Server<Env> {
       });
     }
 
+    // The removed member's lantern leaves with them, with no ghost left on the
+    // rack or beside their old companion.
+    this.broadcastLanterns(null);
     this.broadcastSnapshot(fresh);
     return jsonResponse({
       ok: true,
@@ -834,6 +1124,7 @@ export class CaravanDO extends Server<Env> {
       keeperUserId: caravan.keeper_user_id ?? "",
       pendingKeeperHandoff: this.readHandoff(caravan),
       members,
+      lanterns: this.readCaravanLanterns(this.clock.now()),
     };
   }
 

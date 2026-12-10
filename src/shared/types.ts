@@ -111,6 +111,23 @@ export interface CaravanMemberView {
 }
 
 /**
+ * One named Dua Lantern lit by a Caravan member. Unlike Station lanterns this
+ * is a private, named circle, so it carries the lighter's Display Name and
+ * Avatar Style for direct in-scene inspection. It is never serialized outside
+ * the CaravanDO socket and never carries lastSeenAt.
+ */
+export interface CaravanLantern {
+  id: string;
+  userId: string;
+  displayName: string;
+  avatarStyle: AvatarStyle;
+  intentionId: IntentionId;
+  /** Prayer-window label such as "Iftar Glow" — never a raw timestamp. */
+  prayerWindow: string;
+  litAt: number;
+}
+
+/**
  * A single cancellable offer to hand the Caravan Keeper role to another
  * member. The role transfers only when that member accepts.
  */
@@ -128,6 +145,8 @@ export interface CaravanSnapshot {
   keeperUserId: string;
   pendingKeeperHandoff: PendingKeeperHandoff | null;
   members: CaravanMemberView[];
+  /** At most one active lantern per member, already pruned to the last day. */
+  lanterns: CaravanLantern[];
 }
 
 /** Public availability shown on /join/<code>; never member names or counts. */

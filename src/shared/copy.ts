@@ -145,6 +145,11 @@ export const CARAVAN_COPY = {
   keeperOfferAccept: "Accept",
   keeperOfferDecline: "Not now",
   keeperOfferFailed: "That answer could not be shared. Try again.",
+  /**
+   * Caravan-specific cooldown copy: the named lantern already glows warmly in
+   * the private circle, never "on the wall" (that is the Station's phrase).
+   */
+  lanternCooldown: "Your lantern is already glowing warmly in the Caravan.",
 } as const;
 
 /**

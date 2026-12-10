@@ -1,4 +1,5 @@
 import {
+  CARAVAN_MAX_MEMBERS,
   LANTERN_BOARD_CAP,
   LANTERN_EMBER_FADE_MS,
   LANTERN_PENDULUM_GENTLE,
@@ -6,10 +7,10 @@ import {
 } from "./constants";
 import { isIntentionId } from "./intentions";
 import { isValidAvatarStyle } from "./avatar";
-import type { LanternOnWall, StationLantern } from "./types";
+import type { CaravanLantern, LanternOnWall, StationLantern } from "./types";
 import { isRecord } from "./validation";
 
-export type { LanternOnWall, StationLantern } from "./types";
+export type { CaravanLantern, LanternOnWall, StationLantern } from "./types";
 
 /** A fixed hanging point on the Courtyard plate (normalized 0..1). */
 export type LanternHookKind = "archway" | "garland" | "alcove";
@@ -281,5 +282,72 @@ export function isStationLanternList(value: unknown): value is StationLantern[] 
     Array.isArray(value) &&
     value.length <= LANTERN_BOARD_CAP &&
     value.every(isStationLantern)
+  );
+}
+
+/**
+ * A Caravan lantern keeps glowing as a soft ember long after its three-hour
+ * radiant fade, so it never reads as "off" inside a private circle. The floor
+ * is qualitative warmth, not a numeric timer, and it ends at the day TTL.
+ */
+export function caravanLanternWarmth(
+  litAt: number,
+  now: number,
+  fadeMs: number = LANTERN_EMBER_FADE_MS,
+  ttlMs: number = LANTERN_ROLLING_TTL_MS,
+): number {
+  if (!Number.isFinite(litAt)) return 0;
+  const elapsed = Math.max(0, now - litAt);
+  if (elapsed >= ttlMs) return 0;
+  return Math.max(0.18, lanternWarmth(litAt, now, fadeMs));
+}
+
+/**
+ * The qualitative glow stage of a Caravan lantern: radiant, warm, then a
+ * lingering soft ember for the rest of the day. It only becomes "unlit" once
+ * the rolling day has fully rested.
+ */
+export function caravanLanternGlowStage(
+  litAt: number,
+  now: number,
+  fadeMs: number = LANTERN_EMBER_FADE_MS,
+  ttlMs: number = LANTERN_ROLLING_TTL_MS,
+): LanternGlowStage {
+  if (!Number.isFinite(litAt)) return "unlit";
+  const elapsed = Math.max(0, now - litAt);
+  if (elapsed >= ttlMs) return "unlit";
+  if (elapsed < fadeMs / 3) return "radiant";
+  if (elapsed < (fadeMs * 2) / 3) return "warm";
+  return "ember";
+}
+
+/** Strict validation for one named Caravan lantern (private circle only). */
+export function isCaravanLantern(value: unknown): value is CaravanLantern {
+  if (!isRecord(value)) return false;
+  return (
+    typeof value.id === "string" &&
+    value.id.length > 0 &&
+    value.id.length <= 128 &&
+    typeof value.userId === "string" &&
+    value.userId.length > 0 &&
+    value.userId.length <= 128 &&
+    typeof value.displayName === "string" &&
+    value.displayName.length > 0 &&
+    [...value.displayName].length <= 20 &&
+    isValidAvatarStyle(value.avatarStyle) &&
+    isIntentionId(value.intentionId) &&
+    typeof value.prayerWindow === "string" &&
+    value.prayerWindow.length > 0 &&
+    value.prayerWindow.length <= 64 &&
+    typeof value.litAt === "number" &&
+    Number.isFinite(value.litAt)
+  );
+}
+
+export function isCaravanLanternList(value: unknown): value is CaravanLantern[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= CARAVAN_MAX_MEMBERS &&
+    value.every(isCaravanLantern)
   );
 }

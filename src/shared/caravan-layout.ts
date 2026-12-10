@@ -200,6 +200,39 @@ export function roadMemberPosition(
   };
 }
 
+/**
+ * One member's active Dua Lantern hangs softly beside their silhouette On the
+ * Road. The anchor is derived from the shared procession lane so a lantern
+ * never floats independently of the companion who lit it.
+ */
+export interface CaravanLanternAnchor {
+  nx: number;
+  ny: number;
+  z: number;
+  scale: number;
+}
+
+/**
+ * A lantern hangs just beside the companion's shoulder, clear of the torso
+ * centre that opens Avatar State. The pointer resolver in the scene still
+ * compares centre distances, so the two tap targets never fight.
+ */
+const ROAD_LANTERN_OFFSET = { dx: 26, dy: -46, z: 0.4, scale: 0.92 } as const;
+
+export function roadLanternPosition(
+  memberIndex: number,
+  memberCount: number,
+  online: boolean,
+): CaravanLanternAnchor {
+  const companion = roadMemberPosition(memberIndex, memberCount, online);
+  return {
+    nx: companion.nx + ROAD_LANTERN_OFFSET.dx,
+    ny: companion.ny + ROAD_LANTERN_OFFSET.dy,
+    z: companion.z + ROAD_LANTERN_OFFSET.z,
+    scale: companion.scale * ROAD_LANTERN_OFFSET.scale,
+  };
+}
+
 /** The leading Howdah rides ahead of the procession, right of centre. */
 export const CARAVAN_HOWDAH_SLOT = { nx: 330, ny: 464, z: 6, scale: 1.02 } as const;
 
@@ -326,9 +359,43 @@ export const CARAVAN_CAMPSITE_FIXTURES = {
   kettle: { nx: 242, ny: 456, z: 7, hitOffsetY: 5.6, radius: 32 },
   /** Foreground Tea & Dates tray, closest to the seated companions. */
   teaTray: { nx: 195, ny: 566, z: 9, hitOffsetY: 2, radius: 32 },
-  /** Right-side Belongings Lantern Rack. */
-  lanternRack: { nx: 336, ny: 404, z: 4, hitOffsetY: 8.5, radius: 34 },
+  /**
+   * Right-side Belongings Lantern Rack. Its Light tap anchor rides the upper
+   * crossbeam above the three hanging shelves, so a full rack never swallows
+   * the fixture: tapping the crossbeam still opens the Light wheel.
+   */
+  lanternRack: { nx: 336, ny: 404, z: 4, hitOffsetY: 10.6, radius: 34 },
 } as const satisfies Record<string, CaravanCampsiteFixture>;
+
+/** At most one active Dua Lantern per member: eight rack hooks. */
+export const CARAVAN_LANTERN_RACK_CAP = 8;
+
+/**
+ * Eight hanging points across the right-side Belongings Lantern Rack. The
+ * slots follow the rack's three shelves so a full Caravan reads as a warm
+ * cluster rather than a single crowded lantern.
+ */
+const CAMPSITE_RACK_LANTERN_POINTS: ReadonlyArray<Omit<CaravanLanternAnchor, "z">> = [
+  { nx: 312, ny: 390, scale: 0.94 }, // bottom shelf, left
+  { nx: 336, ny: 390, scale: 0.94 }, // bottom shelf, centre
+  { nx: 360, ny: 390, scale: 0.94 }, // bottom shelf, right
+  { nx: 312, ny: 372, scale: 0.9 }, // middle shelf, left
+  { nx: 336, ny: 372, scale: 0.9 }, // middle shelf, centre
+  { nx: 360, ny: 372, scale: 0.9 }, // middle shelf, right
+  { nx: 324, ny: 354, scale: 0.86 }, // top shelf, left
+  { nx: 348, ny: 354, scale: 0.86 }, // top shelf, right
+];
+
+export const CARAVAN_CAMPSITE_LANTERN_RACK_SLOTS: readonly CaravanLanternAnchor[] =
+  CAMPSITE_RACK_LANTERN_POINTS.map((slot) => ({ ...slot, z: 5 }));
+
+export function campsiteRackLanternPosition(lanternIndex: number): CaravanLanternAnchor {
+  const safeIndex = Math.max(
+    0,
+    Math.min(CARAVAN_CAMPSITE_LANTERN_RACK_SLOTS.length - 1, Math.floor(lanternIndex)),
+  );
+  return CARAVAN_CAMPSITE_LANTERN_RACK_SLOTS[safeIndex];
+}
 
 /** One cushion seat inside the left tent nook. */
 export interface CaravanCampsiteNookSeat {
