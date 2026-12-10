@@ -40,7 +40,7 @@ export interface AvatarStyle {
  */
 export interface VisitorSnapshot {
   /** Ephemeral, per-connection presence handle. Not a durable user id. */
-  presenceId: string;
+  connectionId: string;
   avatarStyle: AvatarStyle;
   avatarState: AvatarState;
   majlisIndex: number;
@@ -48,9 +48,10 @@ export interface VisitorSnapshot {
   quietMode: boolean;
 }
 
-/** A seat handed out by the Courtyard the visitor should connect to. */
+/** A seat handed out by the Station for the Courtyard the visitor should connect to. */
 export interface CourtyardJoin {
   stationId: string;
   courtyardId: string;
+  capacity: number;
   wsPath: string;
 }
