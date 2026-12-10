@@ -112,6 +112,43 @@ test.describe("Station Lantern Board, Lantern Stand and older-lantern inspect", 
     await expect(board).toBeHidden();
   });
 
+  test("tapping the in-world Lantern Stand on the canvas opens the same board", async ({
+    page,
+  }) => {
+    await openCourtyard(page, "south-asia");
+    const body = page.locator("body");
+
+    await page.getByTestId("hide-ui").click();
+    await expect(page.getByTestId("hud")).toBeHidden();
+
+    await expect
+      .poll(async () => (await body.getAttribute("data-lantern-stand-point")) ?? "", {
+        timeout: 10_000,
+      })
+      .not.toBe("");
+
+    const point = JSON.parse((await body.getAttribute("data-lantern-stand-point"))!) as {
+      x: number;
+      y: number;
+      radius: number;
+    };
+    expect(point.radius).toBeGreaterThan(0);
+
+    // The glint is only a visual affordance; hide it so the tap lands on the
+    // canvas itself and exercises the in-world Lantern Stand hit test.
+    await page.getByTestId("lantern-stand-glint").evaluate((element) => {
+      (element as HTMLElement).style.display = "none";
+    });
+    await page.mouse.click(point.x, point.y);
+
+    const board = page.getByTestId("lantern-board");
+    await expect(board).toBeVisible();
+    await expect(body).toHaveAttribute("data-board-open", "true");
+    await page.getByTestId("lantern-board-close").click();
+    await expect(board).toBeHidden();
+    await expect(body).toHaveAttribute("data-board-open", "false");
+  });
+
   test("a live Ameen Window stacks above the open board without overlap", async ({ page }) => {
     await openCourtyard(page, "central-east-europe");
     const body = page.locator("body");

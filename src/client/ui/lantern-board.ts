@@ -3,6 +3,7 @@ import { COPY, litDuringCopy } from "../../shared/copy";
 import { intentionById } from "../../shared/intentions";
 import { rollLanternBoard } from "../../shared/lanterns";
 import type { StationLantern } from "../../shared/types";
+import { applySayAmeenButtonState } from "./say-ameen-button";
 
 export interface LanternBoardOptions {
   /** Opens the lower-middle intention wheel from inside the board. */
@@ -110,12 +111,6 @@ export function createLanternBoard(
   container.appendChild(backdrop);
   container.appendChild(sheet);
 
-  const applyGivenState = (button: HTMLButtonElement, lanternId: string): void => {
-    const given = options.hasGivenAmeen(lanternId);
-    button.textContent = given ? COPY.intentionHeld : COPY.sayAmeen;
-    button.disabled = given;
-  };
-
   const buildRow = (lantern: StationLantern): HTMLElement => {
     const meta = intentionById(lantern.intentionId);
     const row = document.createElement("div");
@@ -151,13 +146,13 @@ export function createLanternBoard(
     ameen.className = "board-row__ameen";
     ameen.dataset.testid = "lantern-board-ameen";
     ameen.setAttribute("aria-label", `${COPY.sayAmeen} · ${meta.label}`);
-    applyGivenState(ameen, lantern.id);
+    applySayAmeenButtonState(ameen, options.hasGivenAmeen(lantern.id));
 
     const give = (event: Event): void => {
       event.stopPropagation();
       if (options.hasGivenAmeen(lantern.id)) return;
       options.onSayAmeen(lantern);
-      applyGivenState(ameen, lantern.id);
+      applySayAmeenButtonState(ameen, options.hasGivenAmeen(lantern.id));
       row.classList.add("is-rekindled");
       window.setTimeout(() => row.classList.remove("is-rekindled"), 900);
     };
@@ -230,7 +225,7 @@ export function createLanternBoard(
       for (const row of list.querySelectorAll<HTMLElement>("[data-lantern-id]")) {
         if (row.dataset.lanternId !== lanternId) continue;
         const button = row.querySelector<HTMLButtonElement>("[data-testid='lantern-board-ameen']");
-        if (button) applyGivenState(button, lanternId);
+        if (button) applySayAmeenButtonState(button, options.hasGivenAmeen(lanternId));
       }
     },
     destroy() {

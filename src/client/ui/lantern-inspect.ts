@@ -4,6 +4,7 @@ import { intentionById } from "../../shared/intentions";
 import { lanternGlowStage } from "../../shared/lanterns";
 import { LANTERN_EMBER_FADE_MS } from "../../shared/constants";
 import type { StationLantern } from "../../shared/types";
+import { applySayAmeenButtonState } from "./say-ameen-button";
 
 export interface LanternInspectOptions {
   /** The secondary link opens the full Station Lantern Board. */
@@ -105,19 +106,12 @@ export function createLanternInspect(
   ameen.className = "lantern-inspect__ameen";
   ameen.dataset.testid = "lantern-inspect-say-ameen";
 
-  const applyGivenState = (lanternId: string): void => {
-    const given = options.hasGivenAmeen(lanternId);
-    ameen.textContent = given ? COPY.intentionHeld : COPY.sayAmeen;
-    ameen.setAttribute("aria-disabled", String(given));
-    ameen.disabled = given;
-  };
-
   ameen.addEventListener("click", (event) => {
     event.stopPropagation();
     const lantern = current;
     if (!lantern || options.hasGivenAmeen(lantern.id)) return;
     options.onSayAmeen(lantern);
-    applyGivenState(lantern.id);
+    applySayAmeenButtonState(ameen, options.hasGivenAmeen(lantern.id));
     card.classList.add("is-rekindled");
     window.setTimeout(() => card.classList.remove("is-rekindled"), 900);
   });
@@ -146,7 +140,7 @@ export function createLanternInspect(
     windowLabel.textContent = litDuringCopy(lantern.prayerWindow);
     glow.textContent = GLOW_COPY[lanternGlowStage(lantern.litAt, Date.now(), LANTERN_EMBER_FADE_MS)];
     glow.dataset.glowStage = lanternGlowStage(lantern.litAt, Date.now(), LANTERN_EMBER_FADE_MS);
-    applyGivenState(lantern.id);
+    applySayAmeenButtonState(ameen, options.hasGivenAmeen(lantern.id));
     card.dataset.lanternId = lantern.id;
     card.dataset.intentionId = lantern.intentionId;
     card.hidden = false;
@@ -170,7 +164,9 @@ export function createLanternInspect(
       return !card.hidden;
     },
     markGiven(lanternId) {
-      if (current?.id === lanternId) applyGivenState(lanternId);
+      if (current?.id === lanternId) {
+        applySayAmeenButtonState(ameen, options.hasGivenAmeen(lanternId));
+      }
     },
     pulseRekindle(lanternId) {
       if (card.hidden || current?.id !== lanternId) return;

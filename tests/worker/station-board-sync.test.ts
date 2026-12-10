@@ -1,6 +1,6 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 
-import { env, SELF } from "cloudflare:test";
+import { env, runInDurableObject, SELF } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -10,7 +10,7 @@ import {
 import { LANTERN_HOOK_COUNT } from "../../src/shared/lanterns";
 import type { AmeenWindowState, AvatarStyle, LanternOnWall, StationLantern } from "../../src/shared/types";
 import type { ServerMessage, WelcomeMessage } from "../../src/shared/protocol";
-import type { Env } from "../../src/worker/env";
+import type { Clock, Env } from "../../src/worker/env";
 
 const workerEnv = env as unknown as Env;
 const STYLE: AvatarStyle = { headwearId: 2, garmentId: 1, scarfId: 3, paletteId: 4 };
@@ -145,9 +145,9 @@ interface OpenCourtyard {
 }
 
 async function openCourtyard(stationId: string, courtyardId?: string): Promise<OpenCourtyard> {
-  const room = courtyardId ?? `board-courtyard-${crypto.randomUUID()}`;
+  const courtyard = courtyardId ?? `board-courtyard-${crypto.randomUUID()}`;
   const response = await SELF.fetch(
-    `http://example.com/parties/courtyard/${encodeURIComponent(room)}?station=${encodeURIComponent(stationId)}`,
+    `http://example.com/parties/courtyard/${encodeURIComponent(courtyard)}?station=${encodeURIComponent(stationId)}`,
     { headers: { Upgrade: "websocket" } },
   );
   expect(response.status).toBe(101);
@@ -163,9 +163,17 @@ async function openCourtyard(stationId: string, courtyardId?: string): Promise<O
   return {
     socket: socket!,
     messages,
-    courtyardId: room,
+    courtyardId: courtyard,
     close: () => socket!.close(1000, "test finished"),
   };
+}
+
+async function setCourtyardClock(courtyardId: string, now: number): Promise<DurableObjectStub> {
+  const stub = workerEnv.Courtyard.get(workerEnv.Courtyard.idFromName(courtyardId));
+  await runInDurableObject(stub, (instance) => {
+    (instance as unknown as { setClock(clock: Clock): void }).setClock({ now: () => now });
+  });
+  return stub;
 }
 
 async function take(
@@ -197,7 +205,7 @@ describe("CourtyardDO silent cross-Courtyard lantern sync", () => {
     const stationId = uniqueStation("board-sync");
     const origin = await openCourtyard(stationId);
     await nextWelcome(origin);
-    const sibling = await openCourtyard(stationId, "sibling-courtyard-room");
+    const sibling = await openCourtyard(stationId, "sibling-courtyard");
     const siblingWelcome = await nextWelcome(sibling);
     expect(siblingWelcome.lanternBoard).toEqual([]);
 
@@ -244,12 +252,66 @@ describe("CourtyardDO silent cross-Courtyard lantern sync", () => {
     sibling.close();
   });
 
+  it("clears wall hooks older than three hours when a Courtyard connects or refreshes", async () => {
+    const stationId = uniqueStation("board-expire");
+    const start = Date.now();
+    const lit = await light(stationId, { now: start, hookIndex: 3 });
+    expect(lit.ok).toBe(true);
+    const lanternId = lit.lantern!.id;
+
+    const courtyardId = `expire-courtyard-${crypto.randomUUID()}`;
+    const expiredAt = start + LANTERN_EMBER_FADE_MS + 1;
+    // The Station still holds a fresh hook (real clock) while this Courtyard's
+    // own clock has moved past the three-hour wall life.
+    const stub = await setCourtyardClock(courtyardId, expiredAt);
+
+    const courtyard = await openCourtyard(stationId, courtyardId);
+    const welcome = await nextWelcome(courtyard);
+    expect(welcome.lanterns.filter(Boolean)).toHaveLength(0);
+    expect(welcome.lanternBoard.map((row) => row.id)).toContain(lanternId);
+
+    // A silent sibling refresh keeps a fresh hook and drops an expired one.
+    const stale = { ...lit.lantern!, hookIndex: 3 };
+    const fresh: LanternOnWall = {
+      id: `fresh-${crypto.randomUUID()}`,
+      hookIndex: 7,
+      intentionId: "family",
+      avatarStyle: STYLE,
+      prayerWindow: "Iftar Glow",
+      litAt: expiredAt - 1_000,
+    };
+    const hooks = new Array<LanternOnWall | null>(LANTERN_HOOK_COUNT).fill(null);
+    hooks[3] = stale;
+    hooks[7] = fresh;
+
+    const response = await stub.fetch("https://courtyard/sync-lanterns", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ hooks, board: [] }),
+    });
+    expect(response.status).toBe(200);
+
+    const refreshed = await take(
+      courtyard,
+      (message) => message.type === "lanterns" && message.litHookIndex === null,
+      5_000,
+      "pruned lantern sync",
+    );
+    expect(refreshed.type).toBe("lanterns");
+    if (refreshed.type === "lanterns") {
+      expect(refreshed.hooks[3]).toBeNull();
+      expect(refreshed.hooks[7]?.id).toBe(fresh.id);
+    }
+
+    courtyard.close();
+  });
+
   it("carries an older lantern's quiet re-kindling without a new Ameen Window", async () => {
     const stationId = uniqueStation("board-rekindle");
-    const room = `rekindle-room-${crypto.randomUUID()}`;
-    const first = await openCourtyard(stationId, room);
-    const companion = await openCourtyard(stationId, room);
-    const sibling = await openCourtyard(stationId, "rekindle-sibling-room");
+    const courtyardId = `rekindle-courtyard-${crypto.randomUUID()}`;
+    const first = await openCourtyard(stationId, courtyardId);
+    const companion = await openCourtyard(stationId, courtyardId);
+    const sibling = await openCourtyard(stationId, "rekindle-sibling-courtyard");
     await nextWelcome(first);
     await nextWelcome(companion);
     await nextWelcome(sibling);

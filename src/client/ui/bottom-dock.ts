@@ -1,6 +1,7 @@
 import { AVATAR_STATE_META } from "../../shared/avatar";
 import { COPY } from "../../shared/copy";
 import type { AvatarState } from "../../shared/types";
+import type { ModeId } from "./top-hud";
 
 export interface BottomDockOptions {
   state: AvatarState;
@@ -15,6 +16,8 @@ export interface BottomDockOptions {
 
 export interface BottomDock {
   setState(state: AvatarState): void;
+  /** The Board is a Station fixture; Caravan reaches the Kettle instead. */
+  setMode(mode: ModeId): void;
   destroy(): void;
 }
 
@@ -100,10 +103,16 @@ export function createBottomDock(container: HTMLElement, options: BottomDockOpti
     state.button.setAttribute("aria-label", `${COPY.avatarState}: ${meta.label}`);
   }
 
+  function setMode(next: ModeId): void {
+    board.button.hidden = next !== "station";
+  }
+
   setState(options.state);
+  setMode("station");
 
   return {
     setState,
+    setMode,
     destroy() {
       dock.remove();
     },

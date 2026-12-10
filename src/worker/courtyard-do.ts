@@ -14,6 +14,7 @@ import {
   COURTYARD_FULL_CLOSE_CODE,
   COURTYARD_FULL_CLOSE_REASON,
   DEFAULT_STATION_ID,
+  LANTERN_EMBER_FADE_MS,
   MAJLIS_SEATS_PER_CLUSTER,
   PROTOCOL_VERSION,
   TEA_COALESCE_MS,
@@ -145,7 +146,7 @@ export class CourtyardDO extends Server<Env> {
       return jsonResponse({ ok: false, error: "invalid_sync" }, 400);
     }
 
-    this.wallHooks = body.hooks;
+    this.applyWallHooks(body.hooks);
     this.lanternBoard = body.board;
     this.queueLanternBroadcast({
       type: "lanterns",
@@ -193,7 +194,7 @@ export class CourtyardDO extends Server<Env> {
     // before the first frame so a late visitor never sees an empty wall while
     // the Station already glows.
     const stationLanterns = await this.fetchStationLanterns(stationId);
-    this.wallHooks = stationLanterns.hooks;
+    this.applyWallHooks(stationLanterns.hooks);
     this.lanternBoard = stationLanterns.board;
 
     const welcome = {
@@ -283,6 +284,18 @@ export class CourtyardDO extends Server<Env> {
     this.broadcastSnapshot();
   }
 
+  /**
+   * Keep only hooks still inside their three-hour wall life. The Station prunes
+   * on read, but a long-lived Courtyard can hold an older snapshot in memory;
+   * clearing here keeps a stale ember from lingering until the next light.
+   */
+  private applyWallHooks(hooks: (LanternOnWall | null)[]): void {
+    const now = this.clock.now();
+    this.wallHooks = hooks.map((hook) =>
+      hook && now - hook.litAt < LANTERN_EMBER_FADE_MS ? hook : null,
+    );
+  }
+
   private async fetchStationLanterns(
     stationId: string,
   ): Promise<{ hooks: (LanternOnWall | null)[]; board: StationLantern[] }> {
@@ -342,7 +355,7 @@ export class CourtyardDO extends Server<Env> {
       }
 
       if (!isLanternHooks(result.hooks)) return;
-      this.wallHooks = result.hooks;
+      this.applyWallHooks(result.hooks);
       this.lanternBoard = isStationLanternList(result.board) ? result.board : this.lanternBoard;
       const lantern = isLanternOnWall(result.lantern) ? result.lantern : null;
       const litHookIndex = lantern ? lantern.hookIndex : null;

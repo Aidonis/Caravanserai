@@ -907,6 +907,16 @@ export function createCourtyardScene(
     );
   };
 
+  /** Reset one cage to the dark wrought-iron look of an unlit hook. */
+  const settleLanternUnlit = (node: LanternNode): void => {
+    node.tint.setHex(0xffc478);
+    node.glassMaterial.color.setHex(0x1c1713);
+    node.glassMaterial.emissive.setHex(0x24170e);
+    node.glassMaterial.emissiveIntensity = 0.18;
+    node.glowMaterial.color.setHex(0xffc478);
+    node.glowMaterial.opacity = 0;
+  };
+
   const applyLanterns = (
     hooks: (LanternOnWall | null)[],
     litHookIndex: number | null = null,
@@ -930,12 +940,7 @@ export function createCourtyardScene(
           spawnEmberArc(index, sourcePoint);
         }
       } else {
-        node.tint.setHex(0xffc478);
-        node.glassMaterial.color.setHex(0x1c1713);
-        node.glassMaterial.emissive.setHex(0x24170e);
-        node.glassMaterial.emissiveIntensity = 0.18;
-        node.glowMaterial.color.setHex(0xffc478);
-        node.glowMaterial.opacity = 0;
+        settleLanternUnlit(node);
       }
     }
   };
@@ -1063,6 +1068,14 @@ export function createCourtyardScene(
     for (const node of lanternNodes) {
       stepLanternPendulum(node.pendulum, dt, elapsed);
       node.pivot.rotation.z = node.pendulum.angle;
+
+      // A lantern's three-hour wall life ends quietly: the hook clears, the
+      // cage returns to dark wrought iron and updateLanternTargets() reports
+      // it unlit for taps and glints without waiting for a server sync.
+      if (node.lit && wallNow - node.lit.litAt >= LANTERN_EMBER_FADE_MS) {
+        node.lit = null;
+        settleLanternUnlit(node);
+      }
 
       const warmth = node.lit
         ? lanternWarmth(node.lit.litAt, wallNow, LANTERN_EMBER_FADE_MS)

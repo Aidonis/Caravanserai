@@ -273,9 +273,10 @@ function applyLanternSync(
   }
 }
 
-/** The wall hook index of a lantern, or -1 when it already rests off the wall. */
-function hookIndexForLantern(lanternId: string): number {
-  return lanternHooks.findIndex((lantern) => lantern?.id === lanternId);
+/** The wall hook index of a lantern, or null when it already rests off the wall. */
+function hookIndexForLantern(lanternId: string): number | null {
+  const index = lanternHooks.findIndex((lantern) => lantern?.id === lanternId);
+  return index >= 0 ? index : null;
 }
 
 /**
@@ -305,6 +306,9 @@ function applyRemoteRekindle(lanternId: string): void {
 }
 
 function openLanternBoard(): void {
+  // The Station Lantern Board is a Station fixture only; the Caravan uses the
+  // Kettle in its own flow and must never surface the Station board.
+  if (mode !== "station") return;
   boardUi?.open();
 }
 
@@ -707,6 +711,13 @@ const stationScene = createCourtyardScene(canvas, {
   },
   onLanternStandTarget(target) {
     lastLanternStandTarget = target;
+    document.body.dataset.lanternStandPoint = target
+      ? JSON.stringify({
+          x: Math.round(target.x * 10) / 10,
+          y: Math.round(target.y * 10) / 10,
+          radius: Math.round(target.radius * 10) / 10,
+        })
+      : "";
     updateGlint();
   },
 });
@@ -853,6 +864,12 @@ function applyModeChrome(next: ModeId): void {
   mode = next;
   document.body.dataset.mode = next;
   document.body.dataset.caravanScene = next === "caravan" ? "on_the_road" : "none";
+  dock.setMode(next);
+  // Caravan never carries the Station Lantern Board or its inspect card.
+  if (next === "caravan") {
+    boardUi?.close();
+    inspectUi?.close();
+  }
   hud?.setMode(next);
   if (next === "caravan" && caravan) {
     hud?.setPlace(caravan.name, COPY.caravanMode);
@@ -1195,6 +1212,7 @@ document.body.dataset.sheetOpen = "false";
 document.body.dataset.wheelOpen = "false";
 document.body.dataset.hideUi = String(loadHideUi());
 document.body.dataset.lanternHookPoints = "[]";
+document.body.dataset.lanternStandPoint = "";
 document.body.dataset.litLanterns = "0";
 document.body.dataset.lanternLitEvents = "0";
 document.body.dataset.lastLitHook = "";
@@ -1473,8 +1491,6 @@ function enterStation(): void {
 
 function enterCaravan(next: CaravanSnapshot): void {
   caravan = next;
-  boardUi?.close();
-  inspectUi?.close();
   applyModeChrome("caravan");
   applyStationChrome();
   stationScene.stop();
