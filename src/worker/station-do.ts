@@ -1,6 +1,11 @@
 import { Server } from "partyserver";
 
-import { isValidAvatarStyle } from "../shared/avatar";
+import {
+  AMBIENT_SEEDED_LANTERN_MIN,
+  ambientSeedLanternCountForSeed,
+  hashAmbientSeed,
+} from "../shared/ambient-bots";
+import { generateAvatarStyle, isValidAvatarStyle } from "../shared/avatar";
 import {
   COURTYARD_CAPACITY,
   LANTERN_BOARD_CAP,
@@ -9,7 +14,7 @@ import {
   LANTERN_ROLLING_TTL_MS,
 } from "../shared/constants";
 import { COPY } from "../shared/copy";
-import { isIntentionId } from "../shared/intentions";
+import { INTENTION_IDS, isIntentionId } from "../shared/intentions";
 import {
   LANTERN_HOOK_COUNT,
   emptyLanternHooks,
@@ -160,6 +165,19 @@ export class StationDO extends Server<Env> {
       }
       this.recordOccupancy(body);
       return jsonResponse({ ok: true });
+    }
+
+    if (url.pathname === "/seed-lanterns" && request.method === "POST") {
+      const body = await readJson(request);
+      const courtyardId =
+        isRecord(body) && typeof body.courtyardId === "string" && body.courtyardId.length > 0
+          ? body.courtyardId
+          : undefined;
+      const seed =
+        isRecord(body) && typeof body.seed === "number" && Number.isFinite(body.seed)
+          ? Math.trunc(body.seed)
+          : hashAmbientSeed(`${this.name}:${courtyardId ?? ""}`);
+      return jsonResponse(this.seedAmbientLanterns(requestNow(request), seed, courtyardId));
     }
 
     if (url.pathname === "/lanterns" && request.method === "GET") {
@@ -321,6 +339,69 @@ export class StationDO extends Server<Env> {
   }
 
   /**
+   * BuildGood/local demo warmth: when a Station has fewer than four lanterns,
+   * seed four to six nameless Dua Lanterns across free hooks and the rolling
+   * board. Seeded lanterns carry zero identity and never open an Ameen Window.
+   */
+  private seedAmbientLanterns(
+    now: number,
+    seed: number,
+    courtyardId?: string,
+  ): {
+    ok: boolean;
+    hooks: (LanternOnWall | null)[];
+    board: StationLantern[];
+    seeded: number;
+  } {
+    this.pruneLanterns(now);
+    const hooks = this.readLanternHooks(now);
+    const litCount = hooks.filter(Boolean).length;
+    const target = ambientSeedLanternCountForSeed(seed);
+    const toSeed =
+      litCount >= AMBIENT_SEEDED_LANTERN_MIN
+        ? 0
+        : Math.max(0, target - litCount);
+
+    if (toSeed > 0) {
+      const random = seededRandom(seed);
+      const prayerWindows = ["Fajr", "Duha", "Dhuhr", "Asr", "Maghrib", "Isha"];
+
+      for (let index = 0; index < toSeed; index++) {
+        const hookIndex = selectLanternHook(hooks, undefined, random);
+        // A replacement only happens if every hook is somehow already lit; the
+        // older lantern then stays on the day board with hook_index -1.
+        this.sql`UPDATE dua_lanterns SET hook_index = -1 WHERE hook_index = ${hookIndex}`;
+
+        const lantern: LanternOnWall = {
+          id: `lantern-${crypto.randomUUID()}`,
+          hookIndex,
+          intentionId: INTENTION_IDS[(seed + index) % INTENTION_IDS.length]!,
+          avatarStyle: generateAvatarStyle(random),
+          prayerWindow: prayerWindows[(seed + index) % prayerWindows.length]!,
+          litAt: now + index,
+        };
+        hooks[hookIndex] = lantern;
+
+        this.sql`INSERT INTO dua_lanterns
+          (id, hook_index, intention_id, avatar_style_json, prayer_window, lit_at)
+          VALUES (
+            ${lantern.id},
+            ${lantern.hookIndex},
+            ${lantern.intentionId},
+            ${JSON.stringify(lantern.avatarStyle)},
+            ${lantern.prayerWindow},
+            ${lantern.litAt}
+          )`;
+      }
+    }
+
+    const nextHooks = this.readLanternHooks(now);
+    const board = this.readLanternBoard(now);
+    if (toSeed > 0) this.syncSiblingCourtyards(nextHooks, board, courtyardId);
+    return { ok: true, hooks: nextHooks, board, seeded: toSeed };
+  }
+
+  /**
    * Keep every other active Courtyard of this Station silently in step. The
    * call is fire-and-forget and never awaited: a Courtyard that is mid-light
    * never blocks this response, and siblings never inherit an Ameen Window.
@@ -420,6 +501,15 @@ export class StationDO extends Server<Env> {
     }
     return board;
   }
+}
+
+/** Deterministic LCG so a seeded wall looks the same on every warm read. */
+function seededRandom(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 0x1_0000_0000;
+  };
 }
 
 function parseAvatarStyle(raw: string): AvatarStyle | null {

@@ -80,6 +80,8 @@ export interface CourtyardJoin {
   courtyardId: string;
   capacity: number;
   wsPath: string;
+  /** Whether this session resolved AMBIENT_BOTS on (false for ?bots=0). */
+  ambientBots: boolean;
 }
 
 /**

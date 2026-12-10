@@ -52,7 +52,7 @@ test.describe("Atmosphere Preview, Hijri lunar lighting & GLSL3 sky", () => {
     const { consoleErrors, pageErrors } = watchErrors(page);
     await stubAladhan(page);
     await page.clock.install({ time: FIXED_NOW });
-    await page.goto("/");
+    await page.goto("/?bots=0");
 
     const body = page.locator("body");
     await expect(body).toHaveAttribute("data-courtyard-state", "connected", { timeout: 20_000 });
@@ -130,7 +130,7 @@ test.describe("Atmosphere Preview, Hijri lunar lighting & GLSL3 sky", () => {
     const { consoleErrors, pageErrors } = watchErrors(page);
     await stubAladhan(page);
     await page.clock.install({ time: FIXED_NOW });
-    await page.goto("/");
+    await page.goto("/?bots=0");
 
     const body = page.locator("body");
     await expect(body).toHaveAttribute("data-courtyard-state", "connected", { timeout: 20_000 });

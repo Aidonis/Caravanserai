@@ -79,7 +79,7 @@ test.describe("Caravan creation, invite links & the Caravan | Station switcher",
     const pageErrors: string[] = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
 
-    await page.goto("/");
+    await page.goto("/?bots=0");
     await expect(page.locator("body")).toHaveAttribute("data-courtyard-state", "connected", {
       timeout: 20_000,
     });
@@ -116,7 +116,7 @@ test.describe("Caravan creation, invite links & the Caravan | Station switcher",
     const pageErrors: string[] = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
 
-    await page.goto("/");
+    await page.goto("/?bots=0");
     await expect(page.locator("body")).toHaveAttribute("data-courtyard-state", "connected", {
       timeout: 20_000,
     });
@@ -128,7 +128,7 @@ test.describe("Caravan creation, invite links & the Caravan | Station switcher",
     const guestErrors: string[] = [];
     guestPage.on("pageerror", (error) => guestErrors.push(error.message));
     try {
-      await guestPage.goto(`${BASE_URL}/join/${code}`);
+      await guestPage.goto(`${BASE_URL}/join/${code}?bots=0`);
 
       const preview = guestPage.getByTestId("caravan-sheet");
       await expect(preview).toBeVisible();
@@ -185,7 +185,7 @@ test.describe("Caravan creation, invite links & the Caravan | Station switcher",
       await companion.dispose();
     }
 
-    await page.goto(`/join/${caravan.inviteCode}`);
+    await page.goto(`/join/${caravan.inviteCode}?bots=0`);
     const sheet = page.getByTestId("caravan-sheet");
     await expect(sheet).toBeVisible();
     await expect(page.getByTestId("caravan-preview-status")).toHaveText("This Caravan is full");
@@ -201,7 +201,7 @@ test.describe("Caravan creation, invite links & the Caravan | Station switcher",
     await expect(page.locator("body")).toHaveAttribute("data-mode", "station");
     await expect(page).toHaveURL(`${BASE_URL}/`);
 
-    await page.goto(`/join/${caravan.caravanId}.expired-token`);
+    await page.goto(`/join/${caravan.caravanId}.expired-token?bots=0`);
     await expect(page.getByTestId("caravan-preview-status")).toHaveText("This invite link has expired");
     await expect(page.getByTestId("caravan-enter-station")).toBeVisible();
     await expect(page.getByTestId("caravan-start-own")).toBeVisible();
@@ -215,7 +215,7 @@ test.describe("Caravan creation, invite links & the Caravan | Station switcher",
     const pageErrors: string[] = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
 
-    await page.goto("/");
+    await page.goto("/?bots=0");
     await expect(page.locator("body")).toHaveAttribute("data-courtyard-state", "connected", {
       timeout: 20_000,
     });

@@ -31,5 +31,13 @@
   "vars": {
     "AUTH_EMAIL_MODE": "demo",
     "AMBIENT_BOTS": "true"
+  },
+  "env": {
+    "production": {
+      "vars": {
+        "AUTH_EMAIL_MODE": "demo",
+        "AMBIENT_BOTS": "false"
+      }
+    }
   }
 }

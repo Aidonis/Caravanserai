@@ -34,7 +34,9 @@ interface FakeClock extends Clock {
 
 async function openCourtyard(stationId?: string, room?: string): Promise<OpenCourtyard> {
   const courtyardRoom = room ?? `ameen-${crypto.randomUUID()}`;
-  const query = stationId ? `?station=${encodeURIComponent(stationId)}` : "";
+  const query = stationId
+    ? `?station=${encodeURIComponent(stationId)}&bots=0`
+    : "?bots=0";
   const response = await SELF.fetch(
     `http://example.com/parties/courtyard/${encodeURIComponent(courtyardRoom)}${query}`,
     { headers: { Upgrade: "websocket" } },
