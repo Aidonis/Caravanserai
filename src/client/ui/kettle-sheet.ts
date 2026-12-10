@@ -6,10 +6,19 @@ import {
   type WelcomeKettleState,
 } from "../../shared/kettle";
 
+/** Stable id so the Welcome Kettle pill can point aria-controls at the card. */
+export const KETTLE_SHEET_ID = "kettle-sheet";
+
 export interface KettleSheetOptions {
   /** Send pour_kettle and play the warm steam bloom. */
   onPour?(): void;
   onOpenChange?(open: boolean): void;
+  /**
+   * A visible, connected element to focus when the opener has gone away —
+   * pouring from the pill hides it, so focus lands on the dock Kettle instead
+   * of dropping onto <body>.
+   */
+  fallbackFocus?(): HTMLElement | null;
 }
 
 export interface KettleSheet {
@@ -42,6 +51,7 @@ export function createKettleSheet(
 
   const sheet = document.createElement("section");
   sheet.className = "sheet kettle-sheet";
+  sheet.id = KETTLE_SHEET_ID;
   sheet.dataset.testid = "kettle-sheet";
   sheet.setAttribute("role", "dialog");
   sheet.setAttribute("aria-modal", "true");
@@ -122,7 +132,12 @@ export function createKettleSheet(
     options.onOpenChange?.(false);
     const restore = lastFocused;
     lastFocused = null;
-    if (restore?.isConnected && !restore.hidden) restore.focus({ preventScroll: true });
+    if (restore?.isConnected && !restore.hidden) {
+      restore.focus({ preventScroll: true });
+      return;
+    }
+    const fallback = options.fallbackFocus?.();
+    if (fallback?.isConnected && !fallback.hidden) fallback.focus({ preventScroll: true });
   };
 
   const openSheet = (): void => {

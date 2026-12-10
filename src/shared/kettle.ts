@@ -101,7 +101,11 @@ export function buildWelcomeKettleState(
   return { tier: deriveKettleTier(fresh.length), senders: fresh };
 }
 
-function isWelcomeKettleSender(value: unknown): value is WelcomeKettleSender {
+/**
+ * One sender shape for both directions: the socket guard rejects malformed wire
+ * rows with it, and the storage parser reads well-formed persisted rows with it.
+ */
+function hasSenderShape(value: unknown): value is WelcomeKettleSender {
   if (!isRecord(value)) return false;
   return (
     typeof value.userId === "string" &&
@@ -121,11 +125,23 @@ export function isWelcomeKettleState(value: unknown): value is WelcomeKettleStat
   }
   const userIds = new Set<string>();
   for (const sender of value.senders) {
-    if (!isWelcomeKettleSender(sender)) return false;
+    if (!hasSenderShape(sender)) return false;
     if (userIds.has(sender.userId)) return false;
     userIds.add(sender.userId);
   }
   return value.tier === deriveKettleTier(value.senders.length);
+}
+
+const LEGACY_KETTLE_USER_PREFIX = "legacy:";
+
+/** A synthetic key for rows written before stable userIds existed. */
+function legacyKettleUserId(index: number, displayName: string): string {
+  return `${LEGACY_KETTLE_USER_PREFIX}${index}:${displayName}`;
+}
+
+/** A synthetic legacy key can only ever be matched by Display Name. */
+function isLegacyKettleUserId(userId: string): boolean {
+  return userId.startsWith(LEGACY_KETTLE_USER_PREFIX);
 }
 
 /**
@@ -144,20 +160,29 @@ export function parseStoredKettleSenders(
       const displayName = entry.trim();
       if (!displayName) return;
       parsed.push({
-        userId: `legacy:${index}:${displayName}`,
+        userId: legacyKettleUserId(index, displayName),
         displayName,
         warmedAt: fallbackWarmedAt,
       });
       return;
     }
     if (!isRecord(entry)) return;
+    if (hasSenderShape(entry)) {
+      parsed.push({
+        userId: entry.userId,
+        displayName: entry.displayName.trim(),
+        warmedAt: entry.warmedAt,
+      });
+      return;
+    }
+    // A row that predates stable userIds or warmedAt keeps whichever half it has.
     const displayName =
       typeof entry.displayName === "string" ? entry.displayName.trim() : "";
     if (!displayName) return;
     const userId =
       typeof entry.userId === "string" && entry.userId.length > 0
         ? entry.userId
-        : `legacy:${index}:${displayName}`;
+        : legacyKettleUserId(index, displayName);
     const warmedAt =
       typeof entry.warmedAt === "number" && Number.isFinite(entry.warmedAt)
         ? entry.warmedAt
@@ -190,9 +215,15 @@ export function scrubStoredKettleSenders(
   return senders.filter((sender) => {
     if (typeof sender === "string") return sender !== displayName;
     if (!isRecord(sender)) return false;
-    return typeof sender.userId === "string" && sender.userId.length > 0
-      ? sender.userId !== userId
-      : sender.displayName !== displayName;
+    // Legacy rows carry only a synthetic key, so Display Name stays their key.
+    if (
+      typeof sender.userId === "string" &&
+      sender.userId.length > 0 &&
+      !isLegacyKettleUserId(sender.userId)
+    ) {
+      return sender.userId !== userId;
+    }
+    return sender.displayName !== displayName;
   });
 }
 

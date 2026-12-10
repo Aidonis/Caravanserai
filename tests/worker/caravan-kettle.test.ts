@@ -3,6 +3,7 @@
 import { SELF, env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 
+import { TEA_COALESCE_MS } from "../../src/shared/constants";
 import { WELCOME_KETTLE_TTL_MS } from "../../src/shared/kettle";
 import type { WelcomeKettleState } from "../../src/shared/kettle";
 import type { Clock, Env } from "../../src/worker/env";
@@ -259,6 +260,39 @@ describe("CaravanDO Welcome Kettle", () => {
     );
     await waitFor(aminaSocket, (message) => message.type === "caravan_lanterns");
     expect(await kettleRows(caravan.caravanId)).toEqual(afterTea);
+
+    aminaSocket.close();
+    tariqSocket.close();
+  });
+
+  it("coalesces rapid Pass Tea bursts into a single tea_ripple", async () => {
+    const clock = fakeClock();
+    const worker = createWorker({ clock });
+    const amina = await signIn(worker, "Amina");
+    const tariq = await signIn(worker, "Tariq");
+    const caravan = await createCaravan(worker, amina.cookie, "Coalesced Tea");
+    expect((await joinCaravan(worker, tariq.cookie, caravan.inviteCode)).status).toBe(200);
+    await injectClock(caravan.caravanId, clock);
+
+    const aminaSocket = await openCaravanSocket(caravan.caravanId, amina.cookie);
+    const tariqSocket = await openCaravanSocket(caravan.caravanId, tariq.cookie);
+    await waitFor(aminaSocket, (message) => message.type === "caravan_welcome");
+    await waitFor(tariqSocket, (message) => message.type === "caravan_welcome");
+
+    const ripples = () => tariqSocket.messages.filter((message) => message.type === "tea_ripple");
+    for (let index = 0; index < 5; index++) {
+      aminaSocket.socket.send(JSON.stringify({ type: "pass_tea" }));
+    }
+    await vi.waitFor(() => expect(ripples()).toHaveLength(1));
+
+    // Nothing stays queued behind the coalescing window, however many taps landed.
+    await new Promise((resolve) => setTimeout(resolve, TEA_COALESCE_MS * 2));
+    expect(ripples()).toHaveLength(1);
+
+    // A later gesture outside the window ripples once more.
+    tariqSocket.messages.length = 0;
+    aminaSocket.socket.send(JSON.stringify({ type: "pass_tea" }));
+    await vi.waitFor(() => expect(ripples()).toHaveLength(1));
 
     aminaSocket.close();
     tariqSocket.close();

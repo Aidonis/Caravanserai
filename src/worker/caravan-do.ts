@@ -352,6 +352,9 @@ export class CaravanDO extends Server<Env> {
     this.presence.set(connection.id, { userId: session.userId, quietMode: false });
     this.pruneLanterns(now);
     const prunedKettles = this.pruneKettles(now);
+    // A reconnect can be the only wake-up between something expiring and the
+    // next alarm, so re-arm it right after the prune.
+    this.scheduleNextAlarm();
 
     connection.send(
       JSON.stringify({
@@ -406,7 +409,7 @@ export class CaravanDO extends Server<Env> {
         this.scheduleTeaRipple();
         return;
       case "pour_kettle":
-        this.pourKettle(connection, presence.userId);
+        this.pourKettle(presence.userId);
         return;
       case "light_lantern":
         this.lightLantern(connection, presence.userId, parsed);
@@ -596,16 +599,20 @@ export class CaravanDO extends Server<Env> {
 
   /**
    * Pour this member's own waiting warmth. The row is cleared so a reload finds
-   * the kettle calm again; only the pouring member hears the confirmation.
+   * the kettle calm again; every connection of the pouring member hears the
+   * same confirmation, so an open second tab never keeps a stale warm pill.
    */
-  private pourKettle(connection: Connection, userId: string): void {
+  private pourKettle(userId: string): void {
     this.sql`DELETE FROM welcome_kettle WHERE recipient_user_id = ${userId}`;
-    connection.send(
-      JSON.stringify({ type: "kettle_poured", kettle: idleWelcomeKettleState() }),
-    );
+    const payload = JSON.stringify({
+      type: "kettle_poured",
+      kettle: idleWelcomeKettleState(),
+    });
+    for (const [connectionId, entry] of this.presence) {
+      if (entry.userId !== userId) continue;
+      this.getConnection(connectionId)?.send(payload);
+    }
     this.scheduleNextAlarm();
-    const caravan = this.readCaravan();
-    if (caravan) this.broadcastSnapshot(caravan);
   }
 
   /**

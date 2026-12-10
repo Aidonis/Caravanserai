@@ -3033,7 +3033,7 @@ body.dock-receded .bottom-dock {
 
 .welcome-kettle-pill {
   position: fixed;
-  top: calc(var(--safe-top) + 58px);
+  top: calc(var(--safe-top) + 76px);
   left: 50%;
   z-index: 24;
   display: inline-flex;
@@ -3111,12 +3111,6 @@ body.dock-receded .bottom-dock {
   box-shadow:
     0 10px 30px rgba(0, 0, 0, 0.34),
     0 0 34px rgba(255, 202, 122, 0.32);
-}
-
-body.hud-hidden .welcome-kettle-pill {
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
 }
 
 @media (max-width: 820px) {

@@ -441,7 +441,7 @@ let warmthPulses = 0;
 let lastLocalTeaAt = Number.NEGATIVE_INFINITY;
 
 /** Ignore our own server echo: the tap already rippled optimistically. */
-const TEA_ECHO_GUARD_MS = 600;
+const TEA_ECHO_GUARD_MS = 200;
 
 /**
  * The upper-middle pill is a HUD layer: Hide UI hides it, while the diegetic
@@ -459,7 +459,6 @@ function updateWelcomeKettlePillVisibility(): void {
 function applyWelcomeKettle(next: WelcomeKettleState): void {
   welcomeKettle = next;
   document.body.dataset.kettleTier = next.tier;
-  document.body.dataset.kettleHosts = next.senders.map((sender) => sender.displayName).join("|");
   kettlePill?.render(next);
   kettleSheet?.setKettle(next);
   roadScene?.setKettleTier(next.tier);
@@ -1367,9 +1366,13 @@ kettleSheet = createKettleSheet(sheetRoot, {
   onPour() {
     pourKettle();
   },
-  onOpenChange() {
+  onOpenChange(open) {
+    kettlePill?.setExpanded(open);
     syncAmeenLayout();
     updateGlint();
+  },
+  fallbackFocus() {
+    return dock.kettleButton();
   },
 });
 
@@ -1536,7 +1539,6 @@ document.body.dataset.inspectLanternId = "";
 document.body.dataset.rekindledEvents = "0";
 document.body.dataset.rekindledLanternId = "";
 document.body.dataset.kettleTier = "idle";
-document.body.dataset.kettleHosts = "";
 document.body.dataset.kettleBlooms = "0";
 document.body.dataset.caravanLanternCount = "0";
 document.body.dataset.caravanLanternIds = "";

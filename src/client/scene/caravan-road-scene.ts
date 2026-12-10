@@ -596,6 +596,27 @@ export function createCaravanRoadScene(
   }
   scene.add(travelKettle);
 
+  /**
+   * Release the travel kettle's own geometry and materials on teardown. The
+   * glow map itself is shared with the hearth, so only the material wrappers
+   * are disposed here.
+   */
+  const travelKettleDispose = (): void => {
+    const materials = new Set<THREE.Material>();
+    travelKettle.traverse((object) => {
+      if (object instanceof THREE.Mesh) object.geometry.dispose();
+      if (object instanceof THREE.Mesh || object instanceof THREE.Sprite) {
+        const material = object.material;
+        if (Array.isArray(material)) {
+          for (const entry of material) materials.add(entry);
+        } else {
+          materials.add(material);
+        }
+      }
+    });
+    for (const material of materials) material.dispose();
+  };
+
   // ---------- Campsite hearth staging (hidden On the Road) ----------
   const campsite: CampsiteStaging = createCampsiteStaging(glowTexture);
   for (const group of campsite.groups) scene.add(group);
@@ -1611,6 +1632,9 @@ export function createCaravanRoadScene(
         ridge.texture.dispose();
       }
       ridgeLayers.length = 0;
+      scene.remove(travelKettle);
+      travelKettleDispose();
+      travelSteam.length = 0;
       for (const group of campsite.groups) scene.remove(group);
       campsite.dispose();
       scene.remove(warmth);

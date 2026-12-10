@@ -1,5 +1,6 @@
 import { COPY } from "../../shared/copy";
 import { kettleTierCopy, type WelcomeKettleState } from "../../shared/kettle";
+import { KETTLE_SHEET_ID } from "./kettle-sheet";
 
 export interface WelcomeKettlePillOptions {
   onOpen(): void;
@@ -8,7 +9,8 @@ export interface WelcomeKettlePillOptions {
 export interface WelcomeKettlePill {
   render(state: WelcomeKettleState): void;
   setVisible(visible: boolean): void;
-  isVisible(): boolean;
+  /** Reflect the Pour Card's open state for assistive technology. */
+  setExpanded(expanded: boolean): void;
   destroy(): void;
 }
 
@@ -31,6 +33,8 @@ export function createWelcomeKettlePill(
   button.dataset.tier = "idle";
   button.hidden = true;
   button.setAttribute("aria-haspopup", "dialog");
+  button.setAttribute("aria-controls", KETTLE_SHEET_ID);
+  button.setAttribute("aria-expanded", "false");
   button.setAttribute("aria-label", COPY.kettleTitle);
 
   const glyph = document.createElement("span");
@@ -57,8 +61,8 @@ export function createWelcomeKettlePill(
     setVisible(visible) {
       button.hidden = !visible;
     },
-    isVisible() {
-      return !button.hidden;
+    setExpanded(expanded) {
+      button.setAttribute("aria-expanded", expanded ? "true" : "false");
     },
     destroy() {
       button.remove();

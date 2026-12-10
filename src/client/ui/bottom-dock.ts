@@ -20,6 +20,8 @@ export interface BottomDock {
   setState(state: AvatarState): void;
   /** The Board is a Station fixture; Caravan reaches the Kettle instead. */
   setMode(mode: ModeId): void;
+  /** The Caravan Kettle action, for a visible focus fallback after a pour. */
+  kettleButton(): HTMLButtonElement;
   destroy(): void;
 }
 
@@ -127,6 +129,9 @@ export function createBottomDock(container: HTMLElement, options: BottomDockOpti
   return {
     setState,
     setMode,
+    kettleButton() {
+      return kettle.button;
+    },
     destroy() {
       dock.remove();
     },

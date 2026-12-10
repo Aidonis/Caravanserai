@@ -12,6 +12,7 @@ import {
   kettleTierCopy,
   parseStoredKettleSenders,
   pruneKettleSenders,
+  scrubStoredKettleSenders,
   warmHostsCopy,
   type WelcomeKettleSender,
 } from "../../src/shared/kettle";
@@ -159,5 +160,22 @@ describe("Welcome Kettle domain", () => {
       { userId: "legacy:1:Tariq", displayName: "Tariq", warmedAt: NOW - HOUR },
     ]);
     expect(parseStoredKettleSenders("not an array", NOW)).toEqual([]);
+  });
+
+  it("scrubs a legacy synthetic sender by Display Name", () => {
+    const stored = parseStoredKettleSenders(["Amina", "Tariq"], NOW - HOUR);
+    expect(scrubStoredKettleSenders(stored, "tariq-user-id", "Tariq")).toEqual([
+      { userId: "legacy:0:Amina", displayName: "Amina", warmedAt: NOW - HOUR },
+    ]);
+    // A legacy key never stands in for a stable userId: other names stay warm.
+    expect(scrubStoredKettleSenders(stored, "tariq-user-id", "Yusuf")).toEqual(stored);
+    // New rows still scrub on their stable userId, not their Display Name.
+    expect(
+      scrubStoredKettleSenders(
+        [sender("tariq-user-id", "Tariq")],
+        "tariq-user-id",
+        "Someone Else",
+      ),
+    ).toEqual([]);
   });
 });
