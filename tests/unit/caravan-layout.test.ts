@@ -1,21 +1,33 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  CAMPSITE_PLATE,
   CARAVAN_BIOME_LIST,
   CARAVAN_BIOMES,
+  CARAVAN_CAMPSITE_FIXTURES,
+  CARAVAN_CAMPSITE_MEMBER_SLOTS,
+  CARAVAN_CAMPSITE_TENT_NOOK,
   CARAVAN_HOWDAH_RESTING_SLOT,
   CARAVAN_HOWDAH_SLOT,
+  CARAVAN_HUD_SAFE_BOTTOM,
   CARAVAN_ROAD_FIXTURES,
   CARAVAN_ROAD_MEMBER_SLOTS,
+  CARAVAN_SCENE_MODES,
+  CARAVAN_STAGE,
   CARAVAN_TARGET_HORIZON,
+  campsiteMemberPosition,
+  campsiteNookPosition,
+  campsitePlateFrame,
   isBiomeId,
+  isSceneMode,
+  plateFrameFor,
   roadMemberPosition,
   roadPlateFrame,
   roadProcessionSlots,
 } from "../../src/shared/caravan-layout";
 
-const HORIZON_STAGE_Y = 693 * CARAVAN_TARGET_HORIZON;
-const HUD_SAFE_STAGE_BOTTOM = 596;
+const HORIZON_STAGE_Y = CARAVAN_STAGE.height * CARAVAN_TARGET_HORIZON;
+const HUD_SAFE_STAGE_BOTTOM = CARAVAN_HUD_SAFE_BOTTOM;
 
 describe("Caravan local biomes", () => {
   it("exposes Golden Erg Dunes and Moonlit Wadi & Palms as local-only scenery", () => {
@@ -56,7 +68,7 @@ describe("Caravan On the Road procession", () => {
       for (let index = 0; index < slots.length; index++) {
         const slot = slots[index];
         expect(slot.nx).toBeGreaterThan(0);
-        expect(slot.nx).toBeLessThan(390);
+        expect(slot.nx).toBeLessThan(CARAVAN_STAGE.width);
         if (index > 0) expect(slot.nx).toBeGreaterThan(slots[index - 1].nx);
 
         for (const lane of [slot.foreground, slot.midground]) {
@@ -111,5 +123,156 @@ describe("Caravan On the Road procession", () => {
     expect(CARAVAN_ROAD_FIXTURES.teaSatchel.ny).toBeLessThan(HUD_SAFE_STAGE_BOTTOM);
     expect(CARAVAN_ROAD_FIXTURES.lantern.ny).toBeGreaterThan(HORIZON_STAGE_Y);
     expect(CARAVAN_ROAD_FIXTURES.lantern.ny).toBeLessThan(HUD_SAFE_STAGE_BOTTOM);
+
+    // The brass travel kettle keeps the Welcome Kettle reachable On the Road.
+    expect(CARAVAN_ROAD_FIXTURES.kettle.ny).toBeGreaterThan(HORIZON_STAGE_Y);
+    expect(CARAVAN_ROAD_FIXTURES.kettle.ny).toBeLessThan(HUD_SAFE_STAGE_BOTTOM);
+    expect(CARAVAN_ROAD_FIXTURES.kettle.ny).toBeLessThan(CARAVAN_ROAD_FIXTURES.teaSatchel.ny);
+    for (const fixture of Object.values(CARAVAN_ROAD_FIXTURES)) {
+      expect(fixture.radius).toBeGreaterThanOrEqual(24);
+      expect(fixture.hitOffsetY).toBeGreaterThan(0);
+    }
   });
 });
+
+describe("Caravan scene mode", () => {
+  it("offers exactly the two local ambience choices, On the Road and Campsite", () => {
+    expect(CARAVAN_SCENE_MODES.map((mode) => mode.id)).toEqual(["on_the_road", "campsite"]);
+    expect(CARAVAN_SCENE_MODES.map((mode) => mode.label)).toEqual(["On the Road", "Campsite"]);
+
+    expect(isSceneMode("on_the_road")).toBe(true);
+    expect(isSceneMode("campsite")).toBe(true);
+    expect(isSceneMode("station")).toBe(false);
+    expect(isSceneMode(null)).toBe(false);
+  });
+});
+
+describe("Caravan Campsite", () => {
+  it("frames the painted clearing with the horizon at 30% and a hearth-sized skyline", () => {
+    expect(CAMPSITE_PLATE.plate).toBe("/plates/caravan-campsite.jpg");
+    expect(CAMPSITE_PLATE.plateHorizon).toBeGreaterThan(CARAVAN_TARGET_HORIZON);
+    expect(CAMPSITE_PLATE.plateHorizon).toBeLessThan(0.7);
+    expect(CAMPSITE_PLATE.skyline.length).toBeGreaterThanOrEqual(8);
+
+    const frame = campsitePlateFrame();
+    expect(frame.cutY).toBeCloseTo(1 - CARAVAN_TARGET_HORIZON, 5);
+    const screenHorizon = 1 - frame.scale * (1 - CAMPSITE_PLATE.plateHorizon);
+    expect(screenHorizon).toBeCloseTo(CARAVAN_TARGET_HORIZON, 5);
+    // Both scenes frame their plate through the one shared projection path.
+    expect(campsitePlateFrame()).toEqual(plateFrameFor(CAMPSITE_PLATE.plateHorizon));
+    expect(roadPlateFrame("dunes")).toEqual(plateFrameFor(CARAVAN_BIOMES.dunes.plateHorizon));
+  });
+
+  it("hand-authors eight slots seated around the central campfire", () => {
+    expect(CARAVAN_CAMPSITE_MEMBER_SLOTS).toHaveLength(8);
+    const fire = CARAVAN_CAMPSITE_FIXTURES.campfire;
+
+    CARAVAN_CAMPSITE_MEMBER_SLOTS.forEach((slot, index) => {
+      expect(slot.index).toBe(index);
+      expect(slot.nx).toBeGreaterThan(0);
+      expect(slot.nx).toBeLessThan(CARAVAN_STAGE.width);
+      expect(slot.ny).toBeGreaterThan(HORIZON_STAGE_Y);
+      expect(slot.ny).toBeLessThan(HUD_SAFE_STAGE_BOTTOM);
+      expect(slot.scale).toBeGreaterThan(0);
+
+      // Every companion gathers within a warm hearth radius instead of
+      // drifting to the edges of the clearing.
+      expect(Math.hypot(slot.nx - fire.nx, slot.ny - fire.ny)).toBeLessThan(180);
+    });
+
+    expect(new Set(CARAVAN_CAMPSITE_MEMBER_SLOTS.map((slot) => `${slot.nx}:${slot.ny}`)).size).toBe(8);
+    expect(campsiteMemberPosition(0)).toEqual(CARAVAN_CAMPSITE_MEMBER_SLOTS[0]);
+    expect(campsiteMemberPosition(7)).toEqual(CARAVAN_CAMPSITE_MEMBER_SLOTS[7]);
+    expect(campsiteMemberPosition(4)).toEqual(CARAVAN_CAMPSITE_MEMBER_SLOTS[4]);
+    expect(campsiteMemberPosition(99)).toEqual(CARAVAN_CAMPSITE_MEMBER_SLOTS[7]);
+    expect(campsiteMemberPosition(-3)).toEqual(CARAVAN_CAMPSITE_MEMBER_SLOTS[0]);
+  });
+
+  it("keeps the hearth's flame column clear of every standing silhouette", () => {
+    const fire = CARAVAN_CAMPSITE_FIXTURES.campfire;
+
+    for (const slot of CARAVAN_CAMPSITE_MEMBER_SLOTS) {
+      // Back-row seats read behind the flames (lower z); only the seats that
+      // draw in front of the hearth must stay beside it. Otherwise a solo
+      // Caravan stands on top of the fire and hides the signature fixture.
+      if (slot.z < fire.z) continue;
+      expect(Math.abs(slot.nx - fire.nx)).toBeGreaterThan(50);
+    }
+
+    // The Tea & Dates tray is the true foreground layer, below every seat.
+    expect(CARAVAN_CAMPSITE_FIXTURES.teaTray.ny).toBeGreaterThan(
+      Math.max(...CARAVAN_CAMPSITE_MEMBER_SLOTS.map((slot) => slot.ny)),
+    );
+    expect(CARAVAN_CAMPSITE_FIXTURES.teaTray.z).toBeGreaterThan(CARAVAN_CAMPSITE_TENT_NOOK.z);
+  });
+
+  it("seats multiple Resting silhouettes side by side in the tent nook", () => {
+    // A solo Resting member keeps the hand-authored nook anchor exactly.
+    expect(campsiteNookPosition(0, 1)).toEqual({
+      nx: CARAVAN_CAMPSITE_TENT_NOOK.nx,
+      ny: CARAVAN_CAMPSITE_TENT_NOOK.ny,
+      z: CARAVAN_CAMPSITE_TENT_NOOK.z,
+      scale: CARAVAN_CAMPSITE_TENT_NOOK.scale,
+    });
+
+    for (let count = 2; count <= 8; count++) {
+      const seats = Array.from({ length: count }, (_, index) => campsiteNookPosition(index, count));
+      const keys = seats.map((seat) => `${seat.nx}:${seat.ny}`);
+      expect(new Set(keys).size).toBe(count);
+
+      for (const seat of seats) {
+        expect(seat.nx).toBeGreaterThan(0);
+        expect(seat.nx).toBeLessThan(120);
+        expect(seat.ny).toBeGreaterThan(HORIZON_STAGE_Y);
+        expect(seat.ny).toBeLessThan(HUD_SAFE_STAGE_BOTTOM);
+        expect(seat.z).toBe(CARAVAN_CAMPSITE_TENT_NOOK.z);
+        expect(seat.scale).toBe(CARAVAN_CAMPSITE_TENT_NOOK.scale);
+      }
+
+      // Side by side: every seat sits on its own cushion column.
+      const xs = seats.map((seat) => seat.nx).sort((a, b) => a - b);
+      for (let index = 1; index < xs.length; index++) {
+        expect(xs[index] - xs[index - 1]).toBeGreaterThan(6);
+      }
+    }
+  });
+
+  it("keeps a left tent nook for Resting silhouettes below the horizon", () => {
+    expect(CARAVAN_CAMPSITE_TENT_NOOK.nx).toBeGreaterThan(0);
+    expect(CARAVAN_CAMPSITE_TENT_NOOK.nx).toBeLessThan(120);
+    expect(CARAVAN_CAMPSITE_TENT_NOOK.ny).toBeGreaterThan(HORIZON_STAGE_Y);
+    expect(CARAVAN_CAMPSITE_TENT_NOOK.ny).toBeLessThan(HUD_SAFE_STAGE_BOTTOM);
+    expect(CARAVAN_CAMPSITE_TENT_NOOK.scale).toBeLessThan(CARAVAN_CAMPSITE_MEMBER_SLOTS[0].scale);
+    expect(CARAVAN_CAMPSITE_TENT_NOOK.resting).toBe(true);
+  });
+
+  it("anchors the hearth, kettle tripod, tea tray, rack and tent inside the clearing", () => {
+    const fire = CARAVAN_CAMPSITE_FIXTURES.campfire;
+    const kettle = CARAVAN_CAMPSITE_FIXTURES.kettle;
+    const tray = CARAVAN_CAMPSITE_FIXTURES.teaTray;
+    const rack = CARAVAN_CAMPSITE_FIXTURES.lanternRack;
+
+    // Hearth-centred: the fire sits on the stage midline and the Welcome Kettle
+    // tripod stands within a step of it.
+    expect(Math.abs(fire.nx - 195)).toBeLessThanOrEqual(10);
+    expect(fire.ny).toBeGreaterThan(HORIZON_STAGE_Y);
+    expect(kettle.nx).toBeGreaterThan(fire.nx);
+    expect(Math.hypot(kettle.nx - fire.nx, kettle.ny - fire.ny)).toBeLessThan(60);
+
+    // Foreground tea tray and a right-side belongings rack.
+    expect(tray.ny).toBeGreaterThan(fire.ny);
+    expect(rack.nx).toBeGreaterThan(300);
+    expect(rack.ny).toBeGreaterThan(HORIZON_STAGE_Y);
+
+    for (const fixture of [fire, kettle, tray, rack]) {
+      expect(fixture.ny).toBeGreaterThan(HORIZON_STAGE_Y);
+      expect(fixture.ny).toBeLessThan(HUD_SAFE_STAGE_BOTTOM);
+      expect(fixture.radius).toBeGreaterThanOrEqual(24);
+      expect(fixture.z).toBeGreaterThan(0);
+    }
+
+    // The tent nook lives at the far left, mirroring the right-side rack.
+    expect(CARAVAN_CAMPSITE_TENT_NOOK.nx).toBeLessThan(tray.nx);
+  });
+});
+

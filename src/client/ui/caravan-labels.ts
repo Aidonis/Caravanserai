@@ -1,4 +1,5 @@
 import { AVATAR_STATE_META } from "../../shared/avatar";
+import type { CaravanSceneLane } from "../../shared/caravan-layout";
 import type { AvatarState } from "../../shared/types";
 
 export interface CaravanLabelTarget {
@@ -8,7 +9,7 @@ export interface CaravanLabelTarget {
   online: boolean;
   resting: boolean;
   isSelf: boolean;
-  lane: "foreground" | "midground" | "howdah";
+  lane: CaravanSceneLane;
   x: number;
   y: number;
   /** Screen-space foot line for the below-avatar pill. */

@@ -1,6 +1,6 @@
 import { createAmeenGivenLedger, type AmeenGivenLedger } from "../../shared/ameen";
 import { generateAvatarStyle, isValidAvatarStyle } from "../../shared/avatar";
-import { isBiomeId, type BiomeId } from "../../shared/caravan-layout";
+import { isBiomeId, isSceneMode, type BiomeId, type SceneMode } from "../../shared/caravan-layout";
 import { AMEEN_GIVEN_STORAGE_KEY, AVATAR_STATE_IDS } from "../../shared/constants";
 import { PRAYER_ORDER, type HorizonPillMode, type PrayerTimes } from "../../shared/prayer-clock";
 import { isStationId, type StationId } from "../../shared/stations";
@@ -18,6 +18,7 @@ export const STORAGE_KEYS = {
   horizonPillWithinMinutes: `${STORAGE_PREFIX}horizonPillWithinMinutes`,
   wheelLayout: `${STORAGE_PREFIX}wheelLayout`,
   biomeId: `${STORAGE_PREFIX}biomeId`,
+  sceneMode: `${STORAGE_PREFIX}sceneMode`,
   showCaravanNames: `${STORAGE_PREFIX}showCaravanNames`,
   ameenGiven: AMEEN_GIVEN_STORAGE_KEY,
   prayerDayPrefix: `${STORAGE_PREFIX}prayerDay:`,
@@ -193,6 +194,20 @@ export function loadBiomeId(): BiomeId {
 
 export function saveBiomeId(biomeId: BiomeId): void {
   writeJson(STORAGE_KEYS.biomeId, isBiomeId(biomeId) ? biomeId : "dunes");
+}
+
+/**
+ * The local ambience choice. It is deliberately stored as a plain string and
+ * never sent to CaravanDO: one member resting at the Campsite must not change
+ * what anyone else sees.
+ */
+export function loadSceneMode(): SceneMode {
+  const stored: unknown = readJson<unknown>(STORAGE_KEYS.sceneMode, "on_the_road");
+  return isSceneMode(stored) ? stored : "on_the_road";
+}
+
+export function saveSceneMode(sceneMode: SceneMode): void {
+  writeJson(STORAGE_KEYS.sceneMode, isSceneMode(sceneMode) ? sceneMode : "on_the_road");
 }
 
 /** Below-avatar display names default ON in Caravan. */

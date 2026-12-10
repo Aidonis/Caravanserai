@@ -12,6 +12,8 @@ export interface BottomDockOptions {
   onLight?(): void;
   /** Opens the compact Station Lantern Board (also the diegetic Lantern Stand). */
   onBoard?(): void;
+  /** Opens the calm Welcome Kettle preview (full hospitality arrives in #39). */
+  onKettle?(): void;
 }
 
 export interface BottomDock {
@@ -30,6 +32,8 @@ interface DockButtonParts {
 const LANTERN_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6"/><path d="M10 3v2h4V3"/><path d="M8 8l2-3h4l2 3"/><path d="M6 9h12l-1.2 9H7.2L6 9Z"/><path d="M12 11v5"/></svg>`;
 
 const BOARD_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4.5h14v15H5z"/><path d="M8 8.5h8"/><path d="M8 12h8"/><path d="M8 15.5h5"/></svg>`;
+
+const KETTLE_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.2 9.5h10.2l-1 8.2a2 2 0 0 1-2 1.8h-4.2a2 2 0 0 1-2-1.8l-1-8.2Z"/><path d="M5.2 9.5h12.2"/><path d="M13.5 9.5l3.2-4.2"/><path d="M8 6.2c.6-.8.6-1.4 0-2.2"/><path d="M11.2 6.2c.6-.8.6-1.4 0-2.2"/></svg>`;
 
 function createDockButton(testId: string, eyebrowCopy: string, glyphContent: string): DockButtonParts {
   const button = document.createElement("button");
@@ -90,10 +94,17 @@ export function createBottomDock(container: HTMLElement, options: BottomDockOpti
   board.button.setAttribute("aria-label", COPY.boardTitle);
   board.button.addEventListener("click", () => options.onBoard?.());
 
+  const kettle = createDockButton("dock-kettle", COPY.kettleTitle, KETTLE_ICON);
+  kettle.label.textContent = COPY.kettle;
+  kettle.button.setAttribute("aria-haspopup", "dialog");
+  kettle.button.setAttribute("aria-label", COPY.kettleTitle);
+  kettle.button.addEventListener("click", () => options.onKettle?.());
+
   dock.appendChild(state.button);
   dock.appendChild(tea.button);
   dock.appendChild(light.button);
   dock.appendChild(board.button);
+  dock.appendChild(kettle.button);
   container.appendChild(dock);
 
   function setState(next: AvatarState): void {
@@ -104,7 +115,10 @@ export function createBottomDock(container: HTMLElement, options: BottomDockOpti
   }
 
   function setMode(next: ModeId): void {
+    // The 4th action mirrors the mode's fixtured hospitality: Station shows
+    // the Lantern Board, Caravan shows the simmering Welcome Kettle.
     board.button.hidden = next !== "station";
+    kettle.button.hidden = next !== "caravan";
   }
 
   setState(options.state);
