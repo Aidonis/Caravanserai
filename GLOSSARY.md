@@ -42,6 +42,24 @@ _Avoid_: Suhoor timer, fasting cutoff
 The heightened sunset atmosphere at a **Station** leading into and just past Maghrib, marked by golden dusk, brightening lanterns, and a soft minute-level horizon pill.
 _Avoid_: Iftar countdown, Maghrib alarm
 
+## Audio & settings
+
+**Master Sound**:
+The single on/muted switch for the whole procedural soundscape; muting it rests every ambient bed and cue while leaving the rest of the world unchanged.
+_Avoid_: Volume, mute button in the top HUD
+
+**Scene Ambience**:
+The local ambient bed of the current scene — **Courtyard** fountain and evening air, **On the Road** desert wind, or **Campsite** hearth crackle — which keeps playing under **Quiet Mode** unless it is off or **Master Sound** is muted.
+_Avoid_: Background music, soundtrack
+
+**Social Resonance**:
+The incoming social layer of key-locked chimes, the wordless **Warm Hum**, both, or neither; it rests under **Quiet Mode** while **Scene Ambience** continues.
+_Avoid_: Notifications, sound effects
+
+**Warm Hum**:
+A wordless procedural vocal-formant nasheed swell that accompanies a live **Ameen Window**; it is never a recorded voice and never carries lyrics.
+_Avoid_: Nasheed track, vocal clip, singing
+
 ## Avatar states
 
 **Avatar State**:

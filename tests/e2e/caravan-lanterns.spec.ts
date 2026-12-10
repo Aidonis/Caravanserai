@@ -127,7 +127,13 @@ function expectNoNumericCounters(text: string): void {
     /\b\d+\s*(visitors?|people|online|members?|lanterns?|days?|streak|hosts?|cups?|guests?|kettles?)\b/i,
   );
   expect(text).not.toMatch(/\b\d+\s*\/\s*\d+\b/);
-  expect(text).not.toMatch(/\b\d+\s*(s|sec|secs|seconds?|m|min|mins|minutes?|h|hours?)\b/i);
+  // The horizon pill is deliberately minute-level during a Glow window
+  // ("Iftar in 24m"), so strip only that sanctioned copy before banning any
+  // other ticking duration.
+  const withoutGlowCountdown = text.replace(/\b(?:Suhoor|Iftar) in \d+m\b/gi, "");
+  expect(withoutGlowCountdown).not.toMatch(
+    /\b\d+\s*(s|sec|secs|seconds?|m|min|mins|minutes?|h|hours?)\b/i,
+  );
 }
 
 test.describe("Caravan named Dua Lanterns and direct in-scene inspect", () => {

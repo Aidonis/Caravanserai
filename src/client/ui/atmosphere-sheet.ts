@@ -5,6 +5,8 @@ import {
   type AtmospherePreset,
   type LunarPhasePreset,
 } from "../../shared/atmosphere";
+import type { AudioPreferences } from "../../shared/audio";
+import { COPY } from "../../shared/copy";
 
 export interface AtmosphereSheetOptions {
   getState(): AtmospherePreviewState;
@@ -13,6 +15,8 @@ export interface AtmosphereSheetOptions {
   onGlowChange(window: "suhoor" | "iftar", intensity: number): void;
   onLunarPhase(phase: LunarPhasePreset): void;
   onAuto(): void;
+  getAudioPreferences(): AudioPreferences;
+  onAudioPreferencesChange(preferences: AudioPreferences): void;
   onOpenChange?(open: boolean): void;
 }
 
@@ -50,13 +54,57 @@ export function createAtmosphereSheet(
   sheet.dataset.testid = "atmosphere-sheet";
   sheet.setAttribute("role", "dialog");
   sheet.setAttribute("aria-modal", "true");
-  sheet.setAttribute("aria-label", "Atmosphere Preview");
+  sheet.setAttribute("aria-label", COPY.atmosphereSettingsTitle);
   sheet.hidden = true;
 
   container.appendChild(backdrop);
   container.appendChild(sheet);
 
   let open = false;
+
+  interface AudioChoice {
+    testId: string;
+    label: string;
+    pressed: boolean;
+    onSelect(): void;
+  }
+
+  const makeAudioGroup = (
+    groupTestId: string,
+    label: string,
+    choices: readonly AudioChoice[],
+  ): HTMLElement => {
+    const group = document.createElement("div");
+    group.className = "atmosphere-audio__group";
+    group.dataset.testid = groupTestId;
+
+    const heading = document.createElement("div");
+    heading.className = "atmosphere-audio__label";
+    heading.textContent = label;
+
+    const row = document.createElement("div");
+    row.className = "atmosphere-audio__choices";
+    row.setAttribute("role", "group");
+    row.setAttribute("aria-label", label);
+
+    for (const choice of choices) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "atmosphere-toggle";
+      button.dataset.testid = choice.testId;
+      button.setAttribute("aria-pressed", String(choice.pressed));
+      button.textContent = choice.label;
+      button.addEventListener("click", () => {
+        choice.onSelect();
+        render();
+      });
+      row.appendChild(button);
+    }
+
+    group.appendChild(heading);
+    group.appendChild(row);
+    return group;
+  };
 
   const close = (): void => {
     if (!open) return;
@@ -76,7 +124,7 @@ export function createAtmosphereSheet(
 
     const title = document.createElement("h2");
     title.className = "sheet__title";
-    title.textContent = "Atmosphere Preview";
+    title.textContent = COPY.atmosphereSettingsTitle;
 
     const closeButton = document.createElement("button");
     closeButton.type = "button";
@@ -93,7 +141,7 @@ export function createAtmosphereSheet(
     hint.className = "sheet__hint";
     hint.textContent = state.active
       ? "Preview holds while you move between scenes. Auto returns to your local time."
-      : "Scrub the prayer day and the Hijri moon. Auto stays synced to your local time.";
+      : "Preview the prayer day and the Hijri moon, and tune the soundscape. Auto stays synced to your local time.";
 
     const presets = document.createElement("div");
     presets.className = "atmosphere-presets";
@@ -194,6 +242,95 @@ export function createAtmosphereSheet(
     lunar.appendChild(lunarTitle);
     lunar.appendChild(lunarButtons);
 
+    const audio = document.createElement("div");
+    audio.className = "atmosphere-row atmosphere-row--audio";
+    const audioTitle = document.createElement("div");
+    audioTitle.className = "atmosphere-row__title";
+    audioTitle.textContent = COPY.audioTitle;
+    const audioHint = document.createElement("p");
+    audioHint.className = "atmosphere-audio__hint";
+    audioHint.textContent = COPY.audioHint;
+
+    const prefs = options.getAudioPreferences();
+    const audioGroups = document.createElement("div");
+    audioGroups.className = "atmosphere-audio";
+    const masterGroup = makeAudioGroup("audio-master", COPY.masterSound, [
+      {
+        testId: "audio-master-on",
+        label: COPY.masterSoundOn,
+        pressed: prefs.masterSound === "on",
+        onSelect() {
+          options.onAudioPreferencesChange({ ...prefs, masterSound: "on" });
+        },
+      },
+      {
+        testId: "audio-master-muted",
+        label: COPY.masterSoundMuted,
+        pressed: prefs.masterSound === "muted",
+        onSelect() {
+          options.onAudioPreferencesChange({ ...prefs, masterSound: "muted" });
+        },
+      },
+    ]);
+    const ambienceGroup = makeAudioGroup("audio-ambience", COPY.sceneAmbience, [
+      {
+        testId: "audio-ambience-on",
+        label: COPY.sceneAmbienceOn,
+        pressed: prefs.sceneAmbience === "on",
+        onSelect() {
+          options.onAudioPreferencesChange({ ...prefs, sceneAmbience: "on" });
+        },
+      },
+      {
+        testId: "audio-ambience-off",
+        label: COPY.sceneAmbienceOff,
+        pressed: prefs.sceneAmbience === "off",
+        onSelect() {
+          options.onAudioPreferencesChange({ ...prefs, sceneAmbience: "off" });
+        },
+      },
+    ]);
+    const resonanceGroup = makeAudioGroup("audio-resonance", COPY.socialResonance, [
+      {
+        testId: "audio-resonance-chimes",
+        label: COPY.resonanceChimes,
+        pressed: prefs.socialResonance === "chimes",
+        onSelect() {
+          options.onAudioPreferencesChange({ ...prefs, socialResonance: "chimes" });
+        },
+      },
+      {
+        testId: "audio-resonance-hum",
+        label: COPY.resonanceHum,
+        pressed: prefs.socialResonance === "hum",
+        onSelect() {
+          options.onAudioPreferencesChange({ ...prefs, socialResonance: "hum" });
+        },
+      },
+      {
+        testId: "audio-resonance-both",
+        label: COPY.resonanceBoth,
+        pressed: prefs.socialResonance === "both",
+        onSelect() {
+          options.onAudioPreferencesChange({ ...prefs, socialResonance: "both" });
+        },
+      },
+      {
+        testId: "audio-resonance-off",
+        label: COPY.resonanceOff,
+        pressed: prefs.socialResonance === "off",
+        onSelect() {
+          options.onAudioPreferencesChange({ ...prefs, socialResonance: "off" });
+        },
+      },
+    ]);
+    audioGroups.appendChild(masterGroup);
+    audioGroups.appendChild(ambienceGroup);
+    audioGroups.appendChild(resonanceGroup);
+    audio.appendChild(audioTitle);
+    audio.appendChild(audioHint);
+    audio.appendChild(audioGroups);
+
     const footer = document.createElement("div");
     footer.className = "atmosphere-footer";
     const auto = document.createElement("button");
@@ -213,6 +350,7 @@ export function createAtmosphereSheet(
     sheet.appendChild(hourRow);
     sheet.appendChild(glowRow);
     sheet.appendChild(lunar);
+    sheet.appendChild(audio);
     sheet.appendChild(footer);
   };
 

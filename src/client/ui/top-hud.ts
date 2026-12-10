@@ -1,7 +1,8 @@
 import { AUTH_COPY, COPY } from "../../shared/copy";
+import type { ModeId } from "../../shared/types";
 import { loadHideUi, saveHideUi } from "../state/storage";
 
-export type ModeId = "station" | "caravan";
+export type { ModeId };
 
 export interface TopHudOptions {
   quietMode?: boolean;
@@ -145,9 +146,9 @@ export function createTopHud(container: HTMLElement, options: TopHudOptions = {}
   atmosphereButton.type = "button";
   atmosphereButton.className = "hud__button hud__button--atmosphere";
   atmosphereButton.dataset.testid = "atmosphere-open";
-  atmosphereButton.setAttribute("aria-label", "Atmosphere Preview");
-  atmosphereButton.title = "Atmosphere Preview";
-  atmosphereButton.innerHTML = `${SUN}<span>Atmosphere</span>`;
+  atmosphereButton.setAttribute("aria-label", COPY.atmosphereSettingsTitle);
+  atmosphereButton.title = COPY.atmosphereSettingsTitle;
+  atmosphereButton.innerHTML = `${SUN}<span>${COPY.settings}</span>`;
   if (options.onAtmosphereClick) {
     atmosphereButton.addEventListener("click", options.onAtmosphereClick);
   }
