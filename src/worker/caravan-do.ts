@@ -4,10 +4,18 @@ import { generateAvatarStyle, isValidAvatarStyle } from "../shared/avatar";
 import {
   CARAVAN_INVITE_TTL_MS,
   CARAVAN_MAX_MEMBERS,
+  CARAVAN_RENAME_MAX_LENGTH,
   CARAVAN_SUCCESSION_WINDOW_MS,
 } from "../shared/constants";
+import { caravanDepartureCopy } from "../shared/copy";
 import { isAvatarState, parseClientMessage } from "../shared/protocol";
-import type { AvatarState, AvatarStyle, CaravanMemberView, CaravanSnapshot } from "../shared/types";
+import type {
+  AvatarState,
+  AvatarStyle,
+  CaravanMemberView,
+  CaravanSnapshot,
+  PendingKeeperHandoff,
+} from "../shared/types";
 import { authenticateSession, type AuthenticatedSession } from "./auth";
 import type { Env } from "./env";
 import { systemClock } from "./env";
@@ -63,6 +71,28 @@ interface CreateBody {
   now?: unknown;
 }
 
+interface GovernanceBody {
+  userId?: unknown;
+  now?: unknown;
+}
+
+interface RenameBody extends GovernanceBody {
+  name?: unknown;
+}
+
+interface HandoffBody extends GovernanceBody {
+  targetUserId?: unknown;
+}
+
+interface HandoffRespondBody extends GovernanceBody {
+  accept?: unknown;
+}
+
+interface RemoveBody extends GovernanceBody {
+  targetUserId?: unknown;
+  rotateInvite?: unknown;
+}
+
 /** Prefer the caller's injected timestamp, falling back to the shared Clock. */
 function requestNow(body: { now?: unknown } | null): number {
   const value = body?.now;
@@ -95,6 +125,16 @@ export class CaravanDO extends Server<Env> {
   private readonly presence = new Map<string, PresenceEntry>();
 
   async onStart(): Promise<void> {
+    this.ensureSchema();
+    this.presence.clear();
+  }
+
+  /**
+   * Create every Caravan table. Called on cold start and again after a
+   * dissolution wipes Durable Object storage, so the same live instance can
+   * safely receive a fresh Caravan later.
+   */
+  private ensureSchema(): void {
     this.sql`CREATE TABLE IF NOT EXISTS caravan (
       caravan_id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
@@ -123,11 +163,31 @@ export class CaravanDO extends Server<Env> {
       last_seen_at INTEGER NOT NULL
     )`;
 
-    this.presence.clear();
+    // A member's single active Caravan Dua Lantern and the Welcome Kettle
+    // hospitality queued for an away member (Spec #22 §2). Removal cleans both.
+    this.sql`CREATE TABLE IF NOT EXISTS caravan_lanterns (
+      user_id TEXT PRIMARY KEY,
+      intention_id TEXT NOT NULL,
+      prayer_window TEXT NOT NULL,
+      lit_at INTEGER NOT NULL
+    )`;
+
+    this.sql`CREATE TABLE IF NOT EXISTS welcome_kettle (
+      recipient_user_id TEXT PRIMARY KEY,
+      senders_json TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    )`;
   }
 
   async onRequest(request: Request): Promise<Response> {
     const url = new URL(request.url);
+
+    // These endpoints are internal Worker-only. A public client can only reach
+    // the Durable Object through partyserver's /parties/... route, so reject it
+    // here as defence in depth. WebSocket upgrades are handled by onConnect.
+    if (url.pathname.startsWith("/parties/")) {
+      return jsonResponse({ ok: false, error: "not_found" }, 404);
+    }
 
     if (url.pathname === "/create") {
       return this.handleCreate(request);
@@ -143,6 +203,24 @@ export class CaravanDO extends Server<Env> {
     }
     if (url.pathname === "/leave") {
       return this.handleLeave(request);
+    }
+    if (url.pathname === "/rename") {
+      return this.handleRename(request);
+    }
+    if (url.pathname === "/invite/rotate") {
+      return this.handleRotateInvite(request);
+    }
+    if (url.pathname === "/handoff") {
+      return this.handleOfferHandoff(request);
+    }
+    if (url.pathname === "/handoff/cancel") {
+      return this.handleCancelHandoff(request);
+    }
+    if (url.pathname === "/handoff/respond") {
+      return this.handleRespondHandoff(request);
+    }
+    if (url.pathname === "/remove") {
+      return this.handleRemove(request);
     }
 
     return jsonResponse({ ok: true, caravan: this.name });
@@ -340,11 +418,21 @@ export class CaravanDO extends Server<Env> {
     if (!caravan) return jsonResponse({ ok: true, dissolved: true });
     if (!userId) return jsonResponse({ ok: false, error: "invalid_user" }, 400);
 
+    const pending = this.readHandoff(caravan);
+    this.sql`DELETE FROM caravan_lanterns WHERE user_id = ${userId}`;
+    this.sql`DELETE FROM welcome_kettle WHERE recipient_user_id = ${userId}`;
     this.sql`DELETE FROM members WHERE user_id = ${userId}`;
 
     if (this.memberCount() === 0) {
-      this.sql`DELETE FROM caravan WHERE caravan_id = ${caravan.caravan_id}`;
+      // The last member left: the Caravan dissolves and its storage is cleared.
+      await this.dissolve();
       return jsonResponse({ ok: true, dissolved: true });
+    }
+
+    // A departing Keeper ends any offer still in flight; a departing target
+    // also clears the offer because it can no longer be accepted.
+    if (caravan.keeper_user_id === userId || pending?.targetUserId === userId) {
+      this.sql`UPDATE caravan SET pending_keeper_handoff = NULL WHERE caravan_id = ${caravan.caravan_id}`;
     }
 
     if (caravan.keeper_user_id === userId) {
@@ -354,7 +442,240 @@ export class CaravanDO extends Server<Env> {
       }
     }
 
+    const fresh = this.readCaravan();
+    if (fresh) this.broadcastSnapshot(fresh);
+
     return jsonResponse({ ok: true, dissolved: false });
+  }
+
+  /**
+   * Rename the Caravan. Keeper-only; the name is trimmed and must be 1–32
+   * characters so the place pill always reads cleanly on a 9:16 screen.
+   */
+  private async handleRename(request: Request): Promise<Response> {
+    const body = (await readJson(request)) as RenameBody | null;
+    const userId = typeof body?.userId === "string" ? body.userId : "";
+    const caravan = this.readCaravan();
+    if (!caravan) return jsonResponse({ ok: false, error: "caravan_not_found" }, 404);
+    if (!userId) return jsonResponse({ ok: false, error: "invalid_user" }, 400);
+    if (caravan.keeper_user_id !== userId) {
+      return jsonResponse({ ok: false, error: "keeper_only" }, 403);
+    }
+
+    const name = typeof body?.name === "string" ? body.name.trim() : "";
+    const length = [...name].length;
+    if (length < 1 || length > CARAVAN_RENAME_MAX_LENGTH) {
+      return jsonResponse({ ok: false, error: "invalid_name" }, 400);
+    }
+
+    this.sql`UPDATE caravan SET name = ${name} WHERE caravan_id = ${caravan.caravan_id}`;
+    const fresh = this.readCaravan()!;
+    this.broadcastSnapshot(fresh);
+    return jsonResponse({ ok: true, caravan: this.snapshot(fresh) });
+  }
+
+  /** Rotate or revoke the current invite link immediately. Keeper-only. */
+  private async handleRotateInvite(request: Request): Promise<Response> {
+    const body = (await readJson(request)) as GovernanceBody | null;
+    const userId = typeof body?.userId === "string" ? body.userId : "";
+    const caravan = this.readCaravan();
+    if (!caravan) return jsonResponse({ ok: false, error: "caravan_not_found" }, 404);
+    if (!userId) return jsonResponse({ ok: false, error: "invalid_user" }, 400);
+    if (caravan.keeper_user_id !== userId) {
+      return jsonResponse({ ok: false, error: "keeper_only" }, 403);
+    }
+
+    const fresh = this.rotateInvite(caravan, requestNow(body));
+    this.broadcastSnapshot(fresh);
+    return jsonResponse({ ok: true, caravan: this.snapshot(fresh) });
+  }
+
+  /** Offer the Keeper role to another member; a single pending offer exists. */
+  private async handleOfferHandoff(request: Request): Promise<Response> {
+    const body = (await readJson(request)) as HandoffBody | null;
+    const now = requestNow(body);
+    const userId = typeof body?.userId === "string" ? body.userId : "";
+    const targetUserId = typeof body?.targetUserId === "string" ? body.targetUserId : "";
+    const caravan = this.readCaravan();
+    if (!caravan) return jsonResponse({ ok: false, error: "caravan_not_found" }, 404);
+    if (!userId || !targetUserId) return jsonResponse({ ok: false, error: "invalid_target" }, 400);
+    if (caravan.keeper_user_id !== userId) {
+      return jsonResponse({ ok: false, error: "keeper_only" }, 403);
+    }
+    if (targetUserId === userId) return jsonResponse({ ok: false, error: "invalid_target" }, 400);
+    if (!this.findMember(targetUserId)) {
+      return jsonResponse({ ok: false, error: "member_not_found" }, 404);
+    }
+
+    const handoff: PendingKeeperHandoff = { targetUserId, offeredAt: now };
+    this.sql`UPDATE caravan SET pending_keeper_handoff = ${JSON.stringify(handoff)} WHERE caravan_id = ${caravan.caravan_id}`;
+    const fresh = this.readCaravan()!;
+    this.broadcastSnapshot(fresh);
+    return jsonResponse({ ok: true, caravan: this.snapshot(fresh) });
+  }
+
+  /** Cancel the single pending Keeper handoff. Keeper-only. */
+  private async handleCancelHandoff(request: Request): Promise<Response> {
+    const body = (await readJson(request)) as GovernanceBody | null;
+    const userId = typeof body?.userId === "string" ? body.userId : "";
+    const caravan = this.readCaravan();
+    if (!caravan) return jsonResponse({ ok: false, error: "caravan_not_found" }, 404);
+    if (!userId) return jsonResponse({ ok: false, error: "invalid_user" }, 400);
+    if (caravan.keeper_user_id !== userId) {
+      return jsonResponse({ ok: false, error: "keeper_only" }, 403);
+    }
+
+    this.sql`UPDATE caravan SET pending_keeper_handoff = NULL WHERE caravan_id = ${caravan.caravan_id}`;
+    const fresh = this.readCaravan()!;
+    this.broadcastSnapshot(fresh);
+    return jsonResponse({ ok: true, caravan: this.snapshot(fresh) });
+  }
+
+  /**
+   * Accept or decline a pending Keeper handoff. Only the named recipient may
+   * answer, and the role transfers only on acceptance.
+   */
+  private async handleRespondHandoff(request: Request): Promise<Response> {
+    const body = (await readJson(request)) as HandoffRespondBody | null;
+    const userId = typeof body?.userId === "string" ? body.userId : "";
+    const caravan = this.readCaravan();
+    if (!caravan) return jsonResponse({ ok: false, error: "caravan_not_found" }, 404);
+    if (!userId) return jsonResponse({ ok: false, error: "invalid_user" }, 400);
+    if (typeof body?.accept !== "boolean") {
+      return jsonResponse({ ok: false, error: "invalid_response" }, 400);
+    }
+
+    const pending = this.readHandoff(caravan);
+    if (!pending) return jsonResponse({ ok: false, error: "no_pending_handoff" }, 409);
+    if (pending.targetUserId !== userId) {
+      return jsonResponse({ ok: false, error: "not_handoff_target" }, 403);
+    }
+    if (!this.findMember(userId)) {
+      return jsonResponse({ ok: false, error: "member_not_found" }, 404);
+    }
+
+    if (body.accept) {
+      this.sql`UPDATE caravan
+                  SET keeper_user_id = ${userId}, pending_keeper_handoff = NULL
+                WHERE caravan_id = ${caravan.caravan_id}`;
+    } else {
+      this.sql`UPDATE caravan SET pending_keeper_handoff = NULL WHERE caravan_id = ${caravan.caravan_id}`;
+    }
+
+    const fresh = this.readCaravan()!;
+    this.broadcastSnapshot(fresh);
+    return jsonResponse({ ok: true, caravan: this.snapshot(fresh) });
+  }
+
+  /**
+   * Gently remove a member: drop their slot, lantern and kettle, rotate the
+   * invite link by default, and send them calm zero-guilt departure copy.
+   */
+  private async handleRemove(request: Request): Promise<Response> {
+    const body = (await readJson(request)) as RemoveBody | null;
+    const now = requestNow(body);
+    const userId = typeof body?.userId === "string" ? body.userId : "";
+    const targetUserId = typeof body?.targetUserId === "string" ? body.targetUserId : "";
+    const caravan = this.readCaravan();
+    if (!caravan) return jsonResponse({ ok: false, error: "caravan_not_found" }, 404);
+    if (!userId || !targetUserId) return jsonResponse({ ok: false, error: "invalid_target" }, 400);
+    if (caravan.keeper_user_id !== userId) {
+      return jsonResponse({ ok: false, error: "keeper_only" }, 403);
+    }
+    if (targetUserId === userId) return jsonResponse({ ok: false, error: "invalid_target" }, 400);
+    if (!this.findMember(targetUserId)) {
+      return jsonResponse({ ok: false, error: "member_not_found" }, 404);
+    }
+
+    const pending = this.readHandoff(caravan);
+    this.sql`DELETE FROM caravan_lanterns WHERE user_id = ${targetUserId}`;
+    this.sql`DELETE FROM welcome_kettle WHERE recipient_user_id = ${targetUserId}`;
+    this.sql`DELETE FROM members WHERE user_id = ${targetUserId}`;
+
+    if (pending?.targetUserId === targetUserId) {
+      this.sql`UPDATE caravan SET pending_keeper_handoff = NULL WHERE caravan_id = ${caravan.caravan_id}`;
+    }
+
+    let fresh = this.readCaravan()!;
+    if (body?.rotateInvite !== false) {
+      fresh = this.rotateInvite(fresh, now);
+    }
+
+    this.notifyRemoved(targetUserId, fresh.name);
+    if (this.memberCount() === 0) {
+      await this.dissolve();
+      return jsonResponse({ ok: true, dissolved: true, removedUserId: targetUserId });
+    }
+
+    this.broadcastSnapshot(fresh);
+    return jsonResponse({
+      ok: true,
+      dissolved: false,
+      removedUserId: targetUserId,
+      caravan: this.snapshot(fresh),
+    });
+  }
+
+  /** Send one calm departure notice to every live socket of the removed member. */
+  private notifyRemoved(userId: string, caravanName: string): void {
+    const payload = JSON.stringify({
+      type: "caravan_removed",
+      caravanName,
+      message: caravanDepartureCopy(caravanName),
+    });
+
+    for (const [connectionId, entry] of [...this.presence]) {
+      if (entry.userId !== userId) continue;
+      this.presence.delete(connectionId);
+      const connection = this.getConnection(connectionId);
+      if (!connection) continue;
+      try {
+        connection.send(payload);
+        connection.close(4006, "removed_from_caravan");
+      } catch {
+        // The socket already closed; nothing else to do.
+      }
+    }
+  }
+
+  /**
+   * The last member left. Clear every Caravan row and the Durable Object's
+   * storage, then leave an empty schema ready for any future Caravan.
+   */
+  private async dissolve(): Promise<void> {
+    this.sql`DELETE FROM welcome_kettle`;
+    this.sql`DELETE FROM caravan_lanterns`;
+    this.sql`DELETE FROM members`;
+    this.sql`DELETE FROM caravan`;
+    this.presence.clear();
+    await this.ctx.storage.deleteAll();
+    this.ensureSchema();
+  }
+
+  private rotateInvite(caravan: CaravanRow, now: number): CaravanRow {
+    const inviteCode = mintInviteCode(caravan.caravan_id);
+    const inviteExpiresAt = now + CARAVAN_INVITE_TTL_MS;
+    this.sql`UPDATE caravan
+                SET invite_code = ${inviteCode}, invite_expires_at = ${inviteExpiresAt}
+              WHERE caravan_id = ${caravan.caravan_id}`;
+    return { ...caravan, invite_code: inviteCode, invite_expires_at: inviteExpiresAt };
+  }
+
+  private readHandoff(caravan: CaravanRow): PendingKeeperHandoff | null {
+    if (!caravan.pending_keeper_handoff) return null;
+    try {
+      const parsed: unknown = JSON.parse(caravan.pending_keeper_handoff);
+      if (
+        isRecord(parsed) &&
+        typeof parsed.targetUserId === "string" &&
+        typeof parsed.offeredAt === "number"
+      ) {
+        return { targetUserId: parsed.targetUserId, offeredAt: parsed.offeredAt };
+      }
+    } catch {
+      // A malformed offer is treated as no offer at all.
+    }
+    return null;
   }
 
   /**
@@ -440,6 +761,7 @@ export class CaravanDO extends Server<Env> {
       inviteCode: caravan.invite_code ?? "",
       inviteExpiresAt: caravan.invite_expires_at ?? 0,
       keeperUserId: caravan.keeper_user_id ?? "",
+      pendingKeeperHandoff: this.readHandoff(caravan),
       members,
     };
   }

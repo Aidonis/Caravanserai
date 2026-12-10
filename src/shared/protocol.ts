@@ -279,10 +279,21 @@ export interface CaravanTeaSharedMessage {
   userId: string;
 }
 
+/**
+ * Sent only to a member who has just been gently removed. The copy is calm and
+ * present-tense (never "kicked" or "banned") and the socket then closes.
+ */
+export interface CaravanRemovedMessage {
+  type: "caravan_removed";
+  caravanName: string;
+  message: string;
+}
+
 export type CaravanServerMessage =
   | CaravanWelcomeMessage
   | CaravanSnapshotMessage
-  | CaravanTeaSharedMessage;
+  | CaravanTeaSharedMessage
+  | CaravanRemovedMessage;
 
 function isCaravanMember(value: unknown): value is CaravanMemberView {
   if (!isRecord(value)) return false;
@@ -298,6 +309,12 @@ function isCaravanMember(value: unknown): value is CaravanMemberView {
   );
 }
 
+function isPendingKeeperHandoff(value: unknown): boolean {
+  if (value === null) return true;
+  if (!isRecord(value)) return false;
+  return typeof value.targetUserId === "string" && typeof value.offeredAt === "number";
+}
+
 export function isCaravanSnapshot(value: unknown): value is CaravanSnapshot {
   if (!isRecord(value)) return false;
   return (
@@ -306,6 +323,7 @@ export function isCaravanSnapshot(value: unknown): value is CaravanSnapshot {
     typeof value.inviteCode === "string" &&
     typeof value.inviteExpiresAt === "number" &&
     typeof value.keeperUserId === "string" &&
+    isPendingKeeperHandoff(value.pendingKeeperHandoff) &&
     Array.isArray(value.members) &&
     value.members.every(isCaravanMember)
   );
@@ -336,6 +354,18 @@ export function parseCaravanServerMessage(raw: string): CaravanServerMessage | n
   }
   if (parsed.type === "caravan_tea_shared" && typeof parsed.userId === "string") {
     return { type: "caravan_tea_shared", userId: parsed.userId };
+  }
+  if (
+    parsed.type === "caravan_removed" &&
+    typeof parsed.caravanName === "string" &&
+    typeof parsed.message === "string" &&
+    parsed.message.length > 0
+  ) {
+    return {
+      type: "caravan_removed",
+      caravanName: parsed.caravanName,
+      message: parsed.message,
+    };
   }
   return null;
 }

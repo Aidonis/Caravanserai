@@ -10,7 +10,7 @@ import {
   lunarPhaseForAge,
   resolveAtmospherePreview,
 } from "../shared/atmosphere";
-import { COPY } from "../shared/copy";
+import { CARAVAN_COPY, COPY, caravanDepartureCopy } from "../shared/copy";
 import { oldestLitHook } from "../shared/lanterns";
 import {
   describePrayerWindow,
@@ -104,6 +104,8 @@ let lanternGlint: LanternGlint | null = null;
 let wheel: IntentionWheel | null = null;
 let calmNotice: HTMLElement | null = null;
 let noticeTimer: number | null = null;
+let departureNotice: HTMLElement | null = null;
+let departureTimer: number | null = null;
 let teaGlint: DiegeticGlint | null = null;
 let overflowReroutes = 0;
 let lanternTargets: LanternTarget[] = [];
@@ -176,6 +178,25 @@ function showCalmNotice(message: string): void {
     if (calmNotice) calmNotice.hidden = true;
     noticeTimer = null;
   }, 4_200);
+}
+
+function showCaravanDeparture(caravanName: string): void {
+  if (!departureNotice) {
+    departureNotice = document.createElement("div");
+    departureNotice.className = "caravan-departure";
+    departureNotice.dataset.testid = "caravan-departure";
+    departureNotice.setAttribute("role", "status");
+    departureNotice.setAttribute("aria-live", "polite");
+    sheetRoot.appendChild(departureNotice);
+  }
+  departureNotice.textContent = caravanDepartureCopy(caravanName);
+  departureNotice.hidden = false;
+  document.body.dataset.caravanDeparture = caravanName;
+  if (departureTimer !== null) window.clearTimeout(departureTimer);
+  departureTimer = window.setTimeout(() => {
+    if (departureNotice) departureNotice.hidden = true;
+    departureTimer = null;
+  }, 15_000);
 }
 
 function lightLantern(intentionId: IntentionId, targetHook: number | null): void {
@@ -434,8 +455,6 @@ presenceRoot.hidden = true;
 stageRoot.insertBefore(presenceRoot, hudRoot);
 
 function renderCaravanPresence(snapshot: CaravanSnapshot): void {
-  presenceRoot.replaceChildren();
-
   const badge = document.createElement("div");
   badge.className = "caravan-presence__badge";
   const eyebrow = document.createElement("span");
@@ -478,6 +497,56 @@ function renderCaravanPresence(snapshot: CaravanSnapshot): void {
     list.appendChild(chip);
   }
 
+  const children: Node[] = [badge, list];
+
+  const handoff = snapshot.pendingKeeperHandoff;
+  if (handoff && handoff.targetUserId === caravanSelfId) {
+    const card = document.createElement("section");
+    card.className = "caravan-handoff";
+    card.dataset.testid = "caravan-handoff";
+    const heading = document.createElement("p");
+    heading.className = "caravan-handoff__title";
+    heading.textContent = CARAVAN_COPY.keeperOfferTitle;
+    const copy = document.createElement("p");
+    copy.className = "caravan-handoff__hint";
+    copy.textContent = CARAVAN_COPY.keeperOfferHint;
+    const actions = document.createElement("div");
+    actions.className = "caravan-handoff__actions";
+    const accept = document.createElement("button");
+    accept.type = "button";
+    accept.className = "caravan-submit";
+    accept.dataset.testid = "caravan-handoff-accept";
+    accept.textContent = CARAVAN_COPY.keeperOfferAccept;
+    const decline = document.createElement("button");
+    decline.type = "button";
+    decline.className = "caravan-submit caravan-submit--quiet";
+    decline.dataset.testid = "caravan-handoff-decline";
+    decline.textContent = CARAVAN_COPY.keeperOfferDecline;
+    const error = document.createElement("p");
+    error.className = "caravan-error";
+    error.dataset.testid = "caravan-handoff-error";
+
+    const answer = async (acceptOffer: boolean): Promise<void> => {
+      error.textContent = "";
+      accept.disabled = true;
+      decline.disabled = true;
+      const result = await caravanClient.respondHandoff(acceptOffer);
+      accept.disabled = false;
+      decline.disabled = false;
+      if (!result.ok) {
+        error.textContent = CARAVAN_COPY.keeperOfferFailed;
+        return;
+      }
+      setCaravanSnapshot(result.value);
+    };
+    accept.addEventListener("click", () => void answer(true));
+    decline.addEventListener("click", () => void answer(false));
+
+    appendNodes(actions, accept, decline);
+    appendNodes(card, heading, copy, actions, error);
+    children.push(card);
+  }
+
   const invite = document.createElement("button");
   invite.type = "button";
   invite.className = "caravan-presence__invite";
@@ -485,12 +554,19 @@ function renderCaravanPresence(snapshot: CaravanSnapshot): void {
   invite.textContent = "Invite companions";
   invite.addEventListener("click", () => void openInviteDrawer());
 
-  appendNodes(presenceRoot, badge, list, invite);
+  children.push(invite);
+  presenceRoot.replaceChildren(...children);
 
   document.body.dataset.caravanId = snapshot.caravanId;
   document.body.dataset.caravanName = snapshot.name;
   document.body.dataset.caravanMembers = snapshot.members.map((member) => member.displayName).join("|");
   document.body.dataset.caravanSelf = caravanSelfId ?? "";
+}
+
+function setCaravanSnapshot(next: CaravanSnapshot): void {
+  caravan = next;
+  if (mode === "caravan") hud?.setPlace(next.name, COPY.caravanMode);
+  renderCaravanPresence(next);
 }
 
 function applyModeChrome(next: ModeId): void {
@@ -640,6 +716,11 @@ authSheet = createAuthSheet(sheetRoot, {
 caravans = createCaravanSheets(sheetRoot, {
   client: caravanClient,
   isSignedIn: () => signedInUser !== null,
+  getSelfUserId: () => caravanSelfId,
+  onCaravanUpdated(next) {
+    if (!caravan) return;
+    setCaravanSnapshot(next);
+  },
   onCaravanEntered(next) {
     pendingJoinCode = null;
     if (window.location.pathname.startsWith("/join/")) {
@@ -955,6 +1036,9 @@ function enterCaravan(next: CaravanSnapshot): void {
   if (!prayerTimes) void loadClock();
   document.body.dataset.caravanState = "connecting";
 
+  let removedFromCaravan = false;
+  let removedCaravanName = "";
+
   wsClient.connectCaravan({
     caravanId: next.caravanId,
     identify: {
@@ -971,10 +1055,23 @@ function enterCaravan(next: CaravanSnapshot): void {
         scene.markConnected();
         document.body.dataset.caravanState = "connected";
       } else if (message.type === "caravan_snapshot") {
-        caravan = message.caravan;
-        renderCaravanPresence(message.caravan);
+        setCaravanSnapshot(message.caravan);
       } else if (message.type === "caravan_tea_shared") {
         pulseWarmth(COPY.teaShared);
+      } else if (message.type === "caravan_removed") {
+        // Gently removed: keep the account, leave D1 membership to the Worker,
+        // and return to the regional Station with calm copy.
+        removedFromCaravan = true;
+        removedCaravanName = message.caravanName;
+        if (signedInUser) {
+          signedInUser = { ...signedInUser, caravanId: null };
+          authSheet?.setAuth(signedInUser);
+        }
+        caravans?.close();
+        caravan = null;
+        caravanSelfId = null;
+        enterStation();
+        showCaravanDeparture(removedCaravanName);
       }
     },
     onState(state) {
@@ -986,6 +1083,7 @@ function enterCaravan(next: CaravanSnapshot): void {
     onRefused() {
       // The Caravan refused the socket (signed out, dissolved, or no longer a
       // member): fall back to the regional Station instead of stranding them.
+      if (removedFromCaravan) return;
       caravan = null;
       caravanSelfId = null;
       caravans?.close();

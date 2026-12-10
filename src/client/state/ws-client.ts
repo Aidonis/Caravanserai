@@ -1,6 +1,7 @@
 import { PartySocket } from "partysocket";
 
 import {
+  CARAVAN_REMOVED_CLOSE_CODE,
   CARAVAN_WS_PARTY,
   COURTYARD_FULL_CLOSE_CODE,
   COURTYARD_WS_PARTY,
@@ -46,7 +47,7 @@ export interface WsClient {
   connectionCount(): number;
 }
 
-const CARAVAN_CLOSED_CODES = new Set([4001, 4003, 4004, 4005]);
+const CARAVAN_CLOSED_CODES = new Set([4001, 4003, 4004, 4005, CARAVAN_REMOVED_CLOSE_CODE]);
 
 /**
  * Owns the single active WebSocket. Switching between the Station Courtyard

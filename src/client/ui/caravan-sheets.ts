@@ -6,7 +6,10 @@ import { qrSvg } from "../state/qr-svg";
 export interface CaravanSheetsOptions {
   client: CaravanClient;
   isSignedIn(): boolean;
+  getSelfUserId(): string | null;
   onCaravanEntered(caravan: CaravanSnapshot): void;
+  /** A Keeper action changed the shared Caravan snapshot. */
+  onCaravanUpdated(caravan: CaravanSnapshot): void;
   onEnterStation(): void;
   onStartOwn(): void;
   onOpenAuth(code: string): void;
@@ -90,6 +93,7 @@ export function createCaravanSheets(
   let view: View | null = null;
   let signedIn = options.isSignedIn();
   let restoreFocus: HTMLElement | null = null;
+  let focusInviteOnRender = false;
 
   const layer = document.createElement("div");
   layer.className = "sheet-layer";
@@ -268,6 +272,193 @@ export function createCaravanSheets(
     create.input.focus();
   }
 
+  function applySnapshot(next: CaravanSnapshot): void {
+    if (view?.kind === "invite") {
+      view = { kind: "invite", caravan: next };
+      render();
+    }
+    options.onCaravanUpdated(next);
+  }
+
+  /**
+   * Keeper-only governance: rename, early invite rotation, one cancellable
+   * handoff offer, and gentle removal with a default-checked rotate toggle.
+   */
+  function renderGovernance(caravan: CaravanSnapshot): HTMLElement {
+    const selfUserId = options.getSelfUserId();
+    const section = document.createElement("section");
+    section.className = "caravan-governance";
+    section.dataset.testid = "caravan-governance";
+
+    const errorText = errorLine("caravan-governance-error");
+
+    const title = document.createElement("h3");
+    title.className = "caravan-governance__title";
+    title.textContent = CARAVAN_COPY.governanceTitle;
+    section.appendChild(title);
+
+    const renameForm = document.createElement("form");
+    renameForm.className = "caravan-form";
+    renameForm.noValidate = true;
+    const rename = field("caravan-rename-input", CARAVAN_COPY.renameLabel, caravan.name);
+    rename.input.value = caravan.name;
+    rename.input.maxLength = 32;
+    const renameSubmit = button("caravan-rename-submit", CARAVAN_COPY.renameAction);
+    renameSubmit.type = "submit";
+    renameSubmit.addEventListener("click", async (event) => {
+      event.preventDefault();
+      errorText.textContent = "";
+      const nextName = rename.input.value.trim();
+      if (!nextName) {
+        errorText.textContent = CARAVAN_COPY.nameMissing;
+        rename.input.focus();
+        return;
+      }
+      renameSubmit.disabled = true;
+      const result = await options.client.rename(nextName);
+      renameSubmit.disabled = false;
+      if (!result.ok) {
+        errorText.textContent = CARAVAN_COPY.renameFailed;
+        return;
+      }
+      applySnapshot(result.value);
+    });
+    appendAll(renameForm, rename.label, renameSubmit);
+    section.appendChild(renameForm);
+    section.appendChild(hint(CARAVAN_COPY.renameHint));
+
+    const rotate = button(
+      "caravan-rotate-invite",
+      CARAVAN_COPY.rotateInviteAction,
+      "caravan-submit caravan-submit--quiet",
+    );
+    rotate.addEventListener("click", async () => {
+      errorText.textContent = "";
+      rotate.disabled = true;
+      const result = await options.client.rotateInvite();
+      rotate.disabled = false;
+      if (!result.ok) {
+        errorText.textContent = CARAVAN_COPY.rotateInviteFailed;
+        return;
+      }
+      applySnapshot(result.value);
+    });
+    const rotateRow = document.createElement("div");
+    rotateRow.className = "caravan-actions";
+    rotateRow.appendChild(rotate);
+    section.appendChild(rotateRow);
+    section.appendChild(hint(CARAVAN_COPY.rotateInviteHint));
+
+    const membersTitle = document.createElement("h4");
+    membersTitle.className = "caravan-governance__subtitle";
+    membersTitle.textContent = CARAVAN_COPY.membersTitle;
+    section.appendChild(membersTitle);
+
+    const rotateWrapper = document.createElement("label");
+    rotateWrapper.className = "caravan-checkbox";
+    const rotateOnRemove = document.createElement("input");
+    rotateOnRemove.type = "checkbox";
+    rotateOnRemove.checked = true;
+    rotateOnRemove.dataset.testid = "caravan-rotate-on-remove";
+    const rotateText = document.createElement("span");
+    rotateText.textContent = CARAVAN_COPY.rotateOnRemove;
+    appendAll(rotateWrapper, rotateOnRemove, rotateText);
+    section.appendChild(rotateWrapper);
+
+    const memberList = document.createElement("div");
+    memberList.className = "caravan-governance__members";
+    memberList.dataset.testid = "caravan-governance-members";
+
+    const pending = caravan.pendingKeeperHandoff;
+    for (const member of caravan.members) {
+      const row = document.createElement("div");
+      row.className = "caravan-governance__member";
+      row.dataset.testid = "caravan-governance-member";
+      row.dataset.userId = member.userId;
+      row.dataset.self = String(member.userId === selfUserId);
+
+      const copy = document.createElement("div");
+      copy.className = "caravan-governance__member-copy";
+      const memberName = document.createElement("span");
+      memberName.className = "caravan-governance__member-name";
+      memberName.textContent = member.isKeeper ? `${member.displayName} · Keeper` : member.displayName;
+      const state = document.createElement("span");
+      state.className = "caravan-governance__member-state";
+      state.textContent = member.userId === selfUserId ? "You" : member.online ? "Travelling" : "Away";
+      appendAll(copy, memberName, state);
+      row.appendChild(copy);
+
+      if (member.userId !== selfUserId) {
+        const actions = document.createElement("div");
+        actions.className = "caravan-governance__member-actions";
+
+        if (pending?.targetUserId === member.userId) {
+          const cancel = button(
+            "caravan-cancel-handoff",
+            CARAVAN_COPY.cancelOffer,
+            "caravan-submit caravan-submit--quiet caravan-submit--small",
+          );
+          cancel.addEventListener("click", async () => {
+            errorText.textContent = "";
+            cancel.disabled = true;
+            const result = await options.client.cancelHandoff();
+            cancel.disabled = false;
+            if (!result.ok) {
+              errorText.textContent = CARAVAN_COPY.governanceFailed;
+              return;
+            }
+            applySnapshot(result.value);
+          });
+          actions.appendChild(cancel);
+        } else {
+          const offer = button(
+            "caravan-offer-keeper",
+            CARAVAN_COPY.offerKeeper,
+            "caravan-submit caravan-submit--quiet caravan-submit--small",
+          );
+          offer.dataset.targetUserId = member.userId;
+          offer.addEventListener("click", async () => {
+            errorText.textContent = "";
+            offer.disabled = true;
+            const result = await options.client.offerHandoff(member.userId);
+            offer.disabled = false;
+            if (!result.ok) {
+              errorText.textContent = CARAVAN_COPY.governanceFailed;
+              return;
+            }
+            applySnapshot(result.value);
+          });
+          actions.appendChild(offer);
+        }
+
+        const remove = button(
+          "caravan-remove-member",
+          CARAVAN_COPY.removeMember,
+          "caravan-submit caravan-submit--quiet caravan-submit--small",
+        );
+        remove.dataset.targetUserId = member.userId;
+        remove.addEventListener("click", async () => {
+          errorText.textContent = "";
+          remove.disabled = true;
+          const result = await options.client.removeMember(member.userId, rotateOnRemove.checked);
+          remove.disabled = false;
+          if (!result.ok) {
+            errorText.textContent = CARAVAN_COPY.governanceFailed;
+            return;
+          }
+          applySnapshot(result.value);
+        });
+        actions.appendChild(remove);
+        row.appendChild(actions);
+      }
+
+      memberList.appendChild(row);
+    }
+
+    appendAll(section, memberList, errorText);
+    return section;
+  }
+
   function renderInvite(caravan: CaravanSnapshot): void {
     const fragment = document.createDocumentFragment();
     fragment.appendChild(header(CARAVAN_COPY.inviteTitle));
@@ -307,9 +498,18 @@ export function createCaravanSheets(
     const renew = hint(CARAVAN_COPY.inviteRenewNote);
 
     appendAll(fragment, linkRow, qr, renew);
+
+    const selfUserId = options.getSelfUserId();
+    if (selfUserId !== null && caravan.keeperUserId === selfUserId) {
+      fragment.appendChild(renderGovernance(caravan));
+    }
+
     sheet.replaceChildren(fragment);
-    linkInput.focus();
-    linkInput.select();
+    if (focusInviteOnRender) {
+      focusInviteOnRender = false;
+      linkInput.focus();
+      linkInput.select();
+    }
   }
 
   function goToStationAndClose(): void {
@@ -441,6 +641,7 @@ export function createCaravanSheets(
       show();
     },
     openInvite(caravan) {
+      focusInviteOnRender = true;
       view = { kind: "invite", caravan };
       show();
     },

@@ -97,4 +97,28 @@ export const CARAVAN_COPY = {
   joiningFailed: "That invite could not be opened. Try again.",
   nameMissing: "Give your Caravan a name first.",
   codeMissing: "Paste an invite code or link first.",
+  governanceTitle: "Keeper care",
+  renameLabel: "Caravan name",
+  renameAction: "Rename Caravan",
+  renameHint: "A name of 1–32 characters keeps the circle feeling like home.",
+  renameFailed: "That name could not be saved. Try again.",
+  rotateInviteAction: "Rotate invite link",
+  rotateInviteHint: "The old link stops working and a fresh week begins.",
+  rotateInviteFailed: "The invite link could not be renewed. Try again.",
+  membersTitle: "Companions",
+  offerKeeper: "Offer Keeper role",
+  cancelOffer: "Cancel offer",
+  removeMember: "Remove",
+  rotateOnRemove: "Rotate invite link",
+  governanceFailed: "That care could not be offered just now. Try again.",
+  keeperOfferTitle: "The Keeper role is offered to you",
+  keeperOfferHint: "Accept and the Caravan travels with you as Keeper, or stay as you are.",
+  keeperOfferAccept: "Accept",
+  keeperOfferDecline: "Not now",
+  keeperOfferFailed: "That answer could not be shared. Try again.",
 } as const;
+
+/** The calm, zero-guilt words shown to a member who has been gently removed. */
+export function caravanDepartureCopy(caravanName: string): string {
+  return `You're no longer travelling with ${caravanName} — you can start or join another Caravan anytime`;
+}

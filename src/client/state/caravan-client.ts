@@ -16,6 +16,15 @@ export interface CaravanClient {
   current(): Promise<CaravanResult<CaravanSnapshot | null>>;
   preview(code: string): Promise<CaravanResult<InvitePreview>>;
   join(code: string, confirmSwitch?: boolean): Promise<JoinOutcome>;
+  rename(name: string): Promise<CaravanResult<CaravanSnapshot>>;
+  rotateInvite(): Promise<CaravanResult<CaravanSnapshot>>;
+  offerHandoff(targetUserId: string): Promise<CaravanResult<CaravanSnapshot>>;
+  cancelHandoff(): Promise<CaravanResult<CaravanSnapshot>>;
+  respondHandoff(accept: boolean): Promise<CaravanResult<CaravanSnapshot>>;
+  removeMember(
+    targetUserId: string,
+    rotateInvite: boolean,
+  ): Promise<CaravanResult<CaravanSnapshot>>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -48,6 +57,29 @@ function readCaravan(value: unknown): CaravanSnapshot | null {
   if (!isRecord(value)) return null;
   if (typeof value.caravanId !== "string" || typeof value.name !== "string") return null;
   return value as unknown as CaravanSnapshot;
+}
+
+async function keeperAction(
+  path: string,
+  method: string,
+  body?: Record<string, unknown>,
+): Promise<CaravanResult<CaravanSnapshot>> {
+  try {
+    const { status, body: payload } = await requestJson(path, {
+      method,
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    if (status !== 200) {
+      return {
+        ok: false,
+        error: typeof payload?.error === "string" ? payload.error : `http_${status}`,
+      };
+    }
+    const caravan = readCaravan(payload?.caravan);
+    return caravan ? { ok: true, value: caravan } : { ok: false, error: "invalid_response" };
+  } catch {
+    return { ok: false, error: "network_unavailable" };
+  }
 }
 
 /** Thin same-origin client for the private Caravan lifecycle endpoints. */
@@ -143,6 +175,33 @@ export function createCaravanClient(): CaravanClient {
       } catch {
         return { status: "error", error: "network_unavailable" };
       }
+    },
+
+    rename(name) {
+      return keeperAction("/api/caravans/current/name", "PATCH", { name });
+    },
+
+    rotateInvite() {
+      return keeperAction("/api/caravans/current/invite/rotate", "POST", {});
+    },
+
+    offerHandoff(targetUserId) {
+      return keeperAction("/api/caravans/current/handoff", "POST", { targetUserId });
+    },
+
+    cancelHandoff() {
+      return keeperAction("/api/caravans/current/handoff", "DELETE");
+    },
+
+    respondHandoff(accept) {
+      return keeperAction("/api/caravans/current/handoff/respond", "POST", { accept });
+    },
+
+    removeMember(targetUserId, rotateInvite) {
+      return keeperAction("/api/caravans/current/remove", "POST", {
+        targetUserId,
+        rotateInvite,
+      });
     },
   };
 }

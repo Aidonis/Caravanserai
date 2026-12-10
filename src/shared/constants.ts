@@ -91,7 +91,12 @@ export const LANTERN_PENDULUM_GENTLE = {
 
 /** Private Caravan size and invite rules (Spec #22 §7). */
 export const CARAVAN_MAX_MEMBERS = 8;
+/** Renaming accepts a trimmed 1–32 character Caravan name. */
+export const CARAVAN_RENAME_MAX_LENGTH = 32;
 export const CARAVAN_INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 /** A departing Keeper hands the Caravan to someone seen within this window. */
 export const CARAVAN_SUCCESSION_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 export const CARAVAN_WS_PARTY = "caravan";
+
+/** The Caravan gently removed this member; the client returns to the Station. */
+export const CARAVAN_REMOVED_CLOSE_CODE = 4006;
