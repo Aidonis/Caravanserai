@@ -9,11 +9,6 @@ export interface IdentifyMessage {
   quietMode: boolean;
 }
 
-export interface SetStateMessage {
-  type: "set_state";
-  avatarState: AvatarState;
-}
-
 /** One-tap Avatar State change from the sheet or diegetic tap. */
 export interface UpdateStateMessage {
   type: "update_state";
@@ -38,7 +33,6 @@ export interface PassTeaMessage {
 
 export type ClientMessage =
   | IdentifyMessage
-  | SetStateMessage
   | UpdateStateMessage
   | UpdateQuietMessage
   | UpdateStyleMessage
@@ -117,9 +111,6 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       avatarState: parsed.avatarState,
       quietMode: parsed.quietMode === true,
     };
-  }
-  if (parsed.type === "set_state" && isAvatarState(parsed.avatarState)) {
-    return { type: "set_state", avatarState: parsed.avatarState };
   }
   if (parsed.type === "update_state" && isAvatarState(parsed.avatarState)) {
     return { type: "update_state", avatarState: parsed.avatarState };

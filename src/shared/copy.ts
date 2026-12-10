@@ -50,6 +50,7 @@ export const AUTH_COPY = {
   authNotChosen: "Not chosen yet",
   authEditName: "Edit name",
   authSignOut: "Sign out",
+  authSignOutFailed: "Could not sign out right now. Try again.",
   authEmailMissing: "Enter your email first.",
   authEmailFailed: "That email could not be reached. Try again.",
   authCodeFailed: "That code has faded. Ask for a fresh one.",

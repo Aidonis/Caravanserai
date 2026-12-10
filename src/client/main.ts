@@ -304,9 +304,10 @@ hud = createTopHud(hudRoot, {
   onAccount() {
     authSheet?.open();
   },
-  // Ticket #34 owns full Caravan creation; for now both modes open the account sheet.
-  onModeSelect() {
-    authSheet?.open();
+  // Station is home, so re-tapping it is a no-op. Ticket #34 owns full Caravan
+  // creation; until then only the Caravan entry opens the account sheet.
+  onModeSelect(mode) {
+    if (mode === "caravan") authSheet?.open();
   },
 });
 

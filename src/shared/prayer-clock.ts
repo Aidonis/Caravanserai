@@ -4,6 +4,7 @@
  * deterministic solar/lunar fallback so the sky never depends on a network.
  */
 
+import { synodicPhaseAt } from "./lunar";
 import { STATIONS, utcOffsetMinutesAt, type Station } from "./stations";
 
 const MINUTE = 60_000;
@@ -53,10 +54,7 @@ export type DiurnalPhase =
 export type HorizonPillMode = "always" | "within-minutes";
 
 /** One synodic month, in days (new moon to new moon). */
-export const SYNODIC_MONTH_DAYS = 29.53;
-/** Known new moon: 2000-01-06 18:14 UTC. */
-const LUNAR_REFERENCE_EPOCH = Date.UTC(2000, 0, 6, 18, 14);
-const SYNODIC_MONTH_MS = SYNODIC_MONTH_DAYS * DAY;
+export { SYNODIC_MONTH_DAYS } from "./lunar";
 
 export interface LunarPhase {
   /** Days since the last new moon, in [0, 29.53). */
@@ -438,13 +436,7 @@ function nextPrayerAt(times: PrayerTimes, now: number): { name: PrayerName; at: 
 }
 
 export function lunarIllumination(epoch: number): LunarPhase {
-  const offset = (((epoch - LUNAR_REFERENCE_EPOCH) % SYNODIC_MONTH_MS) + SYNODIC_MONTH_MS) % SYNODIC_MONTH_MS;
-  const fraction = offset / SYNODIC_MONTH_MS;
-  return {
-    synodicAge: fraction * SYNODIC_MONTH_DAYS,
-    illumination: (1 - Math.cos(2 * Math.PI * fraction)) / 2,
-    waxing: fraction < 0.5,
-  };
+  return synodicPhaseAt(epoch);
 }
 
 export function resolvePrayerClock(times: PrayerTimes, now: number = Date.now()): PrayerClockState {

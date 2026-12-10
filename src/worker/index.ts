@@ -1,11 +1,10 @@
 import { routePartykitRequest } from "partyserver";
 
-import { DEFAULT_STATION_ID } from "../shared/constants";
+import { COURTYARD_WS_PARTY, DEFAULT_STATION_ID } from "../shared/constants";
 import type { CourtyardJoin } from "../shared/types";
 import { handleAuthRequest } from "./auth";
 import { CaravanDO } from "./caravan-do";
 import { CourtyardDO } from "./courtyard-do";
-import { COURTYARD_PARTY } from "./courtyard-do";
 import type { Clock, EmailProvider, Env } from "./env";
 import { createEmailProvider, systemClock } from "./env";
 import { jsonResponse } from "./http";
@@ -68,7 +67,7 @@ export function createWorker(deps: WorkerDependencies = {}) {
             stationId: allocation.stationId,
             courtyardId: allocation.courtyardId,
             capacity: allocation.capacity,
-            wsPath: `/parties/${COURTYARD_PARTY}/${encodeURIComponent(allocation.courtyardId)}?station=${encodeURIComponent(allocation.stationId)}`,
+            wsPath: `/parties/${COURTYARD_WS_PARTY}/${encodeURIComponent(allocation.courtyardId)}?station=${encodeURIComponent(allocation.stationId)}`,
           };
           return jsonResponse(join);
         } catch {

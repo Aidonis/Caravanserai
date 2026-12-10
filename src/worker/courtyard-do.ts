@@ -5,7 +5,6 @@ import {
   COURTYARD_CAPACITY,
   COURTYARD_FULL_CLOSE_CODE,
   COURTYARD_FULL_CLOSE_REASON,
-  COURTYARD_WS_PARTY,
   DEFAULT_STATION_ID,
   MAJLIS_SEATS_PER_CLUSTER,
   PROTOCOL_VERSION,
@@ -126,7 +125,6 @@ export class CourtyardDO extends Server<Env> {
         visitor.quietMode = parsed.quietMode;
         this.broadcastSnapshot();
         break;
-      case "set_state":
       case "update_state":
         if (visitor.avatarState !== parsed.avatarState) {
           visitor.avatarState = parsed.avatarState;
@@ -212,6 +210,3 @@ export class CourtyardDO extends Server<Env> {
     this.broadcast(JSON.stringify({ type: "snapshot", snapshot: this.snapshot() }));
   }
 }
-
-/** The local Courtyard party namespace. */
-export const COURTYARD_PARTY = COURTYARD_WS_PARTY;

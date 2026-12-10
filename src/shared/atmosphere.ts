@@ -7,7 +7,9 @@
  * `atmosphereUniforms()` and converts the linear RGB triples to THREE.Color.
  */
 
-export const SYNODIC_MONTH_DAYS = 29.53;
+import { SYNODIC_MONTH_DAYS, normalizeSynodicAge, synodicIllumination } from "./lunar";
+
+export { SYNODIC_MONTH_DAYS };
 
 export type Rgb = [number, number, number];
 export type Rgb3 = [number, number, number];
@@ -236,18 +238,14 @@ export interface LunarPhaseInfo {
   label: LunarPhaseLabel;
 }
 
-function normalizeAge(ageDays: number): number {
-  return ((ageDays % SYNODIC_MONTH_DAYS) + SYNODIC_MONTH_DAYS) % SYNODIC_MONTH_DAYS;
-}
-
 /** Offline Hijri lunar phase from the 29.53-day synodic month. */
 export function lunarPhaseForAge(ageDays: number): LunarPhaseInfo {
-  const age = normalizeAge(ageDays);
+  const age = normalizeSynodicAge(ageDays);
   const angle = (age / SYNODIC_MONTH_DAYS) * Math.PI * 2;
   const raw: Rgb3 = [Math.sin(angle), 0.14, -Math.cos(angle)];
   const length = Math.hypot(raw[0], raw[1], raw[2]) || 1;
   const phaseDirection: Rgb3 = [raw[0] / length, raw[1] / length, raw[2] / length];
-  const illumination = 0.5 * (1 - Math.cos(angle));
+  const illumination = synodicIllumination(age);
 
   let label: LunarPhaseLabel;
   if (age < 2) label = "Hilal";
@@ -420,7 +418,7 @@ export function resolveAtmospherePreview(
     const evaluated = evaluateAtmosphereKeyframes(localHour);
     return {
       hour: normalizeHour(localHour),
-      lunarAge: normalizeAge(lunarAge),
+      lunarAge: normalizeSynodicAge(lunarAge),
       suhoorGlow: evaluated.suhoorGlow,
       iftarGlow: evaluated.iftarGlow,
       preview: false,
@@ -432,7 +430,7 @@ export function resolveAtmospherePreview(
   const evaluated = evaluateAtmosphereKeyframes(hour);
   return {
     hour,
-    lunarAge: normalizeAge(preview.lunarAge ?? lunarAge),
+    lunarAge: normalizeSynodicAge(preview.lunarAge ?? lunarAge),
     suhoorGlow: preview.suhoorGlow ?? evaluated.suhoorGlow,
     iftarGlow: preview.iftarGlow ?? evaluated.iftarGlow,
     preview: true,

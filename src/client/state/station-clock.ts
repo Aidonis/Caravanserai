@@ -16,6 +16,10 @@ export interface LoadedPrayerDay {
 /**
  * Load one Station's daily timings, preferring the per-station/date
  * localStorage cache and falling back to deterministic solar math.
+ *
+ * Only a real AlAdhan response is cached: persisting the deterministic fallback
+ * would mask a transient network failure for the rest of the day, so a
+ * fallback is returned immediately but retried on the next load.
  */
 export async function loadStationPrayerDay(
   station: Station,
@@ -24,18 +28,20 @@ export async function loadStationPrayerDay(
 ): Promise<LoadedPrayerDay> {
   const dateKey = formatDateKey(date, station.timeZone);
   const cached = readPrayerDayCache(station.id, dateKey);
-  if (cached) {
+  if (cached?.source === "aladhan") {
     return { times: cached.times, source: cached.source, dateKey };
   }
 
   const result = await fetchPrayerTimesForStation(station, date, fetchImpl ? { fetchImpl } : {});
-  writePrayerDayCache({
-    stationId: station.id,
-    dateKey,
-    times: result.times,
-    source: result.source,
-    fetchedAt: Date.now(),
-  });
+  if (result.source === "aladhan") {
+    writePrayerDayCache({
+      stationId: station.id,
+      dateKey,
+      times: result.times,
+      source: result.source,
+      fetchedAt: Date.now(),
+    });
+  }
   return { times: result.times, source: result.source, dateKey };
 }
 

@@ -371,7 +371,7 @@ export function createAuthSheet(container: HTMLElement, options: AuthSheetOption
     const result = await options.client.signOut();
     setBusy(signOut, false);
     if (!result.ok) {
-      accountError.textContent = AUTH_COPY.authNameFailed;
+      accountError.textContent = AUTH_COPY.authSignOutFailed;
       return;
     }
 
