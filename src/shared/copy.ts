@@ -15,6 +15,8 @@ export const COPY = {
   hideUiHint: "Let the Courtyard fill the screen",
   showUiHint: "Bring the gentle controls back",
   courtyardPresence: "Quiet company gathers",
+  passTea: "Pass Tea",
+  hospitality: "Hospitality",
   teaShared: "Tea is shared",
   lanternGlow: "A lantern glows softly",
   fountainWhisper: "The fountain whispers",
