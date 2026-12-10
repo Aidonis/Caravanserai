@@ -1,1 +1,11 @@
+node_modules/
+dist/
+.wrangler/
+.vite/
+playwright-report/
+test-results/
+coverage/
+*.tsbuildinfo
+.DS_Store
+Thumbs.db
 .references/

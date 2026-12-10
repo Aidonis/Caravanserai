@@ -1,0 +1,35 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "caravan",
+  "main": "src/worker/index.ts",
+  "compatibility_date": "2026-04-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./dist/client",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application"
+  },
+  "durable_objects": {
+    "bindings": [
+      { "name": "Station", "class_name": "StationDO" },
+      { "name": "Courtyard", "class_name": "CourtyardDO" },
+      { "name": "Caravan", "class_name": "CaravanDO" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["StationDO", "CaravanDO"] },
+    { "tag": "v2", "new_classes": ["CourtyardDO"] }
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "caravan-db",
+      "database_id": "local-caravan-db",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "AUTH_EMAIL_MODE": "demo",
+    "AMBIENT_BOTS": "true"
+  }
+}

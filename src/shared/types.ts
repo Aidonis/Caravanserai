@@ -1,0 +1,56 @@
+/**
+ * Shared domain types for Project: Caravan (Spec #22 §2).
+ * Everything here is safe to send across the wire: no names, emails or user ids.
+ */
+
+export type AvatarState =
+  | "travelling"
+  | "resting"
+  | "reading"
+  | "reflecting"
+  | "cooking"
+  | "working";
+
+export type IntentionId =
+  | "healing"
+  | "guidance"
+  | "peace"
+  | "family"
+  | "hardship"
+  | "gratitude"
+  | "knowledge"
+  | "quiet";
+
+export type HeadwearId = 0 | 1 | 2 | 3 | 4 | 5 | 6;
+export type GarmentId = 0 | 1 | 2 | 3;
+export type ScarfId = 0 | 1 | 2 | 3;
+export type PaletteId = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
+
+/** The four-piece faceted look of an anonymous silhouette. */
+export interface AvatarStyle {
+  headwearId: HeadwearId;
+  garmentId: GarmentId;
+  scarfId: ScarfId;
+  paletteId: PaletteId;
+}
+
+/**
+ * The anonymous presence broadcast by a Courtyard.
+ * Deliberately contains no displayName, userId, email or session token.
+ */
+export interface VisitorSnapshot {
+  /** Ephemeral, per-connection presence handle. Not a durable user id. */
+  presenceId: string;
+  avatarStyle: AvatarStyle;
+  avatarState: AvatarState;
+  majlisIndex: number;
+  seatIndex: number;
+  quietMode: boolean;
+}
+
+/** A seat handed out by the Courtyard the visitor should connect to. */
+export interface CourtyardJoin {
+  stationId: string;
+  courtyardId: string;
+  wsPath: string;
+}

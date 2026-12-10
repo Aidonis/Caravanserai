@@ -1,0 +1,65 @@
+import type { AvatarState, IntentionId } from "./types";
+
+/** Six open-front hexagonal Majlis clusters of five seats each (Spec #22 §4). */
+export const COURTYARD_MAJLIS_COUNT = 6;
+export const MAJLIS_SEATS_PER_CLUSTER = 5;
+export const COURTYARD_CAPACITY = COURTYARD_MAJLIS_COUNT * MAJLIS_SEATS_PER_CLUSTER;
+
+/**
+ * Seat angles around an open-front hexagon (y-up world space).
+ * The camera-facing edge at -PI/2 is deliberately left empty so the tea tray and
+ * every avatar stay unoccluded. Seat 0 sits on the back edge, centred on PI/2.
+ */
+export const OPEN_FRONT_HEX_5_ANGLES: readonly number[] = [
+  Math.PI / 2,
+  Math.PI / 2 - 0.95,
+  Math.PI / 2 + 0.95,
+  Math.PI / 2 - 1.92,
+  Math.PI / 2 + 1.92,
+];
+
+export const AVATAR_STATE_IDS: readonly AvatarState[] = [
+  "travelling",
+  "resting",
+  "reading",
+  "reflecting",
+  "cooking",
+  "working",
+];
+
+export const INTENTION_IDS: readonly IntentionId[] = [
+  "healing",
+  "guidance",
+  "peace",
+  "family",
+  "hardship",
+  "gratitude",
+  "knowledge",
+  "quiet",
+];
+
+/** Exclusive upper bounds for each AvatarStyle facet. */
+export const AVATAR_STYLE_RANGES = {
+  headwearId: 7,
+  garmentId: 4,
+  scarfId: 4,
+  paletteId: 8,
+} as const;
+
+/** Warm earth and jewel palettes shared by every silhouette. */
+export const AVATAR_PALETTES = [
+  { robe: "#1d1822", trim: "#f0b46a", scarf: "#4e3a3d" },
+  { robe: "#191d24", trim: "#e9b873", scarf: "#37464a" },
+  { robe: "#241c1a", trim: "#e7a35c", scarf: "#5a4030" },
+  { robe: "#1b1d24", trim: "#edc27f", scarf: "#3a4356" },
+  { robe: "#201a26", trim: "#f2c988", scarf: "#4a3c50" },
+  { robe: "#18211f", trim: "#e6b06c", scarf: "#314740" },
+  { robe: "#241a20", trim: "#f3c07a", scarf: "#5c3b42" },
+  { robe: "#1d2027", trim: "#eab868", scarf: "#3d475c" },
+] as const;
+
+export const DEFAULT_STATION_ID = "global";
+export const DEFAULT_COURTYARD_ID = "courtyard-global";
+export const COURTYARD_WS_PARTY = "courtyard";
+
+export const PROTOCOL_VERSION = 1;
