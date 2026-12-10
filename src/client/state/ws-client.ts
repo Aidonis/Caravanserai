@@ -32,6 +32,8 @@ export interface ConnectCaravanOptions {
   identify: IdentifyMessage;
   onMessage(message: CaravanServerMessage): void;
   onState(state: WsConnectionState): void;
+  /** The Caravan refused this socket (signed out, dissolved, or not a member). */
+  onRefused?(): void;
 }
 
 export interface WsClient {
@@ -44,7 +46,7 @@ export interface WsClient {
   connectionCount(): number;
 }
 
-const CARAVAN_CLOSED_CODES = new Set([4001, 4003, 4004]);
+const CARAVAN_CLOSED_CODES = new Set([4001, 4003, 4004, 4005]);
 
 /**
  * Owns the single active WebSocket. Switching between the Station Courtyard
@@ -54,12 +56,16 @@ const CARAVAN_CLOSED_CODES = new Set([4001, 4003, 4004]);
  */
 export function createWsClient(): WsClient {
   let socket: PartySocket | null = null;
+  let pending: PartySocket | null = null;
   let activeMode: WsMode | null = null;
   let generation = 0;
 
   const closeCurrent = (): void => {
-    const current = socket;
+    // Keep the underlying handle so close() can stop a socket that is waiting
+    // to reconnect even though it no longer counts as live.
+    const current = pending ?? socket;
     socket = null;
+    pending = null;
     activeMode = null;
     if (current) {
       try {
@@ -84,6 +90,7 @@ export function createWsClient(): WsClient {
         shouldReconnectOnClose: (event) => event.code !== COURTYARD_FULL_CLOSE_CODE,
       });
       socket = next;
+      pending = next;
 
       let handledOverflow = false;
       const handleOverflow = (): void => {
@@ -95,6 +102,8 @@ export function createWsClient(): WsClient {
 
       next.addEventListener("open", () => {
         if (id !== generation) return;
+        socket = next;
+        activeMode = "courtyard";
         options.onState("open");
         next.send(JSON.stringify(options.identify));
       });
@@ -110,6 +119,8 @@ export function createWsClient(): WsClient {
       });
       next.addEventListener("close", (event) => {
         if (id !== generation) return;
+        socket = null;
+        activeMode = null;
         if (event.code === COURTYARD_FULL_CLOSE_CODE) {
           handleOverflow();
           return;
@@ -117,7 +128,10 @@ export function createWsClient(): WsClient {
         options.onState("closed");
       });
       next.addEventListener("error", () => {
-        if (id === generation) options.onState("closed");
+        if (id !== generation) return;
+        socket = null;
+        activeMode = null;
+        options.onState("closed");
       });
     },
 
@@ -133,9 +147,12 @@ export function createWsClient(): WsClient {
         shouldReconnectOnClose: (event) => !CARAVAN_CLOSED_CODES.has(event.code),
       });
       socket = next;
+      pending = next;
 
       next.addEventListener("open", () => {
         if (id !== generation) return;
+        socket = next;
+        activeMode = "caravan";
         options.onState("open");
         next.send(JSON.stringify(options.identify));
       });
@@ -145,11 +162,18 @@ export function createWsClient(): WsClient {
         if (!message) return;
         options.onMessage(message);
       });
-      next.addEventListener("close", () => {
-        if (id === generation) options.onState("closed");
+      next.addEventListener("close", (event) => {
+        if (id !== generation) return;
+        socket = null;
+        activeMode = null;
+        options.onState("closed");
+        if (CARAVAN_CLOSED_CODES.has(event.code)) options.onRefused?.();
       });
       next.addEventListener("error", () => {
-        if (id === generation) options.onState("closed");
+        if (id !== generation) return;
+        socket = null;
+        activeMode = null;
+        options.onState("closed");
       });
     },
 

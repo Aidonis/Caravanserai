@@ -201,8 +201,8 @@ describe("Caravan creation", () => {
   it("enforces the 1-8 cap, refuses the ninth scanner, and previews availability without names or counts", async () => {
     const clock = fakeClock();
     const worker = createWorker({ clock });
-    const owner = await signIn(worker, "Owner");
-    const caravan = await createCaravan(worker, owner.cookie, "Desert Rose");
+    const keeper = await signIn(worker, "Keeper");
+    const caravan = await createCaravan(worker, keeper.cookie, "Desert Rose");
 
     const openPreview = await worker.fetch(
       new Request(`http://example.com${invitePath(caravan.inviteCode)}`),
@@ -231,7 +231,7 @@ describe("Caravan creation", () => {
       "caravanName",
       "status",
     ]);
-    expect(fullText).not.toContain("Owner");
+    expect(fullText).not.toContain("Keeper");
     expect(fullText).not.toContain("Companion");
     expect(fullText).not.toMatch(/\b\d+\s*\/\s*\d+\b/);
     expect(fullText).not.toContain("members");
@@ -247,7 +247,7 @@ describe("Caravan creation", () => {
     expect(stored!.caravan_id).toBeNull();
 
     const current = await worker.fetch(
-      new Request("http://example.com/api/caravans/current", { headers: { cookie: owner.cookie } }),
+      new Request("http://example.com/api/caravans/current", { headers: { cookie: keeper.cookie } }),
       testEnv,
     );
     const currentBody = (await current.json()) as { caravan: CaravanBody };
@@ -259,12 +259,12 @@ describe("Caravan creation", () => {
   it("expires invite codes after seven days and lazily mints a fresh code when the Caravan is opened", async () => {
     const clock = fakeClock();
     const worker = createWorker({ clock });
-    const owner = await signIn(worker, "Owner");
-    const caravan = await createCaravan(worker, owner.cookie, "Seven Days");
+    const keeper = await signIn(worker, "Keeper");
+    const caravan = await createCaravan(worker, keeper.cookie, "Seven Days");
 
     clock.advance(24 * 60 * 60 * 1000);
     const stillFresh = await worker.fetch(
-      new Request("http://example.com/api/caravans/current", { headers: { cookie: owner.cookie } }),
+      new Request("http://example.com/api/caravans/current", { headers: { cookie: keeper.cookie } }),
       testEnv,
     );
     expect(((await stillFresh.json()) as { caravan: CaravanBody }).caravan.inviteCode).toBe(
@@ -273,7 +273,7 @@ describe("Caravan creation", () => {
 
     clock.advance(7 * 24 * 60 * 60 * 1000);
     const refreshed = await worker.fetch(
-      new Request("http://example.com/api/caravans/current", { headers: { cookie: owner.cookie } }),
+      new Request("http://example.com/api/caravans/current", { headers: { cookie: keeper.cookie } }),
       testEnv,
     );
     const refreshedBody = (await refreshed.json()) as { caravan: CaravanBody };
@@ -306,12 +306,12 @@ describe("Caravan creation", () => {
   it("keeps one Caravan at a time, asks before switching, then leaves the old circle cleanly", async () => {
     const clock = fakeClock();
     const worker = createWorker({ clock });
-    const ownerA = await signIn(worker, "Owner A");
-    const ownerB = await signIn(worker, "Owner B");
+    const keeperA = await signIn(worker, "Keeper A");
+    const keeperB = await signIn(worker, "Keeper B");
     const traveller = await signIn(worker, "Traveller");
 
-    const caravanA = await createCaravan(worker, ownerA.cookie, "First Circle");
-    const caravanB = await createCaravan(worker, ownerB.cookie, "Second Circle");
+    const caravanA = await createCaravan(worker, keeperA.cookie, "First Circle");
+    const caravanB = await createCaravan(worker, keeperB.cookie, "Second Circle");
     expect((await joinCaravan(worker, traveller.cookie, caravanA.inviteCode)).status).toBe(200);
 
     const prompt = await joinCaravan(worker, traveller.cookie, caravanB.inviteCode);
@@ -333,7 +333,7 @@ describe("Caravan creation", () => {
     expect(switchedBody.status).toBe("joined");
     expect(switchedBody.caravan.name).toBe("Second Circle");
     expect(switchedBody.caravan.members.map((member) => member.displayName).sort()).toEqual([
-      "Owner B",
+      "Keeper B",
       "Traveller",
     ]);
 
@@ -343,23 +343,23 @@ describe("Caravan creation", () => {
     expect(moved!.caravan_id).toBe(caravanB.caravanId);
 
     const oldCircle = await worker.fetch(
-      new Request("http://example.com/api/caravans/current", { headers: { cookie: ownerA.cookie } }),
+      new Request("http://example.com/api/caravans/current", { headers: { cookie: keeperA.cookie } }),
       testEnv,
     );
     const oldBody = (await oldCircle.json()) as { caravan: CaravanBody };
-    expect(oldBody.caravan.members.map((member) => member.displayName)).toEqual(["Owner A"]);
+    expect(oldBody.caravan.members.map((member) => member.displayName)).toEqual(["Keeper A"]);
 
-    const ownerSwitch = await joinCaravan(worker, ownerA.cookie, caravanB.inviteCode, true);
-    expect(ownerSwitch.status).toBe(200);
+    const keeperSwitch = await joinCaravan(worker, keeperA.cookie, caravanB.inviteCode, true);
+    expect(keeperSwitch.status).toBe(200);
 
     const nowInB = await worker.fetch(
-      new Request("http://example.com/api/caravans/current", { headers: { cookie: ownerA.cookie } }),
+      new Request("http://example.com/api/caravans/current", { headers: { cookie: keeperA.cookie } }),
       testEnv,
     );
     expect(((await nowInB.json()) as { caravan: CaravanBody }).caravan.name).toBe("Second Circle");
 
     const movedAgain = await testEnv.DB.prepare("SELECT caravan_id FROM users WHERE user_id = ?")
-      .bind(ownerA.user.userId)
+      .bind(keeperA.user.userId)
       .first<{ caravan_id: string | null }>();
     expect(movedAgain!.caravan_id).toBe(caravanB.caravanId);
 
@@ -370,16 +370,66 @@ describe("Caravan creation", () => {
     );
     expect(await dissolved.json()).toEqual({ caravanName: null, status: "expired" });
   });
+  it("hands keeper duties to the earliest recently-seen member, then falls back to the freshest", async () => {
+    const clock = fakeClock();
+    const worker = createWorker({ clock });
+    const keeper = await signIn(worker, "Handover Keeper");
+    const caravan = await createCaravan(worker, keeper.cookie, "Handover Circle");
+
+    clock.advance(60 * 60 * 1000);
+    const first = await signIn(worker, "First Companion");
+    expect((await joinCaravan(worker, first.cookie, caravan.inviteCode)).status).toBe(200);
+
+    clock.advance(60 * 60 * 1000);
+    const second = await signIn(worker, "Second Companion");
+    expect((await joinCaravan(worker, second.cookie, caravan.inviteCode)).status).toBe(200);
+
+    clock.advance(60 * 60 * 1000);
+    const third = await signIn(worker, "Third Companion");
+    expect((await joinCaravan(worker, third.cookie, caravan.inviteCode)).status).toBe(200);
+
+    const nextKeeper = await signIn(worker, "Next Keeper");
+    const target = await createCaravan(worker, nextKeeper.cookie, "Next Circle");
+    expect((await joinCaravan(worker, keeper.cookie, target.inviteCode, true)).status).toBe(200);
+
+    async function keeperOfOldCircle(): Promise<string> {
+      const response = await worker.fetch(
+        new Request("http://example.com/api/caravans/current", { headers: { cookie: first.cookie } }),
+        testEnv,
+      );
+      const body = (await response.json()) as { caravan: CaravanBody };
+      return body.caravan.keeperUserId;
+    }
+
+    expect(await keeperOfOldCircle()).toBe(first.user.userId);
+
+    // After everyone has rested for more than seven days, the freshest member
+    // inherits instead of the earliest-joined one.
+    clock.advance(8 * 24 * 60 * 60 * 1000);
+    const thirdKeeper = await signIn(worker, "Third Keeper");
+    const targetAfterRest = await createCaravan(worker, thirdKeeper.cookie, "After Rest");
+    expect((await joinCaravan(worker, first.cookie, targetAfterRest.inviteCode, true)).status).toBe(200);
+
+    const handover = await worker.fetch(
+      new Request("http://example.com/api/caravans/current", { headers: { cookie: second.cookie } }),
+      testEnv,
+    );
+    const handoverBody = (await handover.json()) as { caravan: CaravanBody };
+    expect(handoverBody.caravan.keeperUserId).toBe(third.user.userId);
+    expect(
+      handoverBody.caravan.members.find((member) => member.userId === third.user.userId)?.isKeeper,
+    ).toBe(true);
+  });
   it("carries Avatar State and Quiet Mode over a live Caravan socket without ever exposing lastSeenAt", async () => {
     const clock = fakeClock();
     const worker = createWorker({ clock });
-    const owner = await signIn(worker, "Owner");
-    const caravan = await createCaravan(worker, owner.cookie, "Night Watch");
+    const keeper = await signIn(worker, "Keeper");
+    const caravan = await createCaravan(worker, keeper.cookie, "Night Watch");
 
-    const ownerSocket = await openCaravanSocket(caravan.caravanId, owner.cookie);
-    const welcome = await nextCaravanMessage(ownerSocket);
+    const keeperSocket = await openCaravanSocket(caravan.caravanId, keeper.cookie);
+    const welcome = await nextCaravanMessage(keeperSocket);
     expect(welcome.type).toBe("caravan_welcome");
-    expect(welcome.selfUserId).toBe(owner.user.userId);
+    expect(welcome.selfUserId).toBe(keeper.user.userId);
 
     const welcomeCaravan = welcome.caravan as CaravanBody;
     expect(welcomeCaravan.name).toBe("Night Watch");
@@ -387,7 +437,7 @@ describe("Caravan creation", () => {
     expect(welcomeCaravan.members[0].online).toBe(true);
     expect(JSON.stringify(welcome)).not.toMatch(/lastSeenAt|last_seen_at/);
 
-    ownerSocket.socket.send(
+    keeperSocket.socket.send(
       JSON.stringify({
         type: "identify",
         avatarStyle: STYLE,
@@ -396,7 +446,7 @@ describe("Caravan creation", () => {
       }),
     );
 
-    const identified = await nextCaravanMessage(ownerSocket);
+    const identified = await nextCaravanMessage(keeperSocket);
     expect(identified.type).toBe("caravan_snapshot");
     const identifiedCaravan = identified.caravan as CaravanBody;
     expect(identifiedCaravan.members[0].avatarState).toBe("reading");
@@ -411,17 +461,17 @@ describe("Caravan creation", () => {
     expect(present.members).toHaveLength(2);
     expect(present.members.every((member) => member.online)).toBe(true);
 
-    const ownerSeesJoin = await nextCaravanMessage(ownerSocket);
-    const ownerView = ownerSeesJoin.caravan as CaravanBody;
-    expect(ownerView.members.map((member) => member.displayName).sort()).toEqual([
+    const keeperSeesJoin = await nextCaravanMessage(keeperSocket);
+    const keeperView = keeperSeesJoin.caravan as CaravanBody;
+    expect(keeperView.members.map((member) => member.displayName).sort()).toEqual([
       "Companion",
-      "Owner",
+      "Keeper",
     ]);
 
     companionSocket.close();
     await vi.waitFor(
       async () => {
-        const message = await nextCaravanMessage(ownerSocket);
+        const message = await nextCaravanMessage(keeperSocket);
         const view = message.caravan as CaravanBody;
         const companionMember = view.members.find((member) => member.displayName === "Companion");
         expect(companionMember?.online).toBe(false);
@@ -429,14 +479,14 @@ describe("Caravan creation", () => {
       { timeout: 5_000 },
     );
 
-    ownerSocket.close();
+    keeperSocket.close();
   });
   it("refuses a signed-in outsider who guesses the Caravan room without an invite", async () => {
     const clock = fakeClock();
     const worker = createWorker({ clock });
-    const owner = await signIn(worker, "Owner");
+    const keeper = await signIn(worker, "Keeper");
     const outsider = await signIn(worker, "Outsider");
-    const caravan = await createCaravan(worker, owner.cookie, "Private Circle");
+    const caravan = await createCaravan(worker, keeper.cookie, "Private Circle");
 
     const response = await SELF.fetch(
       `http://example.com/parties/caravan/${encodeURIComponent(caravan.caravanId)}`,
@@ -451,10 +501,10 @@ describe("Caravan creation", () => {
     await expect(closed).resolves.toBe(4005);
 
     const current = await worker.fetch(
-      new Request("http://example.com/api/caravans/current", { headers: { cookie: owner.cookie } }),
+      new Request("http://example.com/api/caravans/current", { headers: { cookie: keeper.cookie } }),
       testEnv,
     );
     const currentBody = (await current.json()) as { caravan: CaravanBody };
-    expect(currentBody.caravan.members.map((member) => member.displayName)).toEqual(["Owner"]);
+    expect(currentBody.caravan.members.map((member) => member.displayName)).toEqual(["Keeper"]);
   });
 });

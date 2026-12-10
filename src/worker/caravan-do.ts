@@ -1,11 +1,17 @@
 import { Server, type Connection, type ConnectionContext } from "partyserver";
 
 import { generateAvatarStyle, isValidAvatarStyle } from "../shared/avatar";
-import { CARAVAN_INVITE_TTL_MS, CARAVAN_MAX_MEMBERS } from "../shared/constants";
+import {
+  CARAVAN_INVITE_TTL_MS,
+  CARAVAN_MAX_MEMBERS,
+  CARAVAN_SUCCESSION_WINDOW_MS,
+} from "../shared/constants";
 import { isAvatarState, parseClientMessage } from "../shared/protocol";
 import type { AvatarState, AvatarStyle, CaravanMemberView, CaravanSnapshot } from "../shared/types";
 import { authenticateSession, type AuthenticatedSession } from "./auth";
 import type { Env } from "./env";
+import { systemClock } from "./env";
+import { isRecord, mintInviteCode, readJson } from "./helpers";
 import { jsonResponse } from "./http";
 
 interface CaravanRow {
@@ -14,7 +20,7 @@ interface CaravanRow {
   invite_code: string | null;
   invite_expires_at: number | null;
   keeper_user_id: string | null;
-  pending_keeper_handoff_json: string | null;
+  pending_keeper_handoff: string | null;
   created_at: number;
 }
 
@@ -57,26 +63,10 @@ interface CreateBody {
   now?: unknown;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
-
-async function readJson(request: Request): Promise<Record<string, unknown> | null> {
-  try {
-    const parsed: unknown = await request.json();
-    return isRecord(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-function nowFrom(body: { now?: unknown } | null, fallback = Date.now()): number {
+/** Prefer the caller's injected timestamp, falling back to the shared Clock. */
+function requestNow(body: { now?: unknown } | null): number {
   const value = body?.now;
-  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
-}
-
-function mintInviteCode(caravanId: string): string {
-  return `${caravanId}.${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
+  return typeof value === "number" && Number.isFinite(value) ? value : systemClock.now();
 }
 
 function parseStyle(value: unknown): AvatarStyle {
@@ -111,9 +101,17 @@ export class CaravanDO extends Server<Env> {
       invite_code TEXT,
       invite_expires_at INTEGER,
       keeper_user_id TEXT,
-      pending_keeper_handoff_json TEXT,
+      pending_keeper_handoff TEXT,
       created_at INTEGER NOT NULL
     )`;
+
+    // #23 owns this column name; rename local DOs created by an earlier build
+    // so persisted dev state keeps working with the canonical schema.
+    const columns = this.sql<{ name: string }>`SELECT name FROM pragma_table_info('caravan')`;
+    const names = new Set(columns.map((column) => column.name));
+    if (names.has("pending_keeper_handoff_json") && !names.has("pending_keeper_handoff")) {
+      this.sql`ALTER TABLE caravan RENAME COLUMN pending_keeper_handoff_json TO pending_keeper_handoff`;
+    }
 
     this.sql`CREATE TABLE IF NOT EXISTS members (
       user_id TEXT PRIMARY KEY,
@@ -151,7 +149,8 @@ export class CaravanDO extends Server<Env> {
   }
 
   async onConnect(connection: Connection, ctx: ConnectionContext): Promise<void> {
-    const session = await authenticateSession(ctx.request, this.env, Date.now());
+    const now = systemClock.now();
+    const session = await authenticateSession(ctx.request, this.env, now);
     if (!session) {
       connection.close(4003, "caravan_sign_in_required");
       return;
@@ -171,7 +170,6 @@ export class CaravanDO extends Server<Env> {
       return;
     }
 
-    const now = Date.now();
     const displayName = session.displayName?.trim();
     if (displayName) {
       this.sql`UPDATE members SET display_name = ${displayName} WHERE user_id = ${session.userId}`;
@@ -225,7 +223,7 @@ export class CaravanDO extends Server<Env> {
         return;
     }
 
-    this.sql`UPDATE members SET last_seen_at = ${Date.now()} WHERE user_id = ${presence.userId}`;
+    this.sql`UPDATE members SET last_seen_at = ${systemClock.now()} WHERE user_id = ${presence.userId}`;
     this.broadcastSnapshot(caravan);
   }
 
@@ -233,7 +231,7 @@ export class CaravanDO extends Server<Env> {
     const presence = this.presence.get(connection.id);
     this.presence.delete(connection.id);
     if (presence) {
-      this.sql`UPDATE members SET last_seen_at = ${Date.now()} WHERE user_id = ${presence.userId}`;
+      this.sql`UPDATE members SET last_seen_at = ${systemClock.now()} WHERE user_id = ${presence.userId}`;
     }
     const caravan = this.readCaravan();
     if (caravan) this.broadcastSnapshot(caravan);
@@ -244,7 +242,7 @@ export class CaravanDO extends Server<Env> {
     const existing = this.readCaravan();
     if (existing) return jsonResponse({ caravan: this.snapshot(existing) });
 
-    const now = nowFrom(body);
+    const now = requestNow(body);
     const name = typeof body?.name === "string" ? body.name.trim() : "";
     const inviteCode = typeof body?.inviteCode === "string" ? body.inviteCode : mintInviteCode(this.name);
     const inviteExpiresAt =
@@ -259,7 +257,7 @@ export class CaravanDO extends Server<Env> {
         : "Traveller";
     const style = parseStyle(keeper?.avatarStyle);
 
-    this.sql`INSERT INTO caravan (caravan_id, name, invite_code, invite_expires_at, keeper_user_id, pending_keeper_handoff_json, created_at)
+    this.sql`INSERT INTO caravan (caravan_id, name, invite_code, invite_expires_at, keeper_user_id, pending_keeper_handoff, created_at)
               VALUES (${this.name}, ${name}, ${inviteCode}, ${inviteExpiresAt}, ${keeperUserId}, NULL, ${now})`;
     this.sql`INSERT INTO members (user_id, display_name, avatar_style_json, slot_index, last_avatar_state, joined_at, last_seen_at)
               VALUES (${keeperUserId}, ${displayName}, ${JSON.stringify(style)}, 0, 'travelling', ${now}, ${now})`;
@@ -272,7 +270,7 @@ export class CaravanDO extends Server<Env> {
     const caravan = this.readCaravan();
     if (!caravan) return jsonResponse({ ok: false, error: "caravan_not_found" }, 404);
 
-    const fresh = this.ensureInvite(caravan, nowFrom(body));
+    const fresh = this.ensureInvite(caravan, requestNow(body));
     return jsonResponse({ caravan: this.snapshot(fresh) });
   }
 
@@ -281,7 +279,7 @@ export class CaravanDO extends Server<Env> {
     const caravan = this.readCaravan();
     if (!caravan) return jsonResponse({ status: "expired", caravanName: null });
 
-    const now = nowFrom(body);
+    const now = requestNow(body);
     const code = typeof body?.code === "string" ? body.code : "";
     const expired =
       caravan.invite_expires_at === null || caravan.invite_expires_at <= now || code !== caravan.invite_code;
@@ -302,7 +300,7 @@ export class CaravanDO extends Server<Env> {
     const userId = typeof body?.userId === "string" ? body.userId : "";
     if (!userId) return jsonResponse({ ok: false, error: "invalid_user" }, 400);
 
-    const now = nowFrom(body);
+    const now = requestNow(body);
     const existing = this.findMember(userId);
     if (existing) {
       const displayName = typeof body?.displayName === "string" ? body.displayName.trim() : "";
@@ -337,6 +335,7 @@ export class CaravanDO extends Server<Env> {
 
   private async handleLeave(request: Request): Promise<Response> {
     const body = await readJson(request);
+    const now = requestNow(body);
     const userId = typeof body?.userId === "string" ? body.userId : "";
     const caravan = this.readCaravan();
     if (!caravan) return jsonResponse({ ok: true, dissolved: true });
@@ -350,13 +349,32 @@ export class CaravanDO extends Server<Env> {
     }
 
     if (caravan.keeper_user_id === userId) {
-      const successor = this.sql<MemberRow>`SELECT * FROM members ORDER BY joined_at ASC, slot_index ASC LIMIT 1`[0];
+      const successor = this.chooseSuccessor(now);
       if (successor) {
         this.sql`UPDATE caravan SET keeper_user_id = ${successor.user_id} WHERE caravan_id = ${caravan.caravan_id}`;
       }
     }
 
     return jsonResponse({ ok: true, dissolved: false });
+  }
+
+  /**
+   * Hand the Caravan to a recently-seen member, earliest joined first. If no
+   * member has been seen within seven days, fall back to the freshest member.
+   */
+  private chooseSuccessor(now: number): MemberRow | null {
+    const members = this.sql<MemberRow>`SELECT * FROM members`;
+    if (members.length === 0) return null;
+
+    const windowStart = now - CARAVAN_SUCCESSION_WINDOW_MS;
+    const recentlySeen = members.filter((member) => member.last_seen_at >= windowStart);
+    if (recentlySeen.length > 0) {
+      recentlySeen.sort((a, b) => a.joined_at - b.joined_at || a.slot_index - b.slot_index);
+      return recentlySeen[0];
+    }
+
+    members.sort((a, b) => b.last_seen_at - a.last_seen_at || a.slot_index - b.slot_index);
+    return members[0];
   }
 
   private readCaravan(): CaravanRow | null {

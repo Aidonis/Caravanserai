@@ -1,8 +1,9 @@
 import { Server } from "partyserver";
 
 import { COURTYARD_CAPACITY } from "../shared/constants";
-import { jsonResponse } from "./http";
 import type { Env } from "./env";
+import { isRecord } from "./helpers";
+import { jsonResponse } from "./http";
 
 interface CourtyardDirectoryEntry {
   occupancy: number;
@@ -14,10 +15,6 @@ interface DirectoryReport {
   courtyardId: string;
   occupancy: number;
   capacity?: number;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
 }
 
 async function readJson(request: Request): Promise<unknown> {

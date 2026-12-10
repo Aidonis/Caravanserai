@@ -1,6 +1,7 @@
 import type { AvatarStyle } from "../shared/types";
 import { isValidAvatarStyle } from "../shared/avatar";
 import type { Clock, EmailProvider, Env } from "./env";
+import { readJson } from "./helpers";
 import { jsonResponse } from "./http";
 
 /** Ten-minute single-use code TTL (Spec #22 §2). */
@@ -130,22 +131,12 @@ function publicUser(row: UserRow): PublicUser {
   };
 }
 
-async function readJsonBody(request: Request): Promise<Record<string, unknown> | null> {
-  try {
-    const parsed: unknown = await request.json();
-    if (typeof parsed !== "object" || parsed === null) return null;
-    return parsed as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-}
-
 async function requestCode(
   request: Request,
   env: Env,
   deps: AuthDeps,
 ): Promise<Response> {
-  const body = await readJsonBody(request);
+  const body = await readJson(request);
   const email = normalizeEmail(body?.email);
   if (!email) {
     return jsonResponse({ ok: false, error: "invalid_email" }, 400);
@@ -180,7 +171,7 @@ async function verifyCode(
   env: Env,
   deps: AuthDeps,
 ): Promise<Response> {
-  const body = await readJsonBody(request);
+  const body = await readJson(request);
   const email = normalizeEmail(body?.email);
   const code = typeof body?.code === "string" ? body.code.trim() : "";
   if (!email) return jsonResponse({ ok: false, error: "invalid_email" }, 400);
@@ -338,7 +329,7 @@ async function updateDisplayName(
   const session = await currentUser(request, env, deps);
   if (!session) return jsonResponse({ ok: false, error: "unauthenticated" }, 401);
 
-  const body = await readJsonBody(request);
+  const body = await readJson(request);
   const raw = body?.displayName;
   if (typeof raw !== "string") {
     return jsonResponse({ ok: false, error: "invalid_display_name" }, 400);

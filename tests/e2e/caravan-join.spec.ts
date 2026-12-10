@@ -169,8 +169,8 @@ test.describe("Caravan creation, invite links & the Caravan | Station switcher",
   test("offers warm Station and Start-your-own fallbacks when the circle is full or the link expired", async ({
     page,
   }) => {
-    const host = await apiSignIn("Host");
-    const created = await host.post("/api/caravans", { data: { name: "Full Circle" } });
+    const keeper = await apiSignIn("Keeper");
+    const created = await keeper.post("/api/caravans", { data: { name: "Full Circle" } });
     expect(created.status()).toBe(200);
     const { caravan } = (await created.json()) as {
       caravan: { caravanId: string; inviteCode: string };
@@ -193,7 +193,7 @@ test.describe("Caravan creation, invite links & the Caravan | Station switcher",
     await expect(page.getByTestId("caravan-start-own")).toBeVisible();
 
     const fullText = await sheet.innerText();
-    expect(fullText).not.toContain("Host");
+    expect(fullText).not.toContain("Keeper");
     expect(fullText).not.toContain("Companion");
     expectNoHeadcount(fullText);
 
@@ -206,7 +206,7 @@ test.describe("Caravan creation, invite links & the Caravan | Station switcher",
     await expect(page.getByTestId("caravan-enter-station")).toBeVisible();
     await expect(page.getByTestId("caravan-start-own")).toBeVisible();
 
-    await host.dispose();
+    await keeper.dispose();
   });
 
   test("switches Caravan and Station over one active socket while carrying Avatar State and Quiet Mode", async ({

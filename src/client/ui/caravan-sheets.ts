@@ -1,6 +1,6 @@
 import { CARAVAN_COPY } from "../../shared/copy";
 import type { CaravanSnapshot } from "../../shared/types";
-import type { CaravanClient, InvitePreview } from "../state/caravan-client";
+import type { CaravanClient, InvitePreview, JoinOutcome } from "../state/caravan-client";
 import { qrSvg } from "../state/qr-svg";
 
 export interface CaravanSheetsOptions {
@@ -169,6 +169,43 @@ export function createCaravanSheets(
     return element;
   }
 
+  /** Route a join result into the one shared set of sheet views. */
+  function applyJoinOutcome(
+    outcome: JoinOutcome,
+    code: string,
+    fallbackCaravanName: string | null,
+    onError: () => void,
+  ): void {
+    if (outcome.status === "joined") {
+      close();
+      options.onCaravanEntered(outcome.caravan);
+      return;
+    }
+    if (outcome.status === "confirm_switch") {
+      view = {
+        kind: "switch",
+        code,
+        currentCaravanName: outcome.currentCaravanName,
+        targetCaravanName: outcome.targetCaravanName,
+      };
+      render();
+      return;
+    }
+    if (outcome.status === "full" || outcome.status === "expired") {
+      view = {
+        kind: "preview",
+        code,
+        preview: {
+          caravanName: outcome.caravanName ?? fallbackCaravanName,
+          status: outcome.status,
+        },
+      };
+      render();
+      return;
+    }
+    onError();
+  }
+
   function renderStart(): void {
     const fragment = document.createDocumentFragment();
     fragment.appendChild(header(CARAVAN_COPY.startJoinTitle));
@@ -220,31 +257,9 @@ export function createCaravanSheets(
       joinSubmit.disabled = true;
       const outcome = await options.client.join(code);
       joinSubmit.disabled = false;
-      if (outcome.status === "joined") {
-        close();
-        options.onCaravanEntered(outcome.caravan);
-        return;
-      }
-      if (outcome.status === "confirm_switch") {
-        view = {
-          kind: "switch",
-          code,
-          currentCaravanName: outcome.currentCaravanName,
-          targetCaravanName: outcome.targetCaravanName,
-        };
-        render();
-        return;
-      }
-      if (outcome.status === "full" || outcome.status === "expired") {
-        view = {
-          kind: "preview",
-          code,
-          preview: { caravanName: outcome.caravanName ?? null, status: outcome.status },
-        };
-        render();
-        return;
-      }
-      joinError.textContent = CARAVAN_COPY.joiningFailed;
+      applyJoinOutcome(outcome, code, null, () => {
+        joinError.textContent = CARAVAN_COPY.joiningFailed;
+      });
     });
     appendAll(joinForm, join.label, joinError, joinSubmit);
 
@@ -343,32 +358,10 @@ export function createCaravanSheets(
         join.disabled = true;
         const outcome = await options.client.join(code);
         join.disabled = false;
-        if (outcome.status === "joined") {
-          close();
-          options.onCaravanEntered(outcome.caravan);
-          return;
-        }
-        if (outcome.status === "confirm_switch") {
-          view = {
-            kind: "switch",
-            code,
-            currentCaravanName: outcome.currentCaravanName,
-            targetCaravanName: outcome.targetCaravanName,
-          };
-          render();
-          return;
-        }
-        if (outcome.status === "full" || outcome.status === "expired") {
-          view = {
-            kind: "preview",
-            code,
-            preview: { caravanName: outcome.caravanName ?? preview.caravanName, status: outcome.status },
-          };
-          render();
-          return;
-        }
-        availability.textContent = CARAVAN_COPY.joiningFailed;
-        availability.dataset.status = "error";
+        applyJoinOutcome(outcome, code, preview.caravanName, () => {
+          availability.textContent = CARAVAN_COPY.joiningFailed;
+          availability.dataset.status = "error";
+        });
       });
       fragment.appendChild(join);
     } else {
@@ -418,21 +411,9 @@ export function createCaravanSheets(
       confirm.disabled = true;
       const outcome = await options.client.join(code, true);
       confirm.disabled = false;
-      if (outcome.status === "joined") {
-        close();
-        options.onCaravanEntered(outcome.caravan);
-        return;
-      }
-      if (outcome.status === "full" || outcome.status === "expired") {
-        view = {
-          kind: "preview",
-          code,
-          preview: { caravanName: outcome.caravanName ?? targetName, status: outcome.status },
-        };
-        render();
-        return;
-      }
-      copy.textContent = CARAVAN_COPY.joiningFailed;
+      applyJoinOutcome(outcome, code, targetName, () => {
+        copy.textContent = CARAVAN_COPY.joiningFailed;
+      });
     });
     appendAll(actions, stay, confirm);
     fragment.appendChild(actions);

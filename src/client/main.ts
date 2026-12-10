@@ -416,6 +416,9 @@ function applyAuth(next: AuthUser | null): void {
     caravans?.close();
     caravan = null;
     caravanSelfId = null;
+    // An explicit sign-out drops the invite the visitor arrived with; the
+    // /join flow only keeps it across the sign-in it asks for.
+    pendingJoinCode = null;
     if (mode === "caravan") enterStation();
     return;
   }
@@ -843,6 +846,14 @@ function enterCaravan(next: CaravanSnapshot): void {
       }
       updateWsDataset();
     },
+    onRefused() {
+      // The Caravan refused the socket (signed out, dissolved, or no longer a
+      // member): fall back to the regional Station instead of stranding them.
+      caravan = null;
+      caravanSelfId = null;
+      caravans?.close();
+      enterStation();
+    },
   });
   updateWsDataset();
 }
@@ -856,10 +867,20 @@ async function openInviteDrawer(): Promise<void> {
   caravans?.openInvite(fresh);
 }
 
+async function loadCurrentCaravan(retries = 2): Promise<CaravanSnapshot | null> {
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const current = await caravanClient.current();
+    if (current.ok) return current.value;
+    if (attempt === retries) break;
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 300 * (attempt + 1)));
+  }
+  return null;
+}
+
 async function loadCaravanAndEnter(): Promise<void> {
-  const current = await caravanClient.current();
-  if (current.ok && current.value) {
-    enterCaravan(current.value);
+  const current = await loadCurrentCaravan();
+  if (current) {
+    enterCaravan(current);
     return;
   }
   caravans?.openStartOrJoin();
@@ -907,9 +928,9 @@ async function bootstrap(): Promise<void> {
   }
 
   if (restored.ok && restored.value?.caravanId) {
-    const current = await caravanClient.current();
-    if (current.ok && current.value) {
-      enterCaravan(current.value);
+    const current = await loadCurrentCaravan();
+    if (current) {
+      enterCaravan(current);
       return;
     }
   }

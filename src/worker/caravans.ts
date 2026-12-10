@@ -2,6 +2,7 @@ import { CARAVAN_INVITE_TTL_MS } from "../shared/constants";
 import type { CaravanSnapshot, InviteStatus } from "../shared/types";
 import { authenticateSession, type AuthenticatedSession } from "./auth";
 import type { Clock, Env } from "./env";
+import { mintInviteCode, readJson } from "./helpers";
 import { jsonResponse } from "./http";
 
 export interface CaravanDeps {
@@ -20,19 +21,6 @@ interface InviteResponse {
 
 const MAX_NAME_LENGTH = 40;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
-
-async function readJson(request: Request): Promise<Record<string, unknown> | null> {
-  try {
-    const parsed: unknown = await request.json();
-    return isRecord(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
 function normalizeName(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const name = value.trim();
@@ -46,10 +34,6 @@ function caravanIdFromInvite(code: string): string | null {
   if (separator <= 0) return null;
   const caravanId = code.slice(0, separator);
   return /^cav_[\w-]+$/.test(caravanId) ? caravanId : null;
-}
-
-function mintInviteCode(caravanId: string): string {
-  return `${caravanId}.${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
 }
 
 async function callCaravan(
@@ -212,7 +196,7 @@ async function joinInvite(
 
   // Leave the previous circle only after the target accepted the member.
   if (session.caravanId && session.caravanId !== caravanId) {
-    await callCaravan(env, session.caravanId, "/leave", { userId: session.userId }).catch(() => null);
+    await callCaravan(env, session.caravanId, "/leave", { userId: session.userId, now }).catch(() => null);
   }
 
   await env.DB.prepare("UPDATE users SET caravan_id = ? WHERE user_id = ?")
