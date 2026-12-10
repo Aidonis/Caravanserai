@@ -5,7 +5,10 @@ import type { AvatarState } from "../../shared/types";
 export interface BottomDockOptions {
   state: AvatarState;
   onAvatarState(): void;
+  /** One-tap group-wide hospitality, also reachable on the diegetic tea tray. */
   onPassTea(): void;
+  /** Opens the lower-middle intention wheel for a dock-chosen wall hook. */
+  onLight?(): void;
 }
 
 export interface BottomDock {
@@ -19,7 +22,9 @@ interface DockButtonParts {
   label: HTMLSpanElement;
 }
 
-function createDockButton(testId: string, eyebrowCopy: string, glyphText: string): DockButtonParts {
+const LANTERN_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6"/><path d="M10 3v2h4V3"/><path d="M8 8l2-3h4l2 3"/><path d="M6 9h12l-1.2 9H7.2L6 9Z"/><path d="M12 11v5"/></svg>`;
+
+function createDockButton(testId: string, eyebrowCopy: string, glyphContent: string): DockButtonParts {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "dock-button";
@@ -27,7 +32,7 @@ function createDockButton(testId: string, eyebrowCopy: string, glyphText: string
 
   const glyph = document.createElement("span");
   glyph.className = "dock-button__glyph";
-  glyph.textContent = glyphText;
+  glyph.innerHTML = glyphContent;
   glyph.setAttribute("aria-hidden", "true");
 
   const labelWrap = document.createElement("span");
@@ -46,9 +51,9 @@ function createDockButton(testId: string, eyebrowCopy: string, glyphText: string
 }
 
 /**
- * The thumb-zone action dock. The Avatar State button and Pass Tea & Dates
- * share their entry points with the diegetic avatars and tea tray fixture, so
- * both paths trigger exactly the same one-tap actions.
+ * The thumb-zone action dock. Every action maps 1:1 to an in-world fixture:
+ * Avatar State to the player's own silhouette, Pass Tea to the Majlis tea tray,
+ * and Light to the hanging Dua Lantern wall.
  */
 export function createBottomDock(container: HTMLElement, options: BottomDockOptions): BottomDock {
   const dock = document.createElement("div");
@@ -64,8 +69,17 @@ export function createBottomDock(container: HTMLElement, options: BottomDockOpti
   tea.button.setAttribute("aria-label", COPY.passTea);
   tea.button.addEventListener("click", options.onPassTea);
 
+  const light = createDockButton("dock-light", COPY.lightLanternTitle, "");
+  light.glyph.classList.add("dock-button__glyph--lantern");
+  light.glyph.innerHTML = LANTERN_ICON;
+  light.label.textContent = COPY.lightLantern;
+  light.button.setAttribute("aria-haspopup", "dialog");
+  light.button.setAttribute("aria-label", COPY.lightLanternTitle);
+  light.button.addEventListener("click", () => options.onLight?.());
+
   dock.appendChild(state.button);
   dock.appendChild(tea.button);
+  dock.appendChild(light.button);
   container.appendChild(dock);
 
   function setState(next: AvatarState): void {

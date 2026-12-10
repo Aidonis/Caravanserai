@@ -34,6 +34,9 @@ body {
   position: fixed;
   inset: 0;
   overflow: hidden;
+  /* clip, not hidden alone: a hidden overflow box can still be programmatically
+     scrolled by focus/scrollIntoView, which would slide the whole canvas. */
+  overflow: clip;
   touch-action: manipulation;
 }
 
@@ -880,6 +883,28 @@ button.place-pill:active {
   }
 }
 
+@media (max-width: 520px) {
+  /* Wrap onto a second line instead of hiding labels on a 390px phone; every
+     action stays reachable by one thumb without losing place context. */
+  .hud__top {
+    flex-wrap: wrap;
+    gap: 6px 8px;
+  }
+  .place-pill {
+    padding: 9px 11px;
+  }
+  .hud__actions {
+    gap: 4px;
+  }
+  .hud__button {
+    padding: 9px 10px;
+  }
+  .horizon-pill {
+    padding: 7px 9px;
+    font-size: 10.5px;
+  }
+}
+
 @media (max-width: 360px) {
   .hud__top {
     gap: 5px;
@@ -887,6 +912,354 @@ button.place-pill:active {
   .place-pill__sub,
   .hud__button span {
     display: none;
+  }
+}
+
+
+/* ---------- Dua Lantern dock icon ---------- */
+
+.dock-button__glyph--lantern {
+  display: inline-flex;
+  width: 19px;
+  height: 19px;
+  color: #f7c887;
+}
+
+.dock-button__glyph--lantern svg {
+  width: 100%;
+  height: 100%;
+}
+
+/* The dock and the wheel never share the thumb zone. */
+body.wheel-open .bottom-dock {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* ---------- 8-Icon intention wheel (Rub-el-Hizb + Thumb-Arc) ---------- */
+
+.wheel-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 34;
+  background: radial-gradient(circle at 50% 78%, rgba(24, 16, 38, 0.34), rgba(6, 5, 12, 0.68));
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+}
+
+.wheel-backdrop[hidden] {
+  display: none;
+}
+
+.intention-wheel-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 35;
+  pointer-events: none;
+}
+
+.intention-wheel-layer[hidden] {
+  display: none;
+}
+
+.wheel-tooltip {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--safe-bottom) + 424px);
+  transform: translate(-50%, 8px);
+  max-width: min(280px, calc(100vw - 48px));
+  padding: 10px 15px 11px;
+  border-radius: 14px;
+  background: rgba(20, 15, 32, 0.94);
+  border: 1px solid rgba(255, 228, 188, 0.28);
+  box-shadow: 0 14px 38px rgba(0, 0, 0, 0.46);
+  text-align: center;
+  color: #ffe8c4;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 150ms ease, transform 150ms ease, visibility 150ms ease;
+}
+
+.wheel-tooltip.is-visible {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0);
+}
+
+.wheel-tooltip__title {
+  display: block;
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  line-height: 1.2;
+}
+
+.wheel-tooltip__sub {
+  display: block;
+  margin-top: 3px;
+  font-size: 10px;
+  font-weight: 450;
+  color: rgba(255, 224, 178, 0.78);
+}
+
+.wheel-layouts {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--safe-bottom) + 388px);
+  transform: translateX(-50%);
+  display: flex;
+  gap: 5px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(18, 14, 29, 0.82);
+  border: 1px solid rgba(255, 228, 188, 0.16);
+  pointer-events: auto;
+}
+
+.wheel-layouts__option {
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 10px;
+  font-weight: 550;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.wheel-layouts__option.is-active {
+  background: rgba(245, 185, 99, 0.22);
+  color: #ffe3b8;
+}
+
+.intention-wheel {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--safe-bottom) + 92px);
+  transform: translateX(-50%);
+  width: 264px;
+  height: 264px;
+  pointer-events: none;
+}
+
+.intention-wheel::before {
+  content: "";
+  position: absolute;
+  inset: 22px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 228, 188, 0.16);
+  box-shadow:
+    inset 0 0 40px rgba(255, 190, 110, 0.08),
+    0 0 40px rgba(0, 0, 0, 0.22);
+}
+
+/* Keep the arc's layout switcher and hold tooltip close to its thumb corner. */
+.intention-wheel-layer.is-arc .wheel-layouts {
+  bottom: calc(var(--safe-bottom) + 252px);
+}
+
+.intention-wheel-layer.is-arc .wheel-tooltip {
+  bottom: calc(var(--safe-bottom) + 296px);
+}
+
+.intention-wheel.is-arc {
+  left: auto;
+  right: 8px;
+  bottom: calc(var(--safe-bottom) + 22px);
+  transform: none;
+  width: 256px;
+  height: 220px;
+}
+
+.intention-wheel.is-arc::before {
+  display: none;
+}
+
+.intention-wheel.is-arc.is-left-hand {
+  right: auto;
+  left: 8px;
+}
+
+.thumb-arc__ornament {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: rgba(245, 185, 99, 0.34);
+  stroke-width: 1.4;
+  stroke-dasharray: 4 5;
+  pointer-events: none;
+}
+
+.thumb-arc__ornament .thumb-arc__inner {
+  stroke: rgba(245, 185, 99, 0.22);
+  stroke-width: 1.1;
+}
+
+.rub-medallion {
+  position: absolute;
+  left: 132px;
+  top: 132px;
+  width: 58px;
+  height: 58px;
+  transform: translate(-50%, -50%) rotate(45deg);
+  border-radius: 14px;
+  border: 1px solid rgba(255, 228, 188, 0.22);
+  background: rgba(20, 15, 32, 0.9);
+  box-shadow: inset 0 0 18px rgba(255, 196, 112, 0.16);
+  pointer-events: none;
+}
+
+.wheel-petal {
+  position: absolute;
+  width: 48px;
+  height: 48px;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 15px;
+  border: 1px solid rgba(255, 228, 188, 0.2);
+  background:
+    radial-gradient(circle at 50% 34%, rgba(255, 240, 214, 0.14), rgba(18, 14, 29, 0.94) 72%);
+  color: var(--petal-tint, #ffe6b8);
+  box-shadow:
+    0 8px 22px rgba(0, 0, 0, 0.34),
+    inset 0 0 14px rgba(255, 190, 110, 0.08);
+  pointer-events: auto;
+  cursor: pointer;
+  touch-action: none;
+  transition: transform 120ms ease, box-shadow 160ms ease, border-color 160ms ease;
+}
+
+.wheel-petal svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.85;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.wheel-petal:hover,
+.wheel-petal:focus-visible {
+  border-color: var(--petal-tint, #f5b963);
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.38),
+    0 0 18px var(--petal-glow, rgba(245, 185, 99, 0.3));
+  outline: none;
+}
+
+.wheel-petal.is-holding {
+  transform: translate(-50%, -50%) scale(1.08);
+  border-color: var(--petal-tint, #f5b963);
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.4),
+    0 0 24px var(--petal-glow, rgba(245, 185, 99, 0.38));
+}
+
+.wheel-hint {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--safe-bottom) + 42px);
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100vw - 40px);
+  color: rgba(214, 202, 188, 0.74);
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  text-align: center;
+}
+
+/* ---------- Calm lantern notice ---------- */
+
+.calm-notice {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--safe-bottom) + 88px);
+  transform: translateX(-50%);
+  z-index: 36;
+  max-width: min(330px, calc(100vw - 40px));
+  padding: 10px 15px;
+  border-radius: 999px;
+  background: rgba(24, 18, 36, 0.94);
+  border: 1px solid rgba(245, 185, 99, 0.34);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+  color: #ffe3b8;
+  font-size: 12px;
+  line-height: 1.3;
+  text-align: center;
+}
+
+.calm-notice[hidden] {
+  display: none;
+}
+
+/* ---------- Diegetic Lantern glint under Hide UI ---------- */
+
+.lantern-glint {
+  position: fixed;
+  z-index: 17;
+  width: var(--glint-size, 42px);
+  height: var(--glint-size, 42px);
+  transform: translate(-50%, -50%);
+  border: none;
+  padding: 0;
+  background: transparent;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.lantern-glint[hidden] {
+  display: none;
+}
+
+.lantern-glint__ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1px dashed rgba(255, 214, 158, 0.66);
+  box-shadow: 0 0 16px rgba(255, 186, 104, 0.28);
+  animation: lantern-glint-pulse 3.2s ease-in-out infinite;
+}
+
+.lantern-glint__core {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ffdca4;
+  box-shadow: 0 0 12px rgba(255, 214, 158, 0.9);
+}
+
+@keyframes lantern-glint-pulse {
+  0%,
+  100% {
+    transform: scale(0.86);
+    opacity: 0.5;
+  }
+  50% {
+    transform: scale(1.04);
+    opacity: 0.95;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wheel-petal,
+  .wheel-tooltip {
+    transition: none;
+  }
+  .lantern-glint__ring {
+    animation: none;
   }
 }
 

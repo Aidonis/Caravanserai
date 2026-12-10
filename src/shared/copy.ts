@@ -19,6 +19,12 @@ export const COPY = {
   hospitality: "Hospitality",
   teaShared: "Tea is shared",
   lanternGlow: "A lantern glows softly",
+  lightLantern: "Light",
+  lightLanternTitle: "Dua Lantern",
+  wheelHint: "Tap an intention to light",
+  wheelHoldHint: "Hold to read",
+  lanternCooldown: "Your lantern is already glowing on the wall",
+  lanternWallWarming: "The lantern wall is still warming",
   fountainWhisper: "The fountain whispers",
   modeSwitchLabel: "Where to be",
 } as const;

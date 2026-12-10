@@ -48,6 +48,18 @@ export interface VisitorSnapshot {
   quietMode: boolean;
 }
 
+/** One physical Dua Lantern hanging on the Courtyard wall (zero PII). */
+export interface LanternOnWall {
+  id: string;
+  /** Physical preset hook index (0..15). */
+  hookIndex: number;
+  intentionId: IntentionId;
+  avatarStyle: AvatarStyle;
+  /** Prayer-window label such as "Iftar Glow" — never a raw timestamp. */
+  prayerWindow: string;
+  litAt: number;
+}
+
 /** A seat handed out by the Station for the Courtyard the visitor should connect to. */
 export interface CourtyardJoin {
   stationId: string;

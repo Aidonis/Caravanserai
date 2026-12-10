@@ -10,7 +10,12 @@ import {
   PROTOCOL_VERSION,
   TEA_COALESCE_MS,
 } from "../shared/constants";
-import { parseClientMessage } from "../shared/protocol";
+import { emptyLanternHooks, isLanternHooks, type LanternOnWall } from "../shared/lanterns";
+import {
+  parseClientMessage,
+  type LanternsMessage,
+  type LightLanternMessage,
+} from "../shared/protocol";
 import type { AvatarState, AvatarStyle, VisitorSnapshot } from "../shared/types";
 import type { Env } from "./env";
 
@@ -50,11 +55,15 @@ function stationIdFromRequest(request: Request): string {
  */
 export class CourtyardDO extends Server<Env> {
   private readonly visitors = new Map<string, CourtyardVisitor>();
+  private wallHooks: (LanternOnWall | null)[] = emptyLanternHooks();
+  private lanternQueue: LanternsMessage[] = [];
+  private lanternTimer: ReturnType<typeof setTimeout> | null = null;
   private teaRippleTimer: ReturnType<typeof setTimeout> | null = null;
 
   onStart(): void {
     // Explicitly no storage: a Courtyard dissolves with its last visitor.
     this.visitors.clear();
+    this.wallHooks = emptyLanternHooks();
     if (this.teaRippleTimer !== null) {
       clearTimeout(this.teaRippleTimer);
       this.teaRippleTimer = null;
@@ -94,6 +103,10 @@ export class CourtyardDO extends Server<Env> {
     // by the time the next visitor asks where to sit.
     await this.reportOccupancy(stationId);
 
+    // Hydrate the sixteen Station-level wall hooks before the first frame so a
+    // late visitor never sees an empty wall while the Station already glows.
+    this.wallHooks = await this.fetchStationLanterns(stationId);
+
     const welcome = {
       type: "welcome" as const,
       protocol: PROTOCOL_VERSION,
@@ -103,6 +116,7 @@ export class CourtyardDO extends Server<Env> {
       majlisIndex: visitor.majlisIndex,
       seatIndex: visitor.seatIndex,
       snapshot: this.snapshot(),
+      lanterns: this.wallHooks,
     };
     connection.send(JSON.stringify(welcome));
 
@@ -148,6 +162,9 @@ export class CourtyardDO extends Server<Env> {
         // is ever attached. Pulses inside the window collapse into one ripple.
         this.scheduleTeaRipple();
         break;
+      case "light_lantern":
+        void this.lightLantern(connection, visitor, parsed);
+        break;
     }
   }
 
@@ -156,6 +173,83 @@ export class CourtyardDO extends Server<Env> {
     this.visitors.delete(connection.id);
     await this.reportOccupancy(visitor?.stationId ?? DEFAULT_STATION_ID);
     this.broadcastSnapshot();
+  }
+
+  private async fetchStationLanterns(stationId: string): Promise<(LanternOnWall | null)[]> {
+    try {
+      const stub = this.env.Station.get(this.env.Station.idFromName(stationId));
+      const response = await stub.fetch("https://station/lanterns", { method: "GET" });
+      if (!response.ok) return emptyLanternHooks();
+      const body = (await response.json()) as { hooks?: unknown };
+      return isLanternHooks(body.hooks) ? body.hooks : emptyLanternHooks();
+    } catch {
+      return emptyLanternHooks();
+    }
+  }
+
+  /**
+   * StationDO owns the cooldown and hook allocation. A successful light updates
+   * this Courtyard's wall immediately; bursts are broadcast one-by-one so the
+   * ember arrivals never clump into a single flash.
+   */
+  private async lightLantern(
+    connection: Connection,
+    visitor: CourtyardVisitor,
+    message: LightLanternMessage,
+  ): Promise<void> {
+    try {
+      const stub = this.env.Station.get(this.env.Station.idFromName(visitor.stationId));
+      const response = await stub.fetch("https://station/lanterns", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          intentionId: message.intentionId,
+          avatarStyle: message.avatarStyle,
+          prayerWindow: message.prayerWindow,
+          anonToken: message.anonToken,
+          ...(message.hookIndex === undefined ? {} : { hookIndex: message.hookIndex }),
+        }),
+      });
+      if (!response.ok) return;
+
+      const result = (await response.json()) as {
+        ok?: boolean;
+        message?: string;
+        hooks?: unknown;
+        lantern?: { hookIndex?: number };
+      };
+
+      if (result.ok !== true) {
+        if (typeof result.message === "string") {
+          connection.send(JSON.stringify({ type: "lantern_cooldown", message: result.message }));
+        }
+        return;
+      }
+
+      if (!isLanternHooks(result.hooks)) return;
+      this.wallHooks = result.hooks;
+      const litHookIndex =
+        typeof result.lantern?.hookIndex === "number" ? result.lantern.hookIndex : null;
+      this.queueLanternBroadcast({ type: "lanterns", hooks: this.wallHooks, litHookIndex });
+    } catch {
+      // A calm Station remains usable if the lantern wall is unreachable.
+    }
+  }
+
+  private queueLanternBroadcast(message: LanternsMessage): void {
+    this.lanternQueue.push(message);
+    if (this.lanternTimer !== null) return;
+
+    const flush = (): void => {
+      const next = this.lanternQueue.shift();
+      if (!next) {
+        this.lanternTimer = null;
+        return;
+      }
+      this.broadcast(JSON.stringify(next));
+      this.lanternTimer = setTimeout(flush, 160);
+    };
+    flush();
   }
 
   private scheduleTeaRipple(): void {

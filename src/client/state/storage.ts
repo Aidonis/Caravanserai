@@ -14,6 +14,7 @@ export const STORAGE_KEYS = {
   preferredStationId: `${STORAGE_PREFIX}preferredStationId`,
   horizonPillMode: `${STORAGE_PREFIX}horizonPillMode`,
   horizonPillWithinMinutes: `${STORAGE_PREFIX}horizonPillWithinMinutes`,
+  wheelLayout: `${STORAGE_PREFIX}wheelLayout`,
   prayerDayPrefix: `${STORAGE_PREFIX}prayerDay:`,
 } as const;
 
@@ -123,6 +124,18 @@ export function loadHorizonPillWithinMinutes(): number {
 export function saveHorizonPillWithinMinutes(minutes: number): void {
   const safe = Math.min(180, Math.max(1, Math.round(minutes)));
   writeJson(STORAGE_KEYS.horizonPillWithinMinutes, safe);
+}
+
+/** Default lower-middle Rub-el-Hizb wheel, or an opt-in corner Thumb-Arc. */
+export type WheelLayout = "rub" | "arc-r" | "arc-l";
+
+export function loadWheelLayout(): WheelLayout {
+  const stored: unknown = readJson<unknown>(STORAGE_KEYS.wheelLayout, "rub");
+  return stored === "arc-r" || stored === "arc-l" ? stored : "rub";
+}
+
+export function saveWheelLayout(layout: WheelLayout): void {
+  writeJson(STORAGE_KEYS.wheelLayout, layout === "arc-r" || layout === "arc-l" ? layout : "rub");
 }
 
 export interface CachedPrayerDay {

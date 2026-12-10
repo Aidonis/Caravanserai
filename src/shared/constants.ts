@@ -1,4 +1,4 @@
-import type { AvatarState, IntentionId } from "./types";
+import type { AvatarState } from "./types";
 
 /** Six open-front hexagonal Majlis clusters of five seats each (Spec #22 §4). */
 export const COURTYARD_MAJLIS_COUNT = 6;
@@ -40,17 +40,6 @@ export const AVATAR_STATE_IDS: readonly AvatarState[] = [
   "working",
 ];
 
-export const INTENTION_IDS: readonly IntentionId[] = [
-  "healing",
-  "guidance",
-  "peace",
-  "family",
-  "hardship",
-  "gratitude",
-  "knowledge",
-  "quiet",
-];
-
 /** Exclusive upper bounds for each AvatarStyle facet. */
 export const AVATAR_STYLE_RANGES = {
   headwearId: 7,
@@ -75,3 +64,27 @@ export const DEFAULT_STATION_ID = "global";
 export const COURTYARD_WS_PARTY = "courtyard";
 
 export const PROTOCOL_VERSION = 1;
+
+/** One anonymous visitor may light one lantern every fifteen quiet minutes. */
+export const LANTERN_COOLDOWN_MS = 15 * 60 * 1000;
+
+/** A lit lantern warms from radiant to soft ember over three hours. */
+export const LANTERN_EMBER_FADE_MS = 3 * 60 * 60 * 1000;
+
+/** Lanterns persist on the rolling Station wall and board for a full day. */
+export const LANTERN_ROLLING_TTL_MS = 24 * 60 * 60 * 1000;
+
+/** The Station Lantern Board is capped internally at fifty rows. */
+export const LANTERN_BOARD_CAP = 50;
+
+/**
+ * Gentle Breeze chain pendulum constants (Spec #22 §4). Kept in one place so
+ * the client renderer and the tests share the exact tuned feel.
+ */
+export const LANTERN_PENDULUM_GENTLE = {
+  gravity: 11.5,
+  damping: 1.45,
+  hangImpulse: 2.1,
+  nudgeImpulse: 1.2,
+  breezeAmp: 0.025,
+} as const;
