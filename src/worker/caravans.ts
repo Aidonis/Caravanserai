@@ -1,4 +1,4 @@
-import { CARAVAN_INVITE_TTL_MS } from "../shared/constants";
+import { CARAVAN_INVITE_TTL_MS, CARAVAN_NAME_MAX_LENGTH } from "../shared/constants";
 import type { CaravanSnapshot, InviteStatus } from "../shared/types";
 import { authenticateSession, type AuthenticatedSession } from "./auth";
 import type { Clock, Env } from "./env";
@@ -19,13 +19,11 @@ interface InviteResponse {
   caravanId?: string;
 }
 
-const MAX_NAME_LENGTH = 40;
-
 function normalizeName(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const name = value.trim();
   const length = [...name].length;
-  if (length < 1 || length > MAX_NAME_LENGTH) return null;
+  if (length < 1 || length > CARAVAN_NAME_MAX_LENGTH) return null;
   return name;
 }
 
@@ -62,6 +60,59 @@ async function readSnapshot(response: Response): Promise<CaravanSnapshot | null>
 
 function unauthorized(): Response {
   return jsonResponse({ ok: false, error: "unauthenticated" }, 401);
+}
+
+function normalizeRename(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const name = value.trim();
+  const length = [...name].length;
+  if (length < 1 || length > CARAVAN_NAME_MAX_LENGTH) return null;
+  return name;
+}
+
+interface CaravanActionResult {
+  status: number;
+  payload: Record<string, unknown> | null;
+}
+
+/**
+ * Forward one Keeper action to the CaravanDO. The DO itself compares
+ * keeperUserId === userId, so a member can never govern by guessing a route.
+ */
+async function caravanAction(
+  env: Env,
+  deps: CaravanDeps,
+  session: AuthenticatedSession,
+  path: string,
+  body: Record<string, unknown>,
+): Promise<CaravanActionResult> {
+  if (!session.caravanId) {
+    return { status: 409, payload: { ok: false, error: "not_in_caravan" } };
+  }
+
+  const response = await callCaravan(env, session.caravanId, path, {
+    ...body,
+    userId: session.userId,
+    now: deps.clock.now(),
+  });
+
+  let payload: unknown = null;
+  try {
+    payload = await response.json();
+  } catch {
+    payload = null;
+  }
+  return {
+    status: response.status,
+    payload: payload !== null && typeof payload === "object" ? (payload as Record<string, unknown>) : null,
+  };
+}
+
+function sendCaravanAction(result: CaravanActionResult): Response {
+  if (result.status !== 200) {
+    return jsonResponse(result.payload ?? { ok: false, error: "caravan_unavailable" }, result.status);
+  }
+  return jsonResponse(result.payload);
 }
 
 async function createCaravan(
@@ -103,12 +154,29 @@ async function createCaravan(
   return jsonResponse({ caravan });
 }
 
+/** Read and clear the one-shot departure notice left by an offline removal. */
+async function consumeRemovedNotice(env: Env, userId: string): Promise<string | null> {
+  const row = await env.DB.prepare("SELECT removed_caravan_name FROM users WHERE user_id = ?")
+    .bind(userId)
+    .first<{ removed_caravan_name: string | null }>();
+  const removedCaravanName = row?.removed_caravan_name ?? null;
+  if (removedCaravanName !== null) {
+    await env.DB.prepare("UPDATE users SET removed_caravan_name = NULL WHERE user_id = ?")
+      .bind(userId)
+      .run();
+  }
+  return removedCaravanName;
+}
+
 async function currentCaravan(
   env: Env,
   deps: CaravanDeps,
   session: AuthenticatedSession,
 ): Promise<Response> {
-  if (!session.caravanId) return jsonResponse({ caravan: null });
+  const removedCaravanName = await consumeRemovedNotice(env, session.userId);
+  const notice = removedCaravanName === null ? {} : { removedCaravanName };
+
+  if (!session.caravanId) return jsonResponse({ caravan: null, ...notice });
 
   const response = await callCaravan(env, session.caravanId, "/snapshot", { now: deps.clock.now() });
   const caravan = await readSnapshot(response);
@@ -117,10 +185,10 @@ async function currentCaravan(
     await env.DB.prepare("UPDATE users SET caravan_id = NULL WHERE user_id = ?")
       .bind(session.userId)
       .run();
-    return jsonResponse({ caravan: null });
+    return jsonResponse({ caravan: null, ...notice });
   }
 
-  return jsonResponse({ caravan });
+  return jsonResponse({ caravan, ...notice });
 }
 
 async function invitePreview(code: string, env: Env, deps: CaravanDeps): Promise<Response> {
@@ -231,6 +299,89 @@ export async function handleCaravanRequest(
     const session = await authenticateSession(request, env, now);
     if (!session) return unauthorized();
     return currentCaravan(env, deps, session);
+  }
+
+  if (url.pathname === "/api/caravans/current/name") {
+    if (request.method !== "PATCH") return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+    const session = await authenticateSession(request, env, now);
+    if (!session) return unauthorized();
+    const body = await readJson(request);
+    const name = normalizeRename(body?.name);
+    if (!name) return jsonResponse({ ok: false, error: "invalid_name" }, 400);
+    return sendCaravanAction(await caravanAction(env, deps, session, "/rename", { name }));
+  }
+
+  if (url.pathname === "/api/caravans/current/invite/rotate") {
+    if (request.method !== "POST") return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+    const session = await authenticateSession(request, env, now);
+    if (!session) return unauthorized();
+    return sendCaravanAction(await caravanAction(env, deps, session, "/invite/rotate", {}));
+  }
+
+  if (url.pathname === "/api/caravans/current/invite/revoke") {
+    if (request.method !== "POST") return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+    const session = await authenticateSession(request, env, now);
+    if (!session) return unauthorized();
+    return sendCaravanAction(await caravanAction(env, deps, session, "/invite/revoke", {}));
+  }
+
+  if (url.pathname === "/api/caravans/current/handoff") {
+    const session = await authenticateSession(request, env, now);
+    if (!session) return unauthorized();
+
+    if (request.method === "POST") {
+      const body = await readJson(request);
+      const targetUserId = typeof body?.targetUserId === "string" ? body.targetUserId : "";
+      if (!targetUserId) return jsonResponse({ ok: false, error: "invalid_target" }, 400);
+      return sendCaravanAction(
+        await caravanAction(env, deps, session, "/handoff", { targetUserId }),
+      );
+    }
+    if (request.method === "DELETE") {
+      return sendCaravanAction(await caravanAction(env, deps, session, "/handoff/cancel", {}));
+    }
+    return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+  }
+
+  if (url.pathname === "/api/caravans/current/handoff/respond") {
+    if (request.method !== "POST") return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+    const session = await authenticateSession(request, env, now);
+    if (!session) return unauthorized();
+    const body = await readJson(request);
+    if (typeof body?.accept !== "boolean") {
+      return jsonResponse({ ok: false, error: "invalid_response" }, 400);
+    }
+    return sendCaravanAction(
+      await caravanAction(env, deps, session, "/handoff/respond", { accept: body.accept }),
+    );
+  }
+
+  if (url.pathname === "/api/caravans/current/remove") {
+    if (request.method !== "POST") return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+    const session = await authenticateSession(request, env, now);
+    if (!session) return unauthorized();
+    const body = await readJson(request);
+    const targetUserId = typeof body?.targetUserId === "string" ? body.targetUserId : "";
+    if (!targetUserId) return jsonResponse({ ok: false, error: "invalid_target" }, 400);
+
+    const result = await caravanAction(env, deps, session, "/remove", {
+      targetUserId,
+      rotateInvite: body?.rotateInvite !== false,
+    });
+    if (result.status === 200 && session.caravanId) {
+      // The removed member keeps their account and Display Name; only the
+      // single-Caravan membership reference is cleared. A member who was away
+      // receives the calm departure copy on their next /current check.
+      const removedCaravanName =
+        typeof result.payload?.caravanName === "string" ? result.payload.caravanName : null;
+      const notice = result.payload?.notifiedRemoved === true ? null : removedCaravanName;
+      await env.DB.prepare(
+        "UPDATE users SET caravan_id = NULL, removed_caravan_name = ? WHERE user_id = ? AND caravan_id = ?",
+      )
+        .bind(notice, targetUserId, session.caravanId)
+        .run();
+    }
+    return sendCaravanAction(result);
   }
 
   const inviteMatch = /^\/api\/invites\/([^/]+)$/.exec(url.pathname);

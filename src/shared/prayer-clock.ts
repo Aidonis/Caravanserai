@@ -6,6 +6,7 @@
 
 import { synodicPhaseAt } from "./lunar";
 import { STATIONS, utcOffsetMinutesAt, type Station } from "./stations";
+import { isRecord } from "./validation";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -89,10 +90,6 @@ interface ZonedParts {
   hour: number;
   minute: number;
   second: number;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
 }
 
 function zonedParts(epoch: number, timeZone: string): ZonedParts {

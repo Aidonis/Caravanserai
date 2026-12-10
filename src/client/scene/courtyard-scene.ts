@@ -33,6 +33,15 @@ const CAGE_HEIGHT = 3.05;
 const CAGE_RADIUS = 1.55;
 const GLASS_OFFSET = 1.7;
 
+/**
+ * A collective Say Ameen resonance blooms the Courtyard rim and every avatar
+ * rim, then decays smoothly back to the active atmosphere baseline.
+ */
+const RIM_BLOOM_COLOR = new THREE.Color(0xffc478);
+const RIM_BLOOM_LIGHT_GAIN = 1.15;
+const RIM_BLOOM_AVATAR_GAIN = 0.42;
+const RIM_BLOOM_DECAY_PER_SECOND = 2.1;
+
 interface AvatarEntry {
   group: THREE.Group;
   appearanceKey: string;
@@ -91,6 +100,8 @@ export interface CourtyardScene {
   start(): void;
   stop(): void;
   pulseWarmth(): void;
+  /** A shared Say Ameen resonance swells Courtyard warmth by collective tier. */
+  pulseAmeen(resonanceTier: number): void;
   setSelf(connectionId: string, majlisIndex: number): void;
   applySnapshot(snapshot: VisitorSnapshot[]): void;
   setCaravanActive(active: boolean): void;
@@ -314,6 +325,12 @@ export function createCourtyardScene(
   const rimLight = new THREE.DirectionalLight(0xd99a6a, 0.9);
   rimLight.position.set(-18, 10, 10);
   scene.add(rimLight);
+
+  // The active atmosphere owns the rim baseline; Say Ameen adds a temporary
+  // bloom on top that decays back to it every frame.
+  let baselineRimIntensity = rimLight.intensity;
+  let rimBloomLevel = 0;
+  let lastAvatarBloom = -1;
   // Restrained Badr fill; its intensity is capped at 40% of the daylight bounce.
   const lunarFill = new THREE.HemisphereLight(0x9fb8ff, 0x141a2e, 0);
   lunarFill.position.set(-14, 24, 12);
@@ -569,16 +586,20 @@ export function createCourtyardScene(
 
   const tintAvatar = (group: THREE.Group): void => {
     if (!lastAtmosphere) return;
+    const bloom = rimBloomLevel;
     setAvatarAtmosphere(group, {
-      rimColor: new THREE.Color().setRGB(
-        lastAtmosphere.horizon[0] * 0.72 + lastAtmosphere.light[0] * 0.28,
-        lastAtmosphere.horizon[1] * 0.72 + lastAtmosphere.light[1] * 0.28,
-        lastAtmosphere.horizon[2] * 0.72 + lastAtmosphere.light[2] * 0.28,
-      ),
+      rimColor: new THREE.Color()
+        .setRGB(
+          lastAtmosphere.horizon[0] * 0.72 + lastAtmosphere.light[0] * 0.28,
+          lastAtmosphere.horizon[1] * 0.72 + lastAtmosphere.light[1] * 0.28,
+          lastAtmosphere.horizon[2] * 0.72 + lastAtmosphere.light[2] * 0.28,
+        )
+        .lerp(RIM_BLOOM_COLOR, bloom * 0.5),
       rimIntensity:
         0.18 +
         lastAtmosphere.nightFactor * 0.12 +
-        Math.max(lastAtmosphere.suhoorGlow, lastAtmosphere.iftarGlow) * 0.55,
+        Math.max(lastAtmosphere.suhoorGlow, lastAtmosphere.iftarGlow) * 0.55 +
+        bloom * RIM_BLOOM_AVATAR_GAIN,
       ambientColor: new THREE.Color().setRGB(
         lastAtmosphere.ambientColor[0] * 0.7 + 0.15,
         lastAtmosphere.ambientColor[1] * 0.7 + 0.17,
@@ -625,7 +646,9 @@ export function createCourtyardScene(
     key.color.setRGB(atmosphere.light[0], atmosphere.light[1], atmosphere.light[2]);
     key.intensity = atmosphere.lightIntensity * 0.92;
     rimLight.color.setRGB(atmosphere.horizon[0], atmosphere.horizon[1], atmosphere.horizon[2]);
-    rimLight.intensity = 0.55 + atmosphere.nightFactor * 0.35 + Math.max(atmosphere.suhoorGlow, atmosphere.iftarGlow) * 0.7;
+    baselineRimIntensity =
+      0.55 + atmosphere.nightFactor * 0.35 + Math.max(atmosphere.suhoorGlow, atmosphere.iftarGlow) * 0.7;
+    rimLight.intensity = baselineRimIntensity + rimBloomLevel * RIM_BLOOM_LIGHT_GAIN;
     lunarFill.intensity = atmosphere.lunarFill * 2.4;
 
     (floorGlow.material as THREE.SpriteMaterial).opacity =
@@ -896,6 +919,18 @@ export function createCourtyardScene(
     }
   };
 
+  /**
+   * Swell the Courtyard rim and every silhouette's fresnel rim from the active
+   * atmosphere baseline. Avatar tints refresh only on a coarse quantization, so
+   * a decaying bloom never allocates a color per avatar per frame.
+   */
+  const applyRimBloom = (): void => {
+    rimLight.intensity = baselineRimIntensity + rimBloomLevel * RIM_BLOOM_LIGHT_GAIN;
+    if (rimBloomLevel > 0 && Math.abs(rimBloomLevel - lastAvatarBloom) < 0.04) return;
+    lastAvatarBloom = rimBloomLevel;
+    for (const entry of avatars.values()) tintAvatar(entry.group);
+  };
+
   let lastRenderAt = Number.NEGATIVE_INFINITY;
 
   const animate = () => {
@@ -949,6 +984,12 @@ export function createCourtyardScene(
     (warmth.material as THREE.SpriteMaterial).opacity = warmthLevel * 0.72;
     warmthLight.intensity = warmthLevel * 260;
 
+    if (rimBloomLevel > 0) {
+      rimBloomLevel *= Math.exp(-dt * RIM_BLOOM_DECAY_PER_SECOND);
+      if (rimBloomLevel < 0.01) rimBloomLevel = 0;
+      applyRimBloom();
+    }
+
     updateLanternTargets();
     ripples.update(elapsed);
 
@@ -987,6 +1028,13 @@ export function createCourtyardScene(
     },
     pulseWarmth() {
       warmthLevel = 1;
+      ripples.trigger((performance.now() - startedAt) / 1000);
+    },
+    pulseAmeen(resonanceTier) {
+      const tier = Math.max(1, Math.min(4, Math.round(resonanceTier)));
+      warmthLevel = Math.max(warmthLevel, 0.52 + tier * 0.12);
+      rimBloomLevel = Math.min(1, Math.max(rimBloomLevel, 0.45 + tier * 0.14));
+      applyRimBloom();
       ripples.trigger((performance.now() - startedAt) / 1000);
     },
     setSelf(connectionId, majlisIndex) {

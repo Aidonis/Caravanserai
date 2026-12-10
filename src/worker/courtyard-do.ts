@@ -1,7 +1,15 @@
 import { Server, type Connection, type ConnectionContext } from "partyserver";
 
+import {
+  advanceAmeenPacing,
+  createAmeenPacingState,
+  enqueueAmeenWindow,
+  nextAmeenWakeAt,
+  resonanceTierForCount,
+} from "../shared/ameen";
 import { generateAvatarStyle } from "../shared/avatar";
 import {
+  AMEEN_COALESCE_MS,
   COURTYARD_CAPACITY,
   COURTYARD_FULL_CLOSE_CODE,
   COURTYARD_FULL_CLOSE_REASON,
@@ -10,14 +18,20 @@ import {
   PROTOCOL_VERSION,
   TEA_COALESCE_MS,
 } from "../shared/constants";
-import { emptyLanternHooks, isLanternHooks, type LanternOnWall } from "../shared/lanterns";
+import {
+  emptyLanternHooks,
+  isLanternHooks,
+  isLanternOnWall,
+  type LanternOnWall,
+} from "../shared/lanterns";
 import {
   parseClientMessage,
   type LanternsMessage,
   type LightLanternMessage,
+  type SayAmeenMessage,
 } from "../shared/protocol";
-import type { AvatarState, AvatarStyle, VisitorSnapshot } from "../shared/types";
-import type { Env } from "./env";
+import type { AvatarState, AvatarStyle, IntentionId, VisitorSnapshot } from "../shared/types";
+import { systemClock, type Clock, type Env } from "./env";
 
 interface CourtyardVisitor {
   connectionId: string;
@@ -59,15 +73,37 @@ export class CourtyardDO extends Server<Env> {
   private lanternQueue: LanternsMessage[] = [];
   private lanternTimer: ReturnType<typeof setTimeout> | null = null;
   private teaRippleTimer: ReturnType<typeof setTimeout> | null = null;
+  private clock: Clock = systemClock;
+  private ameen = createAmeenPacingState();
+  private ameenSaid = new Set<string>();
+  private ameenCoalesceTimer: ReturnType<typeof setTimeout> | null = null;
 
   onStart(): void {
     // Explicitly no storage: a Courtyard dissolves with its last visitor.
     this.visitors.clear();
     this.wallHooks = emptyLanternHooks();
+    this.ameen = createAmeenPacingState();
+    this.ameenSaid.clear();
     if (this.teaRippleTimer !== null) {
       clearTimeout(this.teaRippleTimer);
       this.teaRippleTimer = null;
     }
+    if (this.ameenCoalesceTimer !== null) {
+      clearTimeout(this.ameenCoalesceTimer);
+      this.ameenCoalesceTimer = null;
+    }
+  }
+
+  /**
+   * Edge Clock seam used by the worker test harness. Production always keeps
+   * the system clock; injecting time never changes the public protocol.
+   */
+  setClock(clock: Clock): void {
+    this.clock = clock;
+  }
+
+  async onAlarm(): Promise<void> {
+    this.advanceAmeenTimeline();
   }
 
   async onConnect(connection: Connection, ctx: ConnectionContext): Promise<void> {
@@ -117,8 +153,10 @@ export class CourtyardDO extends Server<Env> {
       seatIndex: visitor.seatIndex,
       snapshot: this.snapshot(),
       lanterns: this.wallHooks,
+      ameenWindow: this.ameen.window,
     };
     connection.send(JSON.stringify(welcome));
+    this.advanceAmeenTimeline();
 
     // Everyone already present learns about the newcomer, silently.
     this.broadcast(JSON.stringify({ type: "snapshot", snapshot: this.snapshot() }), [connection.id]);
@@ -131,6 +169,10 @@ export class CourtyardDO extends Server<Env> {
 
     const visitor = this.visitors.get(connection.id);
     if (!visitor) return;
+
+    // Every message is a chance to close an expired window or end a gap, so
+    // pacing stays correct even if a hibernated alarm was missed.
+    this.advanceAmeenTimeline();
 
     switch (parsed.type) {
       case "identify":
@@ -164,6 +206,9 @@ export class CourtyardDO extends Server<Env> {
         break;
       case "light_lantern":
         void this.lightLantern(connection, visitor, parsed);
+        break;
+      case "say_ameen":
+        this.sayAmeen(connection.id, parsed);
         break;
     }
   }
@@ -216,7 +261,7 @@ export class CourtyardDO extends Server<Env> {
         ok?: boolean;
         message?: string;
         hooks?: unknown;
-        lantern?: { hookIndex?: number };
+        lantern?: unknown;
       };
 
       if (result.ok !== true) {
@@ -228,9 +273,10 @@ export class CourtyardDO extends Server<Env> {
 
       if (!isLanternHooks(result.hooks)) return;
       this.wallHooks = result.hooks;
-      const litHookIndex =
-        typeof result.lantern?.hookIndex === "number" ? result.lantern.hookIndex : null;
+      const lantern = isLanternOnWall(result.lantern) ? result.lantern : null;
+      const litHookIndex = lantern ? lantern.hookIndex : null;
       this.queueLanternBroadcast({ type: "lanterns", hooks: this.wallHooks, litHookIndex });
+      if (lantern) this.noteLanternForAmeen(lantern.id, lantern.intentionId);
     } catch {
       // A calm Station remains usable if the lantern wall is unreachable.
     }
@@ -258,6 +304,70 @@ export class CourtyardDO extends Server<Env> {
       this.teaRippleTimer = null;
       this.broadcast(JSON.stringify({ type: "tea_ripple" }));
     }, TEA_COALESCE_MS);
+  }
+
+  /** Pair a newly lit lantern with the collective Ameen pacing queue. */
+  private noteLanternForAmeen(lanternId: string, intentionId: IntentionId): void {
+    const events = enqueueAmeenWindow(this.ameen, { lanternId, intentionId }, this.clock.now());
+    this.applyAmeenEvents(events);
+  }
+
+  private advanceAmeenTimeline(): void {
+    const events = advanceAmeenPacing(this.ameen, this.clock.now());
+    this.applyAmeenEvents(events);
+  }
+
+  private applyAmeenEvents(events: ReturnType<typeof advanceAmeenPacing>): void {
+    for (const event of events) {
+      if (event.type === "opened") {
+        // A fresh window begins a fresh collective pause with no stored tappers.
+        this.ameenSaid.clear();
+        this.broadcast(JSON.stringify({ type: "ameen_window", window: event.window }));
+      } else {
+        this.broadcast(JSON.stringify({ type: "ameen_window", window: null }));
+      }
+    }
+    this.scheduleAmeenWake();
+  }
+
+  /**
+   * Coalesce simultaneous Say Ameen taps inside ~120 ms into one shared
+   * resonance broadcast. Only the collective tier ever leaves this method.
+   */
+  private sayAmeen(connectionId: string, message: SayAmeenMessage): void {
+    const window = this.ameen.window;
+    if (!window || window.id !== message.windowId || window.lanternId !== message.lanternId) {
+      return;
+    }
+    if (this.ameenSaid.has(connectionId)) return;
+    this.ameenSaid.add(connectionId);
+    if (this.ameenCoalesceTimer !== null) return;
+
+    this.ameenCoalesceTimer = setTimeout(() => {
+      this.ameenCoalesceTimer = null;
+      const active = this.ameen.window;
+      if (!active || active.id !== message.windowId) return;
+      const resonanceTier = resonanceTierForCount(this.ameenSaid.size);
+      if (resonanceTier <= active.resonanceTier) return;
+      active.resonanceTier = resonanceTier;
+      this.broadcast(
+        JSON.stringify({
+          type: "ameen_resonance",
+          windowId: active.id,
+          lanternId: active.lanternId,
+          resonanceTier,
+        }),
+      );
+    }, AMEEN_COALESCE_MS);
+  }
+
+  private scheduleAmeenWake(): void {
+    const at = nextAmeenWakeAt(this.ameen);
+    if (at === null) {
+      void this.ctx.storage.deleteAlarm();
+      return;
+    }
+    void this.ctx.storage.setAlarm(at);
   }
 
   private async reportOccupancy(stationId: string): Promise<void> {

@@ -1,6 +1,7 @@
+import { createAmeenGivenLedger, type AmeenGivenLedger } from "../../shared/ameen";
 import { generateAvatarStyle, isValidAvatarStyle } from "../../shared/avatar";
 import { isBiomeId } from "../../shared/caravan-layout";
-import { AVATAR_STATE_IDS } from "../../shared/constants";
+import { AMEEN_GIVEN_STORAGE_KEY, AVATAR_STATE_IDS } from "../../shared/constants";
 import { PRAYER_ORDER, type HorizonPillMode, type PrayerTimes } from "../../shared/prayer-clock";
 import { isStationId, type StationId } from "../../shared/stations";
 import type { AvatarState, AvatarStyle, BiomeId } from "../../shared/types";
@@ -18,6 +19,7 @@ export const STORAGE_KEYS = {
   wheelLayout: `${STORAGE_PREFIX}wheelLayout`,
   biomeId: `${STORAGE_PREFIX}biomeId`,
   showCaravanNames: `${STORAGE_PREFIX}showCaravanNames`,
+  ameenGiven: AMEEN_GIVEN_STORAGE_KEY,
   prayerDayPrefix: `${STORAGE_PREFIX}prayerDay:`,
 } as const;
 
@@ -200,4 +202,13 @@ export function loadShowCaravanNames(): boolean {
 
 export function saveShowCaravanNames(show: boolean): void {
   writeJson(STORAGE_KEYS.showCaravanNames, show === true);
+}
+
+/**
+ * Client-side once-per-lantern Say Ameen memory. The ledger is intentionally
+ * local: a visitor cannot double-tap the same lantern, and no list ever travels
+ * to the server or appears on screen.
+ */
+export function createAmeenLedger(): AmeenGivenLedger {
+  return createAmeenGivenLedger(getStorage(), STORAGE_KEYS.ameenGiven);
 }

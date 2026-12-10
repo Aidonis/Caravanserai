@@ -24,14 +24,14 @@ export default defineConfig({
       name: "mobile-9x16",
       use: {
         ...devices["Desktop Chrome"],
+        channel: "chromium",
         viewport: { width: 390, height: 844 },
         deviceScaleFactor: 2,
         isMobile: true,
         hasTouch: true,
         launchOptions: {
           args: [
-            "--use-gl=angle",
-            "--use-angle=swiftshader",
+            "--enable-gpu",
             "--enable-webgl",
             "--ignore-gpu-blocklist",
           ],
@@ -42,11 +42,11 @@ export default defineConfig({
       name: "desktop",
       use: {
         ...devices["Desktop Chrome"],
+        channel: "chromium",
         viewport: { width: 1440, height: 900 },
         launchOptions: {
           args: [
-            "--use-gl=angle",
-            "--use-angle=swiftshader",
+            "--enable-gpu",
             "--enable-webgl",
             "--ignore-gpu-blocklist",
           ],

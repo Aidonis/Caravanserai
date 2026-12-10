@@ -71,6 +71,20 @@ export interface CourtyardJoin {
   wsPath: string;
 }
 
+/**
+ * One collective resonance window opened by a newly lit Dua Lantern.
+ * resonanceTier is shared warmth scaling only: there is never a per-player
+ * list, name or numeric participation count on the wire.
+ */
+export interface AmeenWindowState {
+  id: string;
+  lanternId: string;
+  intentionId: IntentionId;
+  startedAt: number;
+  expiresAt: number;
+  resonanceTier: number;
+}
+
 /** A named member inside a private Caravan (never includes lastSeenAt). */
 export interface CaravanMemberView {
   userId: string;
@@ -83,6 +97,15 @@ export interface CaravanMemberView {
   isKeeper: boolean;
 }
 
+/**
+ * A single cancellable offer to hand the Caravan Keeper role to another
+ * member. The role transfers only when that member accepts.
+ */
+export interface PendingKeeperHandoff {
+  targetUserId: string;
+  offeredAt: number;
+}
+
 /** The complete private Caravan snapshot shared with its members. */
 export interface CaravanSnapshot {
   caravanId: string;
@@ -90,6 +113,7 @@ export interface CaravanSnapshot {
   inviteCode: string;
   inviteExpiresAt: number;
   keeperUserId: string;
+  pendingKeeperHandoff: PendingKeeperHandoff | null;
   members: CaravanMemberView[];
 }
 
