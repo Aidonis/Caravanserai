@@ -6,6 +6,7 @@ import { resolveStationFromTimeZone, STATIONS, type Station, type StationId } fr
 import type { AvatarState, AvatarStyle, CourtyardJoin, VisitorSnapshot } from "../shared/types";
 import { createCourtyardScene } from "./scene/courtyard-scene";
 import { createDiegeticGlint, isDiegeticHit, type DiegeticHitTarget, type DiegeticGlint } from "./scene/diegetic-hit";
+import { createAuthClient, type AuthUser } from "./state/auth-client";
 import { QuietBuffer, type HospitalityEvent } from "./state/quiet-buffer";
 import { loadStationPrayerDay, resolveDisplayTimeZone } from "./state/station-clock";
 import {
@@ -23,6 +24,7 @@ import {
   savePreferredStationId,
 } from "./state/storage";
 import { connectCourtyard, type CourtyardConnection } from "./state/ws-client";
+import { createAuthSheet, type AuthSheet } from "./ui/auth-sheet";
 import { createAvatarSheet, type AvatarSheet } from "./ui/avatar-sheet";
 import { createBottomDock } from "./ui/bottom-dock";
 import { createHorizonPill } from "./ui/horizon-pill";
@@ -52,6 +54,7 @@ let lastSelfTarget: DiegeticHitTarget | null = null;
 let hud: TopHud | null = null;
 let avatarSheet: AvatarSheet | null = null;
 let stationSheet: StationSheet | null = null;
+let authSheet: AuthSheet | null = null;
 let glint: DiegeticGlint | null = null;
 let connection: CourtyardConnection | null = null;
 let overflowReroutes = 0;
@@ -83,7 +86,8 @@ function displayTimeZone(): string {
 let warmthPulses = 0;
 
 function updateGlint(): void {
-  const show = hud?.isHidden() === true && avatarSheet?.isOpen() !== true;
+  const show =
+    hud?.isHidden() === true && avatarSheet?.isOpen() !== true && authSheet?.isOpen() !== true;
   glint?.update(lastSelfTarget, show);
 }
 
@@ -178,6 +182,18 @@ const scene = createCourtyardScene(canvas, {
   },
 });
 
+const authClient = createAuthClient();
+
+function applyAuth(next: AuthUser | null): void {
+  document.body.dataset.authState = next ? "signed-in" : "anonymous";
+  document.body.dataset.displayNameSet = String(next?.displayName != null);
+  hud?.setAuth(next !== null);
+  authSheet?.setAuth(next);
+}
+
+document.body.dataset.authState = "anonymous";
+document.body.dataset.displayNameSet = "false";
+
 hud = createTopHud(hudRoot, {
   quietMode,
   onQuietToggle(next) {
@@ -189,6 +205,13 @@ hud = createTopHud(hudRoot, {
   },
   onPlaceClick() {
     stationSheet?.toggle();
+  },
+  onAccount() {
+    authSheet?.open();
+  },
+  // Ticket #34 owns full Caravan creation; for now both modes open the account sheet.
+  onModeSelect() {
+    authSheet?.open();
   },
 });
 
@@ -239,6 +262,18 @@ avatarSheet = createAvatarSheet(sheetRoot, {
   },
   onOpenChange(open) {
     document.body.dataset.sheetOpen = String(open);
+    updateGlint();
+  },
+});
+
+authSheet = createAuthSheet(sheetRoot, {
+  client: authClient,
+  getAvatarStyle: () => avatarStyle,
+  onAuthChange(next) {
+    applyAuth(next);
+  },
+  onOpenChange(open) {
+    document.body.dataset.authOpen = String(open);
     updateGlint();
   },
 });
@@ -414,6 +449,11 @@ applyStationChrome();
 void loadClock();
 void startRealtime();
 
+void (async () => {
+  const restored = await authClient.me();
+  if (restored.ok) applyAuth(restored.value);
+})();
+
 window.addEventListener("pagehide", () => {
   window.clearInterval(clockTicker);
   connection?.close();
@@ -422,6 +462,7 @@ window.addEventListener("pagehide", () => {
   dock.destroy();
   avatarSheet?.destroy();
   stationSheet?.destroy();
+  authSheet?.destroy();
   horizonPill.destroy();
   hud?.destroy();
 });
