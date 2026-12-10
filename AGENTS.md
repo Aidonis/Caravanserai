@@ -1,14 +1,30 @@
-## Agent skills
+# Project: Caravan — agent guide
 
-### Issue tracker
+Blender → glTF → Three.js. Domain vocabulary: `GLOSSARY.md`.
 
-Issues and specs live as GitHub Issues in `Aidonis/Caravanserai` (via `gh` CLI). See `docs/agents/issue-tracker.md`.
-When reading or editing issue bodies on Windows, always preserve UTF-8 (`--body-file` written as UTF-8 without BOM; never round-trip through PowerShell string variables) to avoid mojibake.
+## Structure
 
-### Triage labels
+- `blender/src/` — Blender generator scripts
+- `blender/scripts/` — export and QA automation
+- `public/models/` — runtime `.glb` files
+- `src/materials/` — Three.js material setup
+- `assets/` — art source; `assets/characters/` is the current character
+- `docs/agents/` — issue tracker, triage, and domain rules
 
-Uses the five default triage labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+## Commands
 
-### Domain docs
+- Build: `& "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" --background --python blender/src/<asset>.py`
+- Pipeline/export: `& "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" --background --python blender/scripts/<script>.py`
+- Web app: no `package.json` yet; add `npm run dev` / `npm run build` when it lands.
 
-Single-context layout (`GLOSSARY.md` and `docs/adr/` at the repo root). See `docs/agents/domain.md`.
+## Domain Routing
+
+- `journey-art-direction` — before generating Blender assets, editing `blender/`, or writing Three.js materials; owns palette, smooth normals, vertex colors, and glTF constraints.
+- `blender-headless` — headless, batch, or CI builds.
+- `blender-swarm` — swarm, variant exploration, or visual critique loops; load with `blender-headless` and `journey-art-direction`.
+
+## Agent workflow
+
+- Issues/specs: GitHub Issues in `Aidonis/Caravanserai` via `gh`; see `docs/agents/issue-tracker.md`. On Windows, preserve UTF-8 (`--body-file`, no PowerShell string round-trips).
+- Triage: five default labels; see `docs/agents/triage-labels.md`.
+- Domain: `GLOSSARY.md` + `docs/adr/`; see `docs/agents/domain.md`.

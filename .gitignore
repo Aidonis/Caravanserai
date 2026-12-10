@@ -1,1 +1,6 @@
 .references/
+blender/previews/*.png
+blender/tmp/
+*.blend1
+__pycache__/
+*.pyc

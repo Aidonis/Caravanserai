@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Caravaner — low-poly character (three.js)</title>
+<link rel="icon" href="data:," />
+<style>
+  :root { --sand:#e8dcc4; --ink:#1a1714; --terra:#a9604b; --gold:#c89a5f; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:#15120f; color:var(--sand);
+    font-family: ui-sans-serif, system-ui, "Segoe UI", sans-serif; overflow:hidden; }
+  canvas { display:block; }
+  #hud { position:fixed; left:20px; top:18px; pointer-events:none; }
+  #hud h1 { margin:0 0 2px; font-size:15px; letter-spacing:.14em; text-transform:uppercase; font-weight:600; }
+  #hud p { margin:0; font-size:12px; opacity:.55; letter-spacing:.04em; }
+  #stats { position:fixed; right:20px; top:18px; font-size:11.5px; line-height:1.7;
+    text-align:right; opacity:.6; font-variant-numeric: tabular-nums; }
+  #stats b { font-weight:600; color:var(--gold); }
+  #keys { position:fixed; left:20px; bottom:16px; font-size:11.5px; opacity:.45; line-height:1.7; }
+  kbd { border:1px solid rgba(232,220,196,.25); border-radius:3px; padding:0 4px; font-size:10.5px; }
+  #loading { position:fixed; inset:0; display:grid; place-items:center; font-size:12px;
+    letter-spacing:.2em; text-transform:uppercase; opacity:.7; transition:opacity .5s; }
+</style>
+</head>
+<body>
+<div id="hud">
+  <h1>Caravaner</h1>
+  <p>low-poly · rigged · idle loop</p>
+</div>
+<div id="stats">
+  <div><b id="s-tris">–</b> triangles</div>
+  <div><b id="s-mats">–</b> materials</div>
+  <div><b id="s-bones">–</b> bones</div>
+  <div><b id="s-clip">–</b></div>
+</div>
+<div id="keys">
+  <kbd>drag</kbd> orbit &nbsp; <kbd>scroll</kbd> zoom &nbsp; <kbd>W</kbd> wireframe &nbsp;
+  <kbd>O</kbd> outfit &nbsp; <kbd>S</kbd> skeleton &nbsp; <kbd>P</kbd> pause &nbsp; <kbd>R</kbd> rotate
+</div>
+<div id="loading">loading</div>
+
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+} }
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x15120f);
+scene.fog = new THREE.Fog(0x15120f, 6, 14);
+
+const camera = new THREE.PerspectiveCamera(34, innerWidth / innerHeight, 0.1, 100);
+camera.position.set(1.7, 1.45, 3.1);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0.95, 0);
+controls.enableDamping = true;
+controls.dampingFactor = 0.06;
+controls.minDistance = 1.2;
+controls.maxDistance = 8;
+controls.maxPolarAngle = Math.PI * 0.495;
+controls.update();
+
+// ---- lights: warm key, cool fill, rim
+const hemi = new THREE.HemisphereLight(0xdfe6ff, 0x3a2a1e, 0.55);
+scene.add(hemi);
+
+const key = new THREE.DirectionalLight(0xfff1dc, 2.6);
+key.position.set(2.4, 4.2, 2.6);
+key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+key.shadow.camera.near = 0.5;
+key.shadow.camera.far = 14;
+const d = 2.2;
+Object.assign(key.shadow.camera, { left: -d, right: d, top: d, bottom: -d });
+key.shadow.bias = -0.0009;
+key.shadow.normalBias = 0.02;
+scene.add(key);
+
+const fill = new THREE.DirectionalLight(0xbcd0ff, 0.65);
+fill.position.set(-3.2, 1.8, 1.6);
+scene.add(fill);
+
+const rim = new THREE.DirectionalLight(0xffcf9c, 1.6);
+rim.position.set(-0.8, 2.6, -3.4);
+scene.add(rim);
+
+// ---- ground: sand disc with a soft shadow catcher
+const groundMat = new THREE.MeshStandardMaterial({ color: 0x241c16, roughness: 1 });
+const ground = new THREE.Mesh(new THREE.CircleGeometry(9, 64), groundMat);
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+// subtle radial vignette ring
+const ring = new THREE.Mesh(
+  new THREE.RingGeometry(0.35, 1.15, 64),
+  new THREE.MeshBasicMaterial({ color: 0xa9604b, transparent: true, opacity: 0.12, side: THREE.DoubleSide })
+);
+ring.rotation.x = -Math.PI / 2;
+ring.position.y = 0.002;
+scene.add(ring);
+
+// ---- load
+const loader = new GLTFLoader();
+let mixer = null, action = null, root = null, outfit = null, skeletonHelper = null;
+let paused = false, autoRotate = false, wire = false, showOutfit = true;
+
+function onLoad(gltf) {
+  root = gltf.scene;
+  root.traverse((o) => {
+    if (o.isMesh) {
+      o.castShadow = true;
+      o.receiveShadow = true;
+      o.frustumCulled = false;
+      o.material.roughness = Math.min(1, o.material.roughness ?? 1);
+    }
+    if (o.name === 'Character_Outfit') outfit = o;
+    if (o.isBone && !skeletonHelper) { /* bones collected below */ }
+  });
+  scene.add(root);
+
+  const mats = new Set();
+  let tris = 0, bones = 0;
+  root.traverse((o) => {
+    if (o.isMesh) {
+      const g = o.geometry;
+      tris += (g.index ? g.index.count : g.attributes.position.count) / 3;
+      (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => mats.add(m.name));
+    }
+    if (o.isBone) bones++;
+  });
+  document.getElementById('s-tris').textContent = Math.round(tris).toLocaleString();
+  document.getElementById('s-mats').textContent = mats.size;
+  document.getElementById('s-bones').textContent = bones;
+
+  mixer = new THREE.AnimationMixer(root);
+  const clip = gltf.animations[0];
+  document.getElementById('s-clip').textContent = clip ? clip.name + ' · ' + clip.duration.toFixed(1) + 's' : 'no clip';
+  if (clip) {
+    action = mixer.clipAction(clip);
+    action.setLoop(THREE.LoopRepeat, Infinity);
+    action.play();
+  }
+
+  skeletonHelper = new THREE.SkeletonHelper(root);
+  skeletonHelper.visible = false;
+  skeletonHelper.material.linewidth = 2;
+  scene.add(skeletonHelper);
+
+  // fit the camera to the character
+  const box = new THREE.Box3().setFromObject(root);
+  const h = box.max.y - box.min.y;
+  const size = Math.max(h, 1.8);
+  controls.target.set(0, size * 0.5, 0);
+  camera.position.set(size * 0.95, size * 0.85, size * 1.75);
+  controls.update();
+
+  window.__preview = { scene, mixer, action, root, camera, controls };
+  const el = document.getElementById('loading');
+  el.style.opacity = 0;
+  setTimeout(() => el.remove(), 600);
+  window.__ready = true;
+}
+
+// the runtime model ships from public/models; ?model= overrides, then fallbacks
+const _q = new URLSearchParams(location.search).get('model');
+const SOURCES = [
+  _q,                                            // e.g. ?model=/models/caravaner.glb
+  '../../public/models/caravaner.glb',           // repo root served (documented dev flow)
+  '/models/caravaner.glb',                       // public/ served at the site root
+  './caravaner.glb',
+].filter(Boolean);
+function onError(err) {
+  document.getElementById('loading').textContent = 'load failed: ' + (err && err.message ? err.message : err);
+  console.error(err);
+}
+(function tryLoad(i) {
+  if (i >= SOURCES.length) { onError(new Error('caravaner.glb not found')); return; }
+  window.__modelTried = (window.__modelTried || []).concat(SOURCES[i]);
+  loader.load(SOURCES[i], onLoad, undefined, () => tryLoad(i + 1));
+})(0);
+
+addEventListener('keydown', (e) => {
+  const k = e.key.toLowerCase();
+  if (k === 'w') {
+    wire = !wire;
+    root?.traverse((o) => { if (o.isMesh) o.material.wireframe = wire; });
+  }
+  if (k === 'o' && outfit) { showOutfit = !showOutfit; outfit.visible = showOutfit; }
+  if (k === 's' && skeletonHelper) skeletonHelper.visible = !skeletonHelper.visible;
+  if (k === 'p' && action) { paused = !paused; action.paused = paused; }
+  if (k === 'r') autoRotate = !autoRotate;
+});
+
+const clock = new THREE.Clock();
+function tick() {
+  const dt = clock.getDelta();
+  if (mixer) mixer.update(dt);
+  if (autoRotate) {
+    const a = dt * 0.4;
+    const p = camera.position.clone().sub(controls.target);
+    p.applyAxisAngle(new THREE.Vector3(0, 1, 0), a);
+    camera.position.copy(controls.target).add(p);
+  }
+  controls.update();
+  renderer.render(scene, camera);
+  requestAnimationFrame(tick);
+}
+tick();
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+</script>
+</body>
+</html>
