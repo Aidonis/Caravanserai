@@ -26,6 +26,7 @@ import {
   type CaravanSceneLane,
   type SceneMode,
 } from "../../shared/caravan-layout";
+import { kettleTierLevel, type KettleWarmthTier } from "../../shared/kettle";
 import { caravanLanternWarmth } from "../../shared/lanterns";
 import type {
   AvatarState,
@@ -151,6 +152,10 @@ export interface CaravanRoadScene {
   lanternHitAt(clientX: number, clientY: number): CaravanLanternHit | null;
   updateSelfAppearance(style: AvatarStyle, avatarState: AvatarState, quietMode: boolean): void;
   setAtmosphere(atmosphere: ShaderAtmosphereUniforms): void;
+  /** Deepen the simmering kettle's steam and ember glow across the tiers. */
+  setKettleTier(tier: KettleWarmthTier): void;
+  /** One soft steam bloom when the member pours a cup. */
+  pulseKettleBloom(): void;
   pulseWarmth(): void;
   /** A shared Say Ameen resonance swells Caravan warmth by collective tier. */
   pulseAmeen(resonanceTier: number): void;
@@ -385,6 +390,8 @@ export function createCaravanRoadScene(
   warmth.position.set(0, -6, 4);
   scene.add(warmth);
   let warmthLevel = 0;
+  let kettleTier: KettleWarmthTier = "idle";
+  let kettleBloom = 0;
 
   // ---------- The leading Howdah and its fixtures ----------
   const howdah = new THREE.Group();
@@ -515,6 +522,8 @@ export function createCaravanRoadScene(
   // The brass travel kettle hangs from the Howdah's pack frame, so the Welcome
   // Kettle keeps a diegetic fixture On the Road as well as at the Campsite.
   const travelKettle = new THREE.Group();
+  const travelSteam: Array<{ sprite: THREE.Sprite; phase: number; drift: number }> = [];
+  let travelKettleGlow: THREE.Sprite | null = null;
   {
     const brass = brassMaterial();
     const cord = ironMaterial();
@@ -549,19 +558,41 @@ export function createCaravanRoadScene(
     bail.scale.set(1, 1.15, 1);
     travelKettle.add(bail);
 
-    const glow = new THREE.Sprite(
+    const travelGlow = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: glowTexture,
         color: 0xffc478,
         transparent: true,
-        opacity: 0.32,
+        opacity: 0.26,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       }),
     );
-    glow.scale.set(4, 4, 1);
-    glow.position.set(0, 1.2, 0.5);
-    travelKettle.add(glow);
+    travelGlow.scale.set(4, 4, 1);
+    travelGlow.position.set(0, 1.2, 0.5);
+    travelKettle.add(travelGlow);
+    travelKettleGlow = travelGlow;
+
+    for (let index = 0; index < 3; index++) {
+      const sprite = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: glowTexture,
+          color: 0xffe2b8,
+          transparent: true,
+          opacity: 0.12,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        }),
+      );
+      sprite.scale.set(2.2, 2.2, 1);
+      sprite.position.set((index - 1) * 0.32, 2.4, 0.1);
+      travelKettle.add(sprite);
+      travelSteam.push({
+        sprite,
+        phase: index / 3,
+        drift: (index % 2 === 0 ? 1 : -1) * 0.16,
+      });
+    }
   }
   scene.add(travelKettle);
 
@@ -1420,9 +1451,27 @@ export function createCaravanRoadScene(
       const sway = elapsed * 1.1 + 0.6;
       travelKettle.position.y = travelKettleWorld.y + Math.sin(sway) * 0.18;
       travelKettle.rotation.z = Math.sin(sway * 0.8) * 0.06;
+
+      // Its brass shimmer and steam deepen across the three warmth tiers and
+      // bloom softly when the member pours a cup.
+      const kettleLevel = kettleTierLevel(kettleTier);
+      if (travelKettleGlow) {
+        (travelKettleGlow.material as THREE.SpriteMaterial).opacity =
+          0.22 + kettleLevel * 0.1 + kettleBloom * 0.38;
+      }
+      for (const wisp of travelSteam) {
+        const t = (elapsed * (0.22 + wisp.phase * 0.08) + wisp.phase) % 1;
+        wisp.sprite.position.y = 2.35 + t * 3.2;
+        wisp.sprite.position.x =
+          Math.sin(elapsed * 1.5 + wisp.phase * 9) * 0.3 + wisp.drift * t;
+        wisp.sprite.scale.setScalar(1.8 + kettleLevel * 0.35 + kettleBloom * 0.8);
+        (wisp.sprite.material as THREE.SpriteMaterial).opacity =
+          Math.sin(t * Math.PI) * (0.1 + kettleLevel * 0.11 + kettleBloom * 0.4);
+      }
     }
 
     warmthLevel = Math.max(0, warmthLevel - dt * 0.8);
+    kettleBloom = Math.max(0, kettleBloom - dt * 1.2);
     (warmth.material as THREE.SpriteMaterial).opacity = warmthLevel * 0.55;
     // Hearth props only exist at the Campsite; skip their per-frame work while
     // travelling rather than animating a hidden scene.
@@ -1519,6 +1568,14 @@ export function createCaravanRoadScene(
     },
     setAtmosphere(atmosphere) {
       applyAtmosphere(atmosphere);
+    },
+    setKettleTier(tier) {
+      kettleTier = tier;
+      campsite.setKettleWarmth(kettleTierLevel(tier));
+    },
+    pulseKettleBloom() {
+      kettleBloom = 1;
+      campsite.pulseKettleBloom();
     },
     pulseWarmth() {
       warmthLevel = 1;

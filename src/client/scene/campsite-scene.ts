@@ -126,6 +126,9 @@ export interface CampsiteStaging {
   tentNook: THREE.Group;
   /** Every fixture group, so the scene can place and toggle them together. */
   groups: readonly THREE.Group[];
+  /** 0 idle, 1 gently warm, 2 steaming, 3 brimming. */
+  setKettleWarmth(level: number): void;
+  pulseKettleBloom(): void;
   update(elapsed: number, warmthLevel: number): void;
   dispose(): void;
 }
@@ -139,6 +142,9 @@ export interface CampsiteStaging {
 export function createCampsiteStaging(glowTexture: THREE.Texture): CampsiteStaging {
   const embers: EmberMote[] = [];
   const steam: Array<{ sprite: THREE.Sprite; speed: number; phase: number; drift: number }> = [];
+  let kettleWarmth = 0;
+  let kettleBloom = 0;
+  let lastElapsed = 0;
 
   // ---------- Central campfire ----------
   const campfire = new THREE.Group();
@@ -277,6 +283,15 @@ export function createCampsiteStaging(glowTexture: THREE.Texture): CampsiteStagi
     0.38,
   );
   kettle.add(kettleGlow);
+
+  const kettleEmberGlow = glowSprite(
+    glowTexture,
+    0xff9c46,
+    2.4 * CAMP_UNIT,
+    [0, 0.22 * CAMP_UNIT, 0.3],
+    0.14,
+  );
+  kettle.add(kettleEmberGlow);
 
   const kettleLight = new THREE.PointLight(0xffa858, 0.8, 22, 1.6);
   kettleLight.position.set(0, 0.7 * CAMP_UNIT, 1.6);
@@ -499,15 +514,25 @@ export function createCampsiteStaging(glowTexture: THREE.Texture): CampsiteStagi
     lanternRack,
     tentNook,
     groups,
+    setKettleWarmth(level) {
+      kettleWarmth = Math.max(0, Math.min(3, level));
+    },
+    pulseKettleBloom() {
+      kettleBloom = 1;
+    },
     update(elapsed, warmthLevel) {
+      const dt = Math.min(0.1, Math.max(0, elapsed - lastElapsed));
+      lastElapsed = elapsed;
+      kettleBloom = Math.max(0, kettleBloom - dt * 1.2);
       const flicker = Math.sin(elapsed * 9.2) * 0.5 + Math.sin(elapsed * 5.7) * 0.5;
       flame.scale.y = 0.98 * CAMP_UNIT * (0.93 + flicker * 0.12);
       flame.scale.x = 0.52 * CAMP_UNIT * (0.96 + flicker * 0.05);
       innerFlame.scale.y = 0.62 * CAMP_UNIT * (0.9 + flicker * 0.16);
       (flame.material as THREE.SpriteMaterial).opacity = 0.86 + flicker * 0.1;
       (innerFlame.material as THREE.SpriteMaterial).opacity = 0.9 + flicker * 0.08;
-      fireLight.intensity = 1 + flicker * 0.25 + warmthLevel * 1.1;
-      (fireGlow.material as THREE.SpriteMaterial).opacity = 0.4 + flicker * 0.08 + warmthLevel * 0.25;
+      fireLight.intensity = 1 + flicker * 0.25 + warmthLevel * 1.1 + kettleWarmth * 0.04;
+      (fireGlow.material as THREE.SpriteMaterial).opacity =
+        0.4 + flicker * 0.08 + warmthLevel * 0.25 + kettleWarmth * 0.02;
 
       for (const mote of embers) {
         const t = (elapsed * mote.speed + mote.phase) % 1;
@@ -516,13 +541,24 @@ export function createCampsiteStaging(glowTexture: THREE.Texture): CampsiteStagi
         (mote.sprite.material as THREE.SpriteMaterial).opacity = (1 - t) * 0.45;
       }
 
+      // Steam and ember glow visibly deepen across gently warm, steaming and
+      // brimming; a fresh pour sends one soft bloom through every wisp.
+      const steamStrength = 0.16 + kettleWarmth * 0.11 + kettleBloom * 0.48;
       for (const wisp of steam) {
         const t = (elapsed * wisp.speed + wisp.phase) % 1;
         wisp.sprite.position.y = (0.92 + t * 0.85) * CAMP_UNIT;
         wisp.sprite.position.x =
           Math.sin(elapsed * 1.7 + wisp.phase * 8) * 0.18 * CAMP_UNIT + wisp.drift * t * CAMP_UNIT;
-        (wisp.sprite.material as THREE.SpriteMaterial).opacity = Math.sin(t * Math.PI) * 0.34;
+        wisp.sprite.scale.setScalar((1.2 + kettleWarmth * 0.18 + kettleBloom * 0.55) * CAMP_UNIT);
+        (wisp.sprite.material as THREE.SpriteMaterial).opacity =
+          Math.sin(t * Math.PI) * steamStrength;
       }
+
+      (kettleGlow.material as THREE.SpriteMaterial).opacity =
+        0.26 + kettleWarmth * 0.09 + kettleBloom * 0.34 + Math.sin(elapsed * 2.4) * 0.03;
+      (kettleEmberGlow.material as THREE.SpriteMaterial).opacity =
+        0.1 + kettleWarmth * 0.08 + kettleBloom * 0.3;
+      kettleLight.intensity = 0.7 + kettleWarmth * 0.3 + kettleBloom * 0.95;
 
       lanternGlass.emissiveIntensity = 2 + Math.sin(elapsed * 2.1) * 0.22 + warmthLevel * 1;
       (rackGlow.material as THREE.SpriteMaterial).opacity =

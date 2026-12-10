@@ -2,6 +2,7 @@ import { isAmeenWindowState } from "./ameen";
 import { isValidAvatarStyle } from "./avatar";
 import { AVATAR_STATE_IDS, PROTOCOL_VERSION } from "./constants";
 import { isIntentionId } from "./intentions";
+import { isWelcomeKettleState, type WelcomeKettleState } from "./kettle";
 import {
   LANTERN_HOOK_COUNT,
   isCaravanLanternList,
@@ -52,6 +53,11 @@ export interface PassTeaMessage {
   type: "pass_tea";
 }
 
+/** Pour the returning member's own Welcome Kettle and clear its pending hosts. */
+export interface PourKettleMessage {
+  type: "pour_kettle";
+}
+
 /**
  * Light one of the sixteen Courtyard wall hooks. The anonymous token keys the
  * fifteen-minute cooldown in StationDO and is never broadcast.
@@ -89,6 +95,7 @@ export type ClientMessage =
   | UpdateQuietMessage
   | UpdateStyleMessage
   | PassTeaMessage
+  | PourKettleMessage
   | LightLanternMessage
   | SayAmeenMessage
   | RekindleLanternMessage;
@@ -233,6 +240,9 @@ export function parseClientMessage(raw: string): ClientMessage | null {
   }
   if (parsed.type === "pass_tea") {
     return { type: "pass_tea" };
+  }
+  if (parsed.type === "pour_kettle") {
+    return { type: "pour_kettle" };
   }
   if (parsed.type === "say_ameen") {
     if (
@@ -405,6 +415,20 @@ export interface CaravanWelcomeMessage {
   caravan: CaravanSnapshot;
   /** A late member joins any live collective pause. */
   ameenWindow: AmeenWindowState | null;
+  /** Only this member's own waiting warmth; never another member's hosts. */
+  welcomeKettle: WelcomeKettleState;
+}
+
+/** The one member's own coalesced Welcome Kettle, after warming or expiry. */
+export interface WelcomeKettleMessage {
+  type: "welcome_kettle";
+  kettle: WelcomeKettleState;
+}
+
+/** A calm confirmation that this member poured their own waiting cup. */
+export interface KettlePouredMessage {
+  type: "kettle_poured";
+  kettle: WelcomeKettleState;
 }
 
 /**
@@ -442,6 +466,9 @@ export type CaravanServerMessage =
   | CaravanWelcomeMessage
   | CaravanSnapshotMessage
   | CaravanTeaSharedMessage
+  | WelcomeKettleMessage
+  | KettlePouredMessage
+  | TeaRippleMessage
   | CaravanRemovedMessage
   | CaravanLanternsMessage
   | LanternCooldownMessage
@@ -499,11 +526,21 @@ export function parseCaravanServerMessage(raw: string): CaravanServerMessage | n
       typeof parsed.selfUserId !== "string" ||
       typeof parsed.slotIndex !== "number" ||
       !isCaravanSnapshot(parsed.caravan) ||
-      (parsed.ameenWindow !== null && !isAmeenWindowState(parsed.ameenWindow))
+      (parsed.ameenWindow !== null && !isAmeenWindowState(parsed.ameenWindow)) ||
+      !isWelcomeKettleState(parsed.welcomeKettle)
     ) {
       return null;
     }
     return parsed as unknown as CaravanWelcomeMessage;
+  }
+  if (parsed.type === "welcome_kettle" && isWelcomeKettleState(parsed.kettle)) {
+    return { type: "welcome_kettle", kettle: parsed.kettle };
+  }
+  if (parsed.type === "kettle_poured" && isWelcomeKettleState(parsed.kettle)) {
+    return { type: "kettle_poured", kettle: parsed.kettle };
+  }
+  if (parsed.type === "tea_ripple") {
+    return { type: "tea_ripple" };
   }
   if (parsed.type === "caravan_snapshot" && isCaravanSnapshot(parsed.caravan)) {
     return parsed as unknown as CaravanSnapshotMessage;
