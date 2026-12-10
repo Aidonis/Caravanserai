@@ -2,7 +2,12 @@ import { isAmeenWindowState } from "./ameen";
 import { isValidAvatarStyle } from "./avatar";
 import { AVATAR_STATE_IDS, PROTOCOL_VERSION } from "./constants";
 import { isIntentionId } from "./intentions";
-import { LANTERN_HOOK_COUNT, isLanternHooks, isLanternOnWall } from "./lanterns";
+import {
+  LANTERN_HOOK_COUNT,
+  isLanternHooks,
+  isLanternOnWall,
+  isStationLanternList,
+} from "./lanterns";
 import { isRecord } from "./validation";
 import type {
   AmeenWindowState,
@@ -12,6 +17,7 @@ import type {
   CaravanSnapshot,
   IntentionId,
   LanternOnWall,
+  StationLantern,
   VisitorSnapshot,
 } from "./types";
 
@@ -65,6 +71,16 @@ export interface SayAmeenMessage {
   lanternId: string;
 }
 
+/**
+ * A quiet, once-per-lantern answer to an older Dua Lantern seen in the inspect
+ * card or on the Station Lantern Board. It re-kindles a subtle shimmer and
+ * never opens a new Ameen Window.
+ */
+export interface RekindleLanternMessage {
+  type: "rekindle_lantern";
+  lanternId: string;
+}
+
 export type ClientMessage =
   | IdentifyMessage
   | UpdateStateMessage
@@ -72,7 +88,8 @@ export type ClientMessage =
   | UpdateStyleMessage
   | PassTeaMessage
   | LightLanternMessage
-  | SayAmeenMessage;
+  | SayAmeenMessage
+  | RekindleLanternMessage;
 
 export interface WelcomeMessage {
   type: "welcome";
@@ -85,6 +102,8 @@ export interface WelcomeMessage {
   snapshot: VisitorSnapshot[];
   /** The sixteen physical wall hooks, all dark until someone lights one. */
   lanterns: (LanternOnWall | null)[];
+  /** The rolling day board, zero-PII, newest first. */
+  lanternBoard: StationLantern[];
   /** The live Ameen Window on join, so a late visitor joins the collective pause. */
   ameenWindow: AmeenWindowState | null;
 }
@@ -117,6 +136,17 @@ export interface LanternsMessage {
   type: "lanterns";
   hooks: (LanternOnWall | null)[];
   litHookIndex: number | null;
+  /** The rolling day board, so sibling Courtyards stay silently in step. */
+  board: StationLantern[];
+}
+
+/**
+ * A quiet re-kindling shimmer for one older lantern. It carries only the
+ * lantern id: no window, no tapper, no count.
+ */
+export interface LanternRekindledMessage {
+  type: "lantern_rekindled";
+  lanternId: string;
 }
 
 /** Calm zero-guilt cooldown acknowledgement, sent only to the visitor. */
@@ -152,6 +182,7 @@ export type ServerMessage =
   | OverflowMessage
   | LanternsMessage
   | LanternCooldownMessage
+  | LanternRekindledMessage
   | AmeenWindowMessage
   | AmeenResonanceMessage;
 
@@ -218,6 +249,14 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       lanternId: parsed.lanternId,
     };
   }
+  if (
+    parsed.type === "rekindle_lantern" &&
+    typeof parsed.lanternId === "string" &&
+    parsed.lanternId.length > 0 &&
+    parsed.lanternId.length <= 128
+  ) {
+    return { type: "rekindle_lantern", lanternId: parsed.lanternId };
+  }
   if (parsed.type === "light_lantern") {
     if (
       !isIntentionId(parsed.intentionId) ||
@@ -268,6 +307,7 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       !Array.isArray(parsed.snapshot) ||
       !parsed.snapshot.every(isVisitorSnapshot) ||
       !isLanternHooks(parsed.lanterns) ||
+      !isStationLanternList(parsed.lanternBoard) ||
       (parsed.ameenWindow !== null && !isAmeenWindowState(parsed.ameenWindow))
     ) {
       return null;
@@ -291,6 +331,7 @@ export function parseServerMessage(raw: string): ServerMessage | null {
   if (parsed.type === "lanterns") {
     if (
       !isLanternHooks(parsed.hooks) ||
+      !isStationLanternList(parsed.board) ||
       (parsed.litHookIndex !== null &&
         (typeof parsed.litHookIndex !== "number" ||
           !Number.isInteger(parsed.litHookIndex) ||
@@ -299,7 +340,20 @@ export function parseServerMessage(raw: string): ServerMessage | null {
     ) {
       return null;
     }
-    return { type: "lanterns", hooks: parsed.hooks, litHookIndex: parsed.litHookIndex };
+    return {
+      type: "lanterns",
+      hooks: parsed.hooks,
+      litHookIndex: parsed.litHookIndex,
+      board: parsed.board,
+    };
+  }
+  if (
+    parsed.type === "lantern_rekindled" &&
+    typeof parsed.lanternId === "string" &&
+    parsed.lanternId.length > 0 &&
+    parsed.lanternId.length <= 128
+  ) {
+    return { type: "lantern_rekindled", lanternId: parsed.lanternId };
   }
   if (parsed.type === "lantern_cooldown" && typeof parsed.message === "string" && parsed.message.length > 0) {
     return { type: "lantern_cooldown", message: parsed.message };

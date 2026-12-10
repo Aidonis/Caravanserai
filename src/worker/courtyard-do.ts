@@ -14,6 +14,7 @@ import {
   COURTYARD_FULL_CLOSE_CODE,
   COURTYARD_FULL_CLOSE_REASON,
   DEFAULT_STATION_ID,
+  LANTERN_EMBER_FADE_MS,
   MAJLIS_SEATS_PER_CLUSTER,
   PROTOCOL_VERSION,
   TEA_COALESCE_MS,
@@ -22,6 +23,7 @@ import {
   emptyLanternHooks,
   isLanternHooks,
   isLanternOnWall,
+  isStationLanternList,
   type LanternOnWall,
 } from "../shared/lanterns";
 import {
@@ -30,8 +32,16 @@ import {
   type LightLanternMessage,
   type SayAmeenMessage,
 } from "../shared/protocol";
-import type { AvatarState, AvatarStyle, IntentionId, VisitorSnapshot } from "../shared/types";
+import type {
+  AvatarState,
+  AvatarStyle,
+  IntentionId,
+  StationLantern,
+  VisitorSnapshot,
+} from "../shared/types";
 import { systemClock, type Clock, type Env } from "./env";
+import { isRecord } from "./helpers";
+import { jsonResponse } from "./http";
 
 interface CourtyardVisitor {
   connectionId: string;
@@ -70,6 +80,7 @@ function stationIdFromRequest(request: Request): string {
 export class CourtyardDO extends Server<Env> {
   private readonly visitors = new Map<string, CourtyardVisitor>();
   private wallHooks: (LanternOnWall | null)[] = emptyLanternHooks();
+  private lanternBoard: StationLantern[] = [];
   private lanternQueue: LanternsMessage[] = [];
   private lanternTimer: ReturnType<typeof setTimeout> | null = null;
   private teaRippleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -82,6 +93,7 @@ export class CourtyardDO extends Server<Env> {
     // Explicitly no storage: a Courtyard dissolves with its last visitor.
     this.visitors.clear();
     this.wallHooks = emptyLanternHooks();
+    this.lanternBoard = [];
     this.ameen = createAmeenPacingState();
     this.ameenSaid.clear();
     if (this.teaRippleTimer !== null) {
@@ -104,6 +116,45 @@ export class CourtyardDO extends Server<Env> {
 
   async onAlarm(): Promise<void> {
     this.advanceAmeenTimeline();
+  }
+
+  /**
+   * Internal-only Station sync. The Station pushes a sibling Courtyard's fresh
+   * hook and board state here after a lantern is lit elsewhere; the update is
+   * deliberately silent: no chime, no Ameen Window.
+   */
+  async onRequest(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    if (url.pathname.startsWith("/parties/")) {
+      return jsonResponse({ ok: false, error: "not_found" }, 404);
+    }
+    if (url.pathname !== "/sync-lanterns" || request.method !== "POST") {
+      return jsonResponse({ ok: true, courtyard: this.name });
+    }
+
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      return jsonResponse({ ok: false, error: "invalid_sync" }, 400);
+    }
+    if (
+      !isRecord(body) ||
+      !isLanternHooks(body.hooks) ||
+      !isStationLanternList(body.board)
+    ) {
+      return jsonResponse({ ok: false, error: "invalid_sync" }, 400);
+    }
+
+    this.applyWallHooks(body.hooks);
+    this.lanternBoard = body.board;
+    this.queueLanternBroadcast({
+      type: "lanterns",
+      hooks: this.wallHooks,
+      litHookIndex: null,
+      board: this.lanternBoard,
+    });
+    return jsonResponse({ ok: true });
   }
 
   async onConnect(connection: Connection, ctx: ConnectionContext): Promise<void> {
@@ -139,9 +190,12 @@ export class CourtyardDO extends Server<Env> {
     // by the time the next visitor asks where to sit.
     await this.reportOccupancy(stationId);
 
-    // Hydrate the sixteen Station-level wall hooks before the first frame so a
-    // late visitor never sees an empty wall while the Station already glows.
-    this.wallHooks = await this.fetchStationLanterns(stationId);
+    // Hydrate the sixteen Station-level wall hooks and the rolling day board
+    // before the first frame so a late visitor never sees an empty wall while
+    // the Station already glows.
+    const stationLanterns = await this.fetchStationLanterns(stationId);
+    this.applyWallHooks(stationLanterns.hooks);
+    this.lanternBoard = stationLanterns.board;
 
     const welcome = {
       type: "welcome" as const,
@@ -153,6 +207,7 @@ export class CourtyardDO extends Server<Env> {
       seatIndex: visitor.seatIndex,
       snapshot: this.snapshot(),
       lanterns: this.wallHooks,
+      lanternBoard: this.lanternBoard,
       ameenWindow: this.ameen.window,
     };
     connection.send(JSON.stringify(welcome));
@@ -210,6 +265,15 @@ export class CourtyardDO extends Server<Env> {
       case "say_ameen":
         this.sayAmeen(connection.id, parsed);
         break;
+      case "rekindle_lantern":
+        // A quiet answer to an older lantern: only the shimmer travels to the
+        // other present visitors, never a new Ameen Window. The sender already
+        // shimmered locally, so it is not echoed back.
+        this.broadcast(
+          JSON.stringify({ type: "lantern_rekindled", lanternId: parsed.lanternId }),
+          [connection.id],
+        );
+        break;
     }
   }
 
@@ -220,15 +284,32 @@ export class CourtyardDO extends Server<Env> {
     this.broadcastSnapshot();
   }
 
-  private async fetchStationLanterns(stationId: string): Promise<(LanternOnWall | null)[]> {
+  /**
+   * Keep only hooks still inside their three-hour wall life. The Station prunes
+   * on read, but a long-lived Courtyard can hold an older snapshot in memory;
+   * clearing here keeps a stale ember from lingering until the next light.
+   */
+  private applyWallHooks(hooks: (LanternOnWall | null)[]): void {
+    const now = this.clock.now();
+    this.wallHooks = hooks.map((hook) =>
+      hook && now - hook.litAt < LANTERN_EMBER_FADE_MS ? hook : null,
+    );
+  }
+
+  private async fetchStationLanterns(
+    stationId: string,
+  ): Promise<{ hooks: (LanternOnWall | null)[]; board: StationLantern[] }> {
     try {
       const stub = this.env.Station.get(this.env.Station.idFromName(stationId));
       const response = await stub.fetch("https://station/lanterns", { method: "GET" });
-      if (!response.ok) return emptyLanternHooks();
-      const body = (await response.json()) as { hooks?: unknown };
-      return isLanternHooks(body.hooks) ? body.hooks : emptyLanternHooks();
+      if (!response.ok) return { hooks: emptyLanternHooks(), board: [] };
+      const body = (await response.json()) as { hooks?: unknown; board?: unknown };
+      return {
+        hooks: isLanternHooks(body.hooks) ? body.hooks : emptyLanternHooks(),
+        board: isStationLanternList(body.board) ? body.board : [],
+      };
     } catch {
-      return emptyLanternHooks();
+      return { hooks: emptyLanternHooks(), board: [] };
     }
   }
 
@@ -252,6 +333,7 @@ export class CourtyardDO extends Server<Env> {
           avatarStyle: message.avatarStyle,
           prayerWindow: message.prayerWindow,
           anonToken: message.anonToken,
+          courtyardId: this.name,
           ...(message.hookIndex === undefined ? {} : { hookIndex: message.hookIndex }),
         }),
       });
@@ -261,6 +343,7 @@ export class CourtyardDO extends Server<Env> {
         ok?: boolean;
         message?: string;
         hooks?: unknown;
+        board?: unknown;
         lantern?: unknown;
       };
 
@@ -272,10 +355,16 @@ export class CourtyardDO extends Server<Env> {
       }
 
       if (!isLanternHooks(result.hooks)) return;
-      this.wallHooks = result.hooks;
+      this.applyWallHooks(result.hooks);
+      this.lanternBoard = isStationLanternList(result.board) ? result.board : this.lanternBoard;
       const lantern = isLanternOnWall(result.lantern) ? result.lantern : null;
       const litHookIndex = lantern ? lantern.hookIndex : null;
-      this.queueLanternBroadcast({ type: "lanterns", hooks: this.wallHooks, litHookIndex });
+      this.queueLanternBroadcast({
+        type: "lanterns",
+        hooks: this.wallHooks,
+        litHookIndex,
+        board: this.lanternBoard,
+      });
       if (lantern) this.noteLanternForAmeen(lantern.id, lantern.intentionId);
     } catch {
       // A calm Station remains usable if the lantern wall is unreachable.

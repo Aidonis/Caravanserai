@@ -1,10 +1,15 @@
-import { LANTERN_PENDULUM_GENTLE } from "./constants";
+import {
+  LANTERN_BOARD_CAP,
+  LANTERN_EMBER_FADE_MS,
+  LANTERN_PENDULUM_GENTLE,
+  LANTERN_ROLLING_TTL_MS,
+} from "./constants";
 import { isIntentionId } from "./intentions";
 import { isValidAvatarStyle } from "./avatar";
-import type { LanternOnWall } from "./types";
+import type { LanternOnWall, StationLantern } from "./types";
 import { isRecord } from "./validation";
 
-export type { LanternOnWall } from "./types";
+export type { LanternOnWall, StationLantern } from "./types";
 
 /** A fixed hanging point on the Courtyard plate (normalized 0..1). */
 export type LanternHookKind = "archway" | "garland" | "alcove";
@@ -188,6 +193,49 @@ export function lanternWarmth(
   return Math.max(0, Math.min(1, 1 - elapsed / fadeMs));
 }
 
+/**
+ * The three calm stages a wall lantern moves through across its three hours:
+ * radiant glow, then warm glow, then a lingering soft ember, then unlit. The
+ * wording is qualitative on purpose; a visitor never sees a countdown.
+ */
+export type LanternGlowStage = "radiant" | "warm" | "ember" | "unlit";
+
+export function lanternGlowStage(
+  litAt: number,
+  now: number,
+  fadeMs: number = LANTERN_EMBER_FADE_MS,
+): LanternGlowStage {
+  if (!Number.isFinite(litAt) || fadeMs <= 0) return "radiant";
+  const elapsed = Math.max(0, now - litAt);
+  if (elapsed >= fadeMs) return "unlit";
+  if (elapsed < fadeMs / 3) return "radiant";
+  if (elapsed < (fadeMs * 2) / 3) return "warm";
+  return "ember";
+}
+
+export interface LanternBoardRollOptions {
+  ttlMs?: number;
+  cap?: number;
+}
+
+/**
+ * The rolling Station Lantern Board: newest first, only lanterns lit within the
+ * last day, never more than fifty rows. Pure so the client can keep a synced
+ * board honest between worker messages without any local clock arithmetic.
+ */
+export function rollLanternBoard(
+  lanterns: readonly StationLantern[],
+  now: number,
+  options: LanternBoardRollOptions = {},
+): StationLantern[] {
+  const ttlMs = options.ttlMs ?? LANTERN_ROLLING_TTL_MS;
+  const cap = Math.max(0, options.cap ?? LANTERN_BOARD_CAP);
+  return lanterns
+    .filter((lantern) => Number.isFinite(lantern.litAt) && lantern.litAt > now - ttlMs)
+    .sort((left, right) => right.litAt - left.litAt)
+    .slice(0, cap);
+}
+
 /** Strict, PII-free validation for the lantern payload broadcast on the wall. */
 export function isLanternOnWall(value: unknown): value is LanternOnWall {
   if (!isRecord(value)) return false;
@@ -212,3 +260,26 @@ export function isLanternHooks(value: unknown): value is (LanternOnWall | null)[
   return value.every((hook) => hook === null || isLanternOnWall(hook));
 }
 
+
+/** Strict, PII-free validation for one Station Lantern Board row. */
+export function isStationLantern(value: unknown): value is StationLantern {
+  if (!isRecord(value)) return false;
+  return (
+    typeof value.id === "string" &&
+    value.id.length > 0 &&
+    isIntentionId(value.intentionId) &&
+    isValidAvatarStyle(value.avatarStyle) &&
+    typeof value.prayerWindow === "string" &&
+    value.prayerWindow.length > 0 &&
+    typeof value.litAt === "number" &&
+    Number.isFinite(value.litAt)
+  );
+}
+
+export function isStationLanternList(value: unknown): value is StationLantern[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= LANTERN_BOARD_CAP &&
+    value.every(isStationLantern)
+  );
+}

@@ -2557,3 +2557,388 @@ body.ameen-active.ameen-wheel-open .wheel-tooltip {
     animation: none;
   }
 }
+
+
+/* ---------- Compact Station Lantern Board (Spec #22 §2 / §8) ---------- */
+
+.board-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  background: rgba(8, 7, 14, 0.22);
+}
+
+.board-backdrop[hidden] {
+  display: none;
+}
+
+.lantern-board {
+  z-index: 31;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  width: min(430px, calc(100% - 24px));
+  max-height: min(46vh, 380px);
+  padding: 13px 13px calc(13px + max(0px, env(safe-area-inset-bottom) * 0.2));
+  overflow: hidden;
+}
+
+.lantern-board[hidden] {
+  display: none;
+}
+
+/* Keep the board compact even while it is lifted above a live Ameen Window. */
+body.ameen-active.ameen-sheet-open .lantern-board:not([hidden]) {
+  max-height: min(40vh, calc(82vh - 164px));
+}
+
+.board-hint {
+  margin-top: 2px;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  line-height: 1.35;
+}
+
+.board-light {
+  flex: none;
+  padding: 10px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(245, 185, 99, 0.48);
+  background:
+    radial-gradient(120% 160% at 20% 0%, rgba(255, 214, 154, 0.22), transparent 62%),
+    rgba(245, 185, 99, 0.16);
+  color: #ffe8c4;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  transition: background-color 160ms ease, border-color 160ms ease;
+}
+
+.board-light:hover {
+  background-color: rgba(245, 185, 99, 0.24);
+}
+
+.board-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.board-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 8px;
+  border-radius: 13px;
+  border: 1px solid rgba(255, 228, 188, 0.12);
+  background: rgba(255, 255, 255, 0.035);
+  cursor: pointer;
+  transition: background-color 160ms ease, border-color 160ms ease;
+}
+
+.board-row:hover,
+.board-row:focus-visible {
+  background: rgba(245, 185, 99, 0.1);
+  border-color: rgba(245, 185, 99, 0.32);
+  outline: none;
+}
+
+.board-row.is-rekindled {
+  animation: board-row-rekindle 900ms ease;
+}
+
+@keyframes board-row-rekindle {
+  0% {
+    box-shadow: 0 0 0 rgba(255, 196, 120, 0);
+  }
+  35% {
+    border-color: rgba(255, 214, 154, 0.55);
+    box-shadow: 0 0 18px rgba(255, 196, 120, 0.42);
+  }
+  100% {
+    box-shadow: 0 0 0 rgba(255, 196, 120, 0);
+  }
+}
+
+.board-row__bust {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: rgba(255, 196, 120, 0.08);
+  border: 1px solid rgba(255, 214, 154, 0.16);
+}
+
+.board-row__bust svg {
+  width: 26px;
+  height: 26px;
+}
+
+.board-row__copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.board-row__intention {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #ffe8c4;
+}
+
+.board-row__icon {
+  flex: none;
+  width: 13px;
+  height: 13px;
+}
+
+.board-row__window {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.board-row__ameen {
+  flex: none;
+  padding: 7px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(245, 185, 99, 0.45);
+  background: rgba(245, 185, 99, 0.16);
+  color: #ffe6bf;
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.board-row__ameen:hover {
+  background: rgba(245, 185, 99, 0.26);
+}
+
+.board-row__ameen:disabled {
+  border-color: rgba(255, 228, 178, 0.28);
+  background: rgba(255, 220, 158, 0.09);
+  color: #fff3da;
+  cursor: default;
+}
+
+.board-empty {
+  padding: 10px 4px;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.board-empty[hidden] {
+  display: none;
+}
+
+/* The board owns the thumb zone while it is open. */
+body.board-open .bottom-dock {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* ---------- Compact lantern inspect card ---------- */
+
+.lantern-inspect {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--safe-bottom) + 84px);
+  transform: translateX(-50%);
+  z-index: 33;
+  width: min(336px, calc(100vw - 28px));
+  padding: 10px 12px 11px;
+  border-radius: 18px;
+  background:
+    radial-gradient(120% 150% at 10% 0%, rgba(255, 196, 122, 0.13), transparent 54%),
+    linear-gradient(135deg, rgba(43, 31, 60, 0.97), rgba(19, 14, 31, 0.98));
+  border: 1px solid rgba(255, 226, 178, 0.28);
+  box-shadow:
+    0 14px 38px rgba(0, 0, 0, 0.46),
+    0 0 24px rgba(255, 182, 104, 0.12);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  color: var(--text-main);
+}
+
+.lantern-inspect[hidden] {
+  display: none;
+}
+
+/* Never cover a live collective pause. */
+body.ameen-active.inspect-open .lantern-inspect {
+  bottom: calc(var(--safe-bottom) + 156px);
+}
+
+.lantern-inspect.is-rekindled {
+  animation: board-row-rekindle 900ms ease;
+}
+
+.lantern-inspect__header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.lantern-inspect__bust {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: rgba(255, 196, 120, 0.09);
+  border: 1px solid rgba(255, 214, 154, 0.2);
+}
+
+.lantern-inspect__bust svg {
+  width: 32px;
+  height: 32px;
+}
+
+.lantern-inspect__meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.lantern-inspect__intention {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: #ffe8c4;
+}
+
+.lantern-inspect__icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.lantern-inspect__window {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.lantern-inspect__close {
+  flex: none;
+  align-self: flex-start;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 228, 188, 0.18);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.lantern-inspect__close:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.lantern-inspect__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 9px;
+}
+
+.lantern-inspect__glow {
+  flex: none;
+  font-size: 8.5px;
+  font-weight: 650;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: rgba(226, 214, 198, 0.72);
+}
+
+.lantern-inspect__board {
+  margin-left: auto;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: #f0d7aa;
+  font: inherit;
+  font-size: 10.5px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.lantern-inspect__ameen {
+  flex: none;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(245, 185, 99, 0.55);
+  background: rgba(245, 185, 99, 0.2);
+  color: #ffe6bf;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.lantern-inspect__ameen:hover {
+  background: rgba(245, 185, 99, 0.3);
+}
+
+.lantern-inspect__ameen:disabled {
+  border-color: rgba(255, 228, 178, 0.32);
+  background: rgba(255, 220, 158, 0.1);
+  color: #fff3da;
+  cursor: default;
+}
+
+.diegetic-glint--board .diegetic-glint__core {
+  background: #ffe0a8;
+  box-shadow: 0 0 16px rgba(255, 214, 154, 0.92);
+}
+
+/* Four thumb actions still fit a narrow phone without crowding. */
+@media (max-width: 460px) {
+  .bottom-dock {
+    gap: 6px;
+  }
+  .dock-button {
+    gap: 7px;
+    padding: 9px 11px;
+  }
+  .dock-button__eyebrow {
+    display: none;
+  }
+  .dock-button__label {
+    font-size: 12px;
+  }
+  .dock-button__glyph {
+    font-size: 17px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .board-row.is-rekindled,
+  .lantern-inspect.is-rekindled {
+    animation: none;
+  }
+}

@@ -5,6 +5,7 @@ import {
   COURTYARD_CAPACITY,
   LANTERN_BOARD_CAP,
   LANTERN_COOLDOWN_MS,
+  LANTERN_EMBER_FADE_MS,
   LANTERN_ROLLING_TTL_MS,
 } from "../shared/constants";
 import { COPY } from "../shared/copy";
@@ -15,7 +16,7 @@ import {
   selectLanternHook,
   type LanternOnWall,
 } from "../shared/lanterns";
-import type { AvatarStyle, IntentionId } from "../shared/types";
+import type { AvatarStyle, IntentionId, StationLantern } from "../shared/types";
 import type { Env } from "./env";
 import { isRecord } from "./helpers";
 import { jsonResponse } from "./http";
@@ -47,6 +48,8 @@ interface LightLanternBody {
   prayerWindow: string;
   anonToken: string;
   hookIndex?: number;
+  /** The Courtyard that asked, so its siblings can be synced silently. */
+  courtyardId?: string;
 }
 
 interface LightLanternResult {
@@ -55,6 +58,7 @@ interface LightLanternResult {
   message?: string;
   lantern?: LanternOnWall;
   hooks?: (LanternOnWall | null)[];
+  board?: StationLantern[];
   replacedHookIndex?: number | null;
 }
 
@@ -109,7 +113,11 @@ function isLightLanternBody(value: unknown): value is LightLanternBody {
       (typeof value.hookIndex === "number" &&
         Number.isInteger(value.hookIndex) &&
         value.hookIndex >= 0 &&
-        value.hookIndex < LANTERN_HOOK_COUNT))
+        value.hookIndex < LANTERN_HOOK_COUNT)) &&
+    (value.courtyardId === undefined ||
+      (typeof value.courtyardId === "string" &&
+        value.courtyardId.length > 0 &&
+        value.courtyardId.length <= 128))
   );
 }
 
@@ -155,8 +163,11 @@ export class StationDO extends Server<Env> {
     }
 
     if (url.pathname === "/lanterns" && request.method === "GET") {
-      const hooks = this.readLanternHooks(requestNow(request));
-      return jsonResponse({ hooks });
+      const now = requestNow(request);
+      return jsonResponse({
+        hooks: this.readLanternHooks(now),
+        board: this.readLanternBoard(now),
+      });
     }
 
     if (url.pathname === "/lanterns" && request.method === "POST") {
@@ -269,9 +280,9 @@ export class StationDO extends Server<Env> {
     const hooks = this.readLanternHooks(now);
     const hookIndex = selectLanternHook(hooks, body.hookIndex);
     const replacedHookIndex = hooks[hookIndex] ? hookIndex : null;
-    if (replacedHookIndex !== null) {
-      this.sql`DELETE FROM dua_lanterns WHERE hook_index = ${hookIndex}`;
-    }
+    // Free the hook gently. A replaced or faded lantern stays on the day board
+    // with hook_index -1; only the physical wall lets it go.
+    this.sql`UPDATE dua_lanterns SET hook_index = -1 WHERE hook_index = ${hookIndex}`;
 
     const lantern: LanternOnWall = {
       id: `lantern-${crypto.randomUUID()}`,
@@ -297,12 +308,46 @@ export class StationDO extends Server<Env> {
       VALUES (${body.anonToken}, ${now})
       ON CONFLICT(anon_token) DO UPDATE SET lit_at = excluded.lit_at`;
 
+    const nextHooks = this.readLanternHooks(now);
+    const board = this.readLanternBoard(now);
+    this.syncSiblingCourtyards(nextHooks, board, body.courtyardId);
     return {
       ok: true,
       lantern,
-      hooks: this.readLanternHooks(now),
+      hooks: nextHooks,
+      board,
       replacedHookIndex,
     };
+  }
+
+  /**
+   * Keep every other active Courtyard of this Station silently in step. The
+   * call is fire-and-forget and never awaited: a Courtyard that is mid-light
+   * never blocks this response, and siblings never inherit an Ameen Window.
+   */
+  private syncSiblingCourtyards(
+    hooks: (LanternOnWall | null)[],
+    board: StationLantern[],
+    originCourtyardId?: string,
+  ): void {
+    const siblings = [...this.courtyards.keys()].filter(
+      (courtyardId) => courtyardId !== originCourtyardId,
+    );
+    if (siblings.length === 0) return;
+
+    const work = (async () => {
+      await Promise.allSettled(
+        siblings.map(async (courtyardId) => {
+          const stub = this.env.Courtyard.get(this.env.Courtyard.idFromName(courtyardId));
+          await stub.fetch("https://courtyard/sync-lanterns", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ hooks, board }),
+          });
+        }),
+      );
+    })();
+    this.ctx.waitUntil(work);
   }
 
   /** Drop day-old lanterns and keep the internal board capped at fifty rows. */
@@ -318,11 +363,16 @@ export class StationDO extends Server<Env> {
     }
   }
 
+  /**
+   * Only lanterns still within their three-hour wall life hang on the hooks.
+   * Older rows rest on the day board until the rolling day ends.
+   */
   private readLanternHooks(now: number): (LanternOnWall | null)[] {
     this.pruneLanterns(now);
     const rows = this.sql<LanternRow>`
       SELECT id, hook_index, intention_id, avatar_style_json, prayer_window, lit_at
       FROM dua_lanterns
+      WHERE hook_index >= 0 AND lit_at > ${now - LANTERN_EMBER_FADE_MS}
       ORDER BY lit_at ASC
     `;
 
@@ -343,6 +393,32 @@ export class StationDO extends Server<Env> {
       };
     }
     return hooks;
+  }
+
+  /** The rolling day board: newest first, twenty-four hours, fifty rows max. */
+  private readLanternBoard(now: number): StationLantern[] {
+    this.pruneLanterns(now);
+    const rows = this.sql<LanternRow>`
+      SELECT id, hook_index, intention_id, avatar_style_json, prayer_window, lit_at
+      FROM dua_lanterns
+      ORDER BY lit_at DESC
+      LIMIT ${LANTERN_BOARD_CAP}
+    `;
+
+    const board: StationLantern[] = [];
+    for (const row of rows) {
+      if (!isIntentionId(row.intention_id)) continue;
+      const avatarStyle = parseAvatarStyle(row.avatar_style_json);
+      if (!avatarStyle) continue;
+      board.push({
+        id: row.id,
+        intentionId: row.intention_id as IntentionId,
+        avatarStyle,
+        prayerWindow: row.prayer_window,
+        litAt: row.lit_at,
+      });
+    }
+    return board;
   }
 }
 
