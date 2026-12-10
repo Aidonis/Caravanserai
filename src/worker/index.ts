@@ -19,7 +19,8 @@ interface StationAllocation {
 }
 
 function readStationId(url: URL): string {
-  const station = url.searchParams.get("station")?.trim();
+  // The Station selector sends stationId; "station" stays for older links.
+  const station = (url.searchParams.get("stationId") ?? url.searchParams.get("station"))?.trim();
   if (!station) return DEFAULT_STATION_ID;
   return station.slice(0, 64);
 }

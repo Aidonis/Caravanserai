@@ -5,10 +5,14 @@ export interface TopHudOptions {
   quietMode?: boolean;
   onQuietToggle?(quietMode: boolean): void;
   onHiddenChange?(hidden: boolean): void;
+  /** Tapping the place pill opens the Station sheet. */
+  onPlaceClick?: () => void;
 }
 
 export interface TopHud {
   setPlace(label: string, sublabel: string): void;
+  /** Mount a slim companion pill immediately after the place pill. */
+  mountBesidePlace(element: HTMLElement): void;
   setHidden(hidden: boolean): void;
   isHidden(): boolean;
   setQuiet(quietMode: boolean): void;
@@ -21,9 +25,10 @@ const EYE_OPEN = `<svg class="hud__icon" viewBox="0 0 24 24" fill="none" stroke=
 const MOON = `<svg class="hud__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.4A8.4 8.4 0 0 1 9.6 4a8.4 8.4 0 1 0 10.4 10.4Z"/><path d="M16.6 4.6v2.2M15.5 5.7h2.2" opacity=".7"/></svg>`;
 
 /**
- * Variant A slim translucent floating HUD: one place identity pill, the
- * secondary Quiet Mode toggle and the Hide UI control. Hiding collapses every
- * overlay but leaves the canvas live and every action diegetically reachable.
+ * Variant A slim translucent floating HUD: one place identity pill, an optional
+ * companion pill (the Horizon Pill), the secondary Quiet Mode toggle and the
+ * Hide UI control. Hiding collapses every overlay but leaves the canvas live and
+ * every action diegetically reachable.
  */
 export function createTopHud(container: HTMLElement, options: TopHudOptions = {}): TopHud {
   const hud = document.createElement("div");
@@ -33,9 +38,11 @@ export function createTopHud(container: HTMLElement, options: TopHudOptions = {}
   const top = document.createElement("div");
   top.className = "hud__top";
 
-  const place = document.createElement("div");
+  const place = document.createElement("button");
+  place.type = "button";
   place.className = "place-pill";
   place.dataset.testid = "place-pill";
+  place.setAttribute("aria-label", `${COPY.placeCourtyard} · ${COPY.placeStation}`);
 
   const dot = document.createElement("span");
   dot.className = "place-pill__dot";
@@ -52,6 +59,7 @@ export function createTopHud(container: HTMLElement, options: TopHudOptions = {}
   place.appendChild(dot);
   place.appendChild(name);
   place.appendChild(sub);
+  if (options.onPlaceClick) place.addEventListener("click", options.onPlaceClick);
 
   const actions = document.createElement("div");
   actions.className = "hud__actions";
@@ -123,6 +131,9 @@ export function createTopHud(container: HTMLElement, options: TopHudOptions = {}
     setPlace(label, sublabel) {
       name.textContent = label;
       sub.textContent = sublabel;
+    },
+    mountBesidePlace(element) {
+      top.insertBefore(element, actions);
     },
     setHidden(next) {
       applyHidden(next);
