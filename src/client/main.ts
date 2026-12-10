@@ -29,6 +29,7 @@ import type {
   CourtyardJoin,
   IntentionId,
   LanternOnWall,
+  StationLantern,
   VisitorSnapshot,
 } from "../shared/types";
 import {
@@ -76,7 +77,9 @@ import { createCaravanLabels, type CaravanLabels } from "./ui/caravan-labels";
 import { createCaravanSheets, type CaravanSheets } from "./ui/caravan-sheets";
 import { createHorizonPill } from "./ui/horizon-pill";
 import { createIntentionWheel, type IntentionWheel } from "./ui/intention-wheel";
+import { createLanternBoard, type LanternBoard } from "./ui/lantern-board";
 import { createLanternGlint, type LanternGlint } from "./ui/lantern-glint";
+import { createLanternInspect, type LanternInspect } from "./ui/lantern-inspect";
 import { createStationSheet, type StationSheet } from "./ui/station-sheet";
 import { createHospitalityToast } from "./ui/toast";
 import { createTopHud, type ModeId, type TopHud } from "./ui/top-hud";
@@ -138,6 +141,11 @@ let howdahGlint: DiegeticGlint | null = null;
 let overflowReroutes = 0;
 let lanternTargets: LanternTarget[] = [];
 let lanternHooks: (LanternOnWall | null)[] = [];
+let boardUi: LanternBoard | null = null;
+let inspectUi: LanternInspect | null = null;
+let lanternStandGlint: DiegeticGlint | null = null;
+let lastLanternStandTarget: DiegeticHitTarget | null = null;
+let rekindledEvents = 0;
 let currentPrayerWindow = "Iftar Glow";
 let pendingLanternSource: { x: number; y: number } | null = null;
 let lastPointer: { x: number; y: number } | null = null;
@@ -248,15 +256,56 @@ function lightLantern(intentionId: IntentionId, targetHook: number | null): void
   });
 }
 
-function applyLanternSync(hooks: (LanternOnWall | null)[], litHookIndex: number | null): void {
+function applyLanternSync(
+  hooks: (LanternOnWall | null)[],
+  litHookIndex: number | null,
+  board?: StationLantern[],
+): void {
   lanternHooks = hooks;
+  if (board) boardUi?.setLanterns(board);
   stationScene.applyLanterns(hooks, litHookIndex, pendingLanternSource);
   pendingLanternSource = null;
   if (litHookIndex !== null) {
     lanternLitEvents += 1;
     document.body.dataset.lanternLitEvents = String(lanternLitEvents);
     document.body.dataset.lastLitHook = String(litHookIndex);
+    document.body.dataset.lastLitLanternId = hooks[litHookIndex]?.id ?? "";
   }
+}
+
+/** The wall hook index of a lantern, or -1 when it already rests off the wall. */
+function hookIndexForLantern(lanternId: string): number {
+  return lanternHooks.findIndex((lantern) => lantern?.id === lanternId);
+}
+
+/**
+ * A quiet once-per-lantern Say Ameen from the inspect card or a board row.
+ * It marks the local ledger, plays one re-kindling shimmer and never opens a
+ * new Ameen Window (Spec #22 §29).
+ */
+function rekindleLantern(lantern: StationLantern): void {
+  if (!ameenLedger.mark(lantern.id)) return;
+  if (wsClient.connectionCount() > 0) {
+    wsClient.send({ type: "rekindle_lantern", lanternId: lantern.id });
+  }
+  stationScene.rekindleLantern(hookIndexForLantern(lantern.id));
+  rekindledEvents += 1;
+  document.body.dataset.rekindledEvents = String(rekindledEvents);
+  document.body.dataset.rekindledLanternId = lantern.id;
+  inspectUi?.markGiven(lantern.id);
+  boardUi?.markGiven(lantern.id);
+}
+
+function applyRemoteRekindle(lanternId: string): void {
+  stationScene.rekindleLantern(hookIndexForLantern(lanternId));
+  inspectUi?.pulseRekindle(lanternId);
+  rekindledEvents += 1;
+  document.body.dataset.rekindledEvents = String(rekindledEvents);
+  document.body.dataset.rekindledLanternId = lanternId;
+}
+
+function openLanternBoard(): void {
+  boardUi?.open();
 }
 
 function currentStation(): Station {
@@ -340,6 +389,7 @@ function updateGlint(): void {
     inCaravan ? null : chooseLanternGlintTarget(lanternTargets),
     !inCaravan && show,
   );
+  lanternStandGlint?.update(inCaravan ? null : lastLanternStandTarget, !inCaravan && show);
   caravanLanternGlint?.update(
     inCaravan && lastRoadLanternTarget
       ? {
@@ -359,14 +409,16 @@ function updateHospitalityDataset(): void {
   document.body.dataset.quietBuffered = String(hospitality.size());
 }
 
-/** Any bottom sheet (avatar, station, atmosphere, auth or Caravan) is up. */
+/** Any bottom sheet, the Lantern Board or the inspect card is up. */
 function isAnySheetOpen(): boolean {
   return (
     avatarSheet?.isOpen() === true ||
     stationSheet?.isOpen() === true ||
     atmosphereSheet?.isOpen() === true ||
     authSheet?.isOpen() === true ||
-    caravans?.isOpen() === true
+    caravans?.isOpen() === true ||
+    boardUi?.isOpen() === true ||
+    inspectUi?.isOpen() === true
   );
 }
 
@@ -379,10 +431,12 @@ function isAnySheetOpen(): boolean {
 function syncAmeenLayout(): void {
   const sheetOpen = isAnySheetOpen();
   const wheelOpen = wheel?.isOpen() === true;
+  const inspectOpen = inspectUi?.isOpen() === true;
   document.body.dataset.sheetOpen = String(sheetOpen);
   document.body.dataset.wheelOpen = String(wheelOpen);
   document.body.classList.toggle("ameen-sheet-open", sheetOpen);
   document.body.classList.toggle("ameen-wheel-open", wheelOpen);
+  document.body.classList.toggle("inspect-open", inspectOpen);
 }
 
 /**
@@ -649,6 +703,10 @@ const stationScene = createCourtyardScene(canvas, {
   },
   onTeaTrayTarget(target) {
     lastTeaTrayTarget = target;
+    updateGlint();
+  },
+  onLanternStandTarget(target) {
+    lastLanternStandTarget = target;
     updateGlint();
   },
 });
@@ -942,6 +1000,43 @@ wheel = createIntentionWheel(sheetRoot, {
   },
 });
 
+boardUi = createLanternBoard(sheetRoot, {
+  onLightLantern() {
+    wheel?.open(null);
+  },
+  onInspect(lantern) {
+    boardUi?.close();
+    inspectUi?.open(lantern);
+  },
+  onSayAmeen(lantern) {
+    rekindleLantern(lantern);
+  },
+  hasGivenAmeen(lanternId) {
+    return ameenLedger.has(lanternId);
+  },
+  onOpenChange() {
+    if (boardUi?.isOpen()) inspectUi?.close();
+    syncAmeenLayout();
+    updateGlint();
+  },
+});
+
+inspectUi = createLanternInspect(sheetRoot, {
+  onOpenBoard() {
+    openLanternBoard();
+  },
+  onSayAmeen(lantern) {
+    rekindleLantern(lantern);
+  },
+  hasGivenAmeen(lanternId) {
+    return ameenLedger.has(lanternId);
+  },
+  onOpenChange() {
+    syncAmeenLayout();
+    updateGlint();
+  },
+});
+
 ameen = createAmeenWindow(ameenRoot, {
   onSayAmeen(next) {
     // One visitor answers each lantern once; the local ledger survives reloads.
@@ -1023,6 +1118,7 @@ const dock = createBottomDock(dockRoot, {
   onLight() {
     wheel?.open(null);
   },
+  onBoard: openLanternBoard,
 });
 
 atmosphereSheet = createAtmosphereSheet(sheetRoot, {
@@ -1069,6 +1165,11 @@ atmosphereSheet = createAtmosphereSheet(sheetRoot, {
 
 glint = createDiegeticGlint(diegeticRoot, openAvatarSheet);
 lanternGlint = createLanternGlint(diegeticRoot, (hookIndex) => wheel?.open(hookIndex));
+lanternStandGlint = createDiegeticGlint(diegeticRoot, openLanternBoard, {
+  testId: "lantern-stand-glint",
+  label: COPY.lanternStand,
+  className: "diegetic-glint--board",
+});
 caravanLanternGlint = createLanternGlint(diegeticRoot, () => wheel?.open(null), {
   testId: "caravan-lantern-glint",
   label: "Light a Dua Lantern for the Caravan",
@@ -1097,6 +1198,14 @@ document.body.dataset.lanternHookPoints = "[]";
 document.body.dataset.litLanterns = "0";
 document.body.dataset.lanternLitEvents = "0";
 document.body.dataset.lastLitHook = "";
+document.body.dataset.lastLitLanternId = "";
+document.body.dataset.boardOpen = "false";
+document.body.dataset.boardRows = "0";
+document.body.dataset.boardCount = "0";
+document.body.dataset.inspectOpen = "false";
+document.body.dataset.inspectLanternId = "";
+document.body.dataset.rekindledEvents = "0";
+document.body.dataset.rekindledLanternId = "";
 document.body.dataset.warmthPulses = "0";
 document.body.dataset.ameenVisible = "false";
 document.body.dataset.ameenHeld = "false";
@@ -1111,17 +1220,29 @@ canvas.addEventListener("pointerdown", (event) => {
   const lanternIndex = stationScene.lanternTargetAt(event.clientX, event.clientY);
   if (lanternIndex !== null) {
     const target = lanternTargets.find((candidate) => candidate.hookIndex === lanternIndex);
-    if (target?.lit) stationScene.nudgeLantern(lanternIndex);
-    else wheel?.open(lanternIndex);
+    const lantern = lanternHooks[lanternIndex];
+    if (target?.lit && lantern) {
+      // A lit hanging lantern opens its calm inspect card (Spec #29).
+      stationScene.nudgeLantern(lanternIndex);
+      inspectUi?.open(lantern);
+    } else {
+      inspectUi?.close();
+      wheel?.open(lanternIndex);
+    }
     return;
   }
 
+  inspectUi?.close();
   if (isDiegeticHit(lastSelfTarget, event.clientX, event.clientY)) {
     openAvatarSheet();
     return;
   }
   if (isDiegeticHit(lastTeaTrayTarget, event.clientX, event.clientY)) {
     passTea();
+    return;
+  }
+  if (isDiegeticHit(lastLanternStandTarget, event.clientX, event.clientY)) {
+    openLanternBoard();
     return;
   }
   pulseWarmth();
@@ -1260,7 +1381,7 @@ async function startRealtime(): Promise<void> {
           realtimeRetries = 0;
           stationScene.setSelf(message.connectionId, message.majlisIndex);
           applyPresence(message.snapshot);
-          applyLanternSync(message.lanterns, null);
+          applyLanternSync(message.lanterns, null, message.lanternBoard);
           stationScene.markConnected();
           applyAmeenWindow(message.ameenWindow);
           document.body.dataset.courtyardState = "connected";
@@ -1272,7 +1393,9 @@ async function startRealtime(): Promise<void> {
         } else if (message.type === "snapshot") {
           applyPresence(message.snapshot);
         } else if (message.type === "lanterns") {
-          applyLanternSync(message.hooks, message.litHookIndex);
+          applyLanternSync(message.hooks, message.litHookIndex, message.board);
+        } else if (message.type === "lantern_rekindled") {
+          applyRemoteRekindle(message.lanternId);
         } else if (message.type === "lantern_cooldown") {
           pendingLanternSource = null;
           showCalmNotice(message.message);
@@ -1350,6 +1473,8 @@ function enterStation(): void {
 
 function enterCaravan(next: CaravanSnapshot): void {
   caravan = next;
+  boardUi?.close();
+  inspectUi?.close();
   applyModeChrome("caravan");
   applyStationChrome();
   stationScene.stop();
@@ -1518,7 +1643,10 @@ window.addEventListener("pagehide", () => {
   roadScene?.dispose();
   glint?.destroy();
   lanternGlint?.destroy();
+  lanternStandGlint?.destroy();
   caravanLanternGlint?.destroy();
+  boardUi?.destroy();
+  inspectUi?.destroy();
   teaGlint?.destroy();
   howdahGlint?.destroy();
   caravanLabels?.destroy();

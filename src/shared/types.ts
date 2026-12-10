@@ -48,6 +48,20 @@ export interface VisitorSnapshot {
   quietMode: boolean;
 }
 
+/**
+ * One zero-PII row on the rolling twenty-four-hour Station Lantern Board.
+ * It deliberately carries no hook and no identity: only the intention, the
+ * anonymous silhouette, the prayer-window label and when it was lit.
+ */
+export interface StationLantern {
+  id: string;
+  intentionId: IntentionId;
+  avatarStyle: AvatarStyle;
+  /** Prayer-window label such as "Iftar Glow" — never a raw timestamp. */
+  prayerWindow: string;
+  litAt: number;
+}
+
 /** One physical Dua Lantern hanging on the Courtyard wall (zero PII). */
 export interface LanternOnWall {
   id: string;

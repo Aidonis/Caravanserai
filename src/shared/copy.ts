@@ -21,6 +21,17 @@ export const COPY = {
   lanternGlow: "A lantern glows softly",
   lightLantern: "Light",
   lightLanternTitle: "Dua Lantern",
+  board: "Board",
+  boardTitle: "Station Lantern Board",
+  boardHint: "Anonymous lanterns resting across the Station",
+  boardLightCta: "Light a Lantern",
+  boardEmpty: "The board is resting softly. Light a Lantern to begin.",
+  boardLink: "Open the Lantern Board",
+  lanternStand: "Lantern Stand",
+  glowRadiant: "Radiant glow",
+  glowWarm: "Warm glow",
+  glowEmber: "Soft ember",
+  glowUnlit: "Resting",
   wheelHint: "Tap an intention to light",
   wheelHoldHint: "Hold to read",
   lanternCooldown: "Your lantern is already glowing on the wall",
@@ -127,6 +138,15 @@ export const CARAVAN_COPY = {
   keeperOfferDecline: "Not now",
   keeperOfferFailed: "That answer could not be shared. Try again.",
 } as const;
+
+/**
+ * Calm prayer-window context for older lanterns: "Lit during Iftar Glow".
+ * Never a timestamp and never elapsed time (Spec #22 §8 rule 2).
+ */
+export function litDuringCopy(prayerWindow: string): string {
+  const label = prayerWindow.trim();
+  return label.length === 0 ? "Lit softly" : `Lit during ${label}`;
+}
 
 /** The calm, zero-guilt words shown to a member who has been gently removed. */
 export function caravanDepartureCopy(caravanName: string): string {

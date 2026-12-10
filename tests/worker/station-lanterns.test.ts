@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   LANTERN_COOLDOWN_MS,
-  LANTERN_ROLLING_TTL_MS,
+  LANTERN_EMBER_FADE_MS,
 } from "../../src/shared/constants";
 import { LANTERN_HOOK_COUNT } from "../../src/shared/lanterns";
 import type { LanternOnWall } from "../../src/shared/types";
@@ -199,17 +199,17 @@ describe("StationDO Dua Lantern wall", () => {
     expect(hooks[10]!.id).toBe(second.lantern!.id);
   });
 
-  it("gently rolls lanterns off the wall after a full day", async () => {
-    const stationId = uniqueStation("lantern-ttl");
+  it("softens a lantern off the wall after three quiet hours", async () => {
+    const stationId = uniqueStation("lantern-fade");
     const start = 6_000_000;
     const result = await light(stationId, { hookIndex: 1, now: start });
     expect(result.ok).toBe(true);
 
-    const stillThere = await getHooks(stationId, start + LANTERN_ROLLING_TTL_MS - 1);
-    expect(stillThere[1]).not.toBeNull();
+    const stillEmber = await getHooks(stationId, start + LANTERN_EMBER_FADE_MS - 1);
+    expect(stillEmber[1]).not.toBeNull();
 
-    const faded = await getHooks(stationId, start + LANTERN_ROLLING_TTL_MS + 1);
-    expect(faded.filter(Boolean)).toHaveLength(0);
+    const unlit = await getHooks(stationId, start + LANTERN_EMBER_FADE_MS + 1);
+    expect(unlit.filter(Boolean)).toHaveLength(0);
   });
 
   it("rejects public party traffic so internal lantern endpoints stay private", async () => {

@@ -94,6 +94,8 @@ export interface CourtyardSceneOptions {
   onLanternTargets?(targets: LanternTarget[]): void;
   /** Streams the projected foreground Majlis tea & dates tray. */
   onTeaTrayTarget?(target: DiegeticHitTarget | null): void;
+  /** Streams the projected diegetic Lantern Stand that opens the Board. */
+  onLanternStandTarget?(target: DiegeticHitTarget | null): void;
 }
 
 export interface CourtyardScene {
@@ -115,9 +117,13 @@ export interface CourtyardScene {
     sourcePoint?: { x: number; y: number } | null,
   ): void;
   nudgeLantern(hookIndex: number): void;
+  /** A gentle re-kindling shimmer on one wall lantern, or a soft room bloom. */
+  rekindleLantern(hookIndex: number | null): void;
   /** The nearest hanging cage under a screen point, or null. */
   lanternTargetAt(clientX: number, clientY: number): number | null;
   getTeaTrayTarget(): DiegeticHitTarget | null;
+  /** The diegetic Lantern Stand (also reachable as Board in the dock). */
+  getLanternStandTarget(): DiegeticHitTarget | null;
   markConnected(): void;
   /** Applies the live five-prayer / Hijri lunar atmosphere to sky, plate and 3D light. */
   setAtmosphere(atmosphere: ShaderAtmosphereUniforms): void;
@@ -473,6 +479,73 @@ export function createCourtyardScene(
     );
   }
 
+  // ---------- The diegetic Lantern Stand (Board fixture) ----------
+  // A small roadside stand at the right foreground: a wooden post, an arched
+  // top and a hanging board of tiny warm lantern glyphs. Tapping it (or its
+  // Hide UI glint) opens the compact Station Lantern Board, so the fourth dock
+  // action always has a 1:1 in-world fixture.
+  const standWood = new THREE.MeshStandardMaterial({
+    color: 0x3b2a1c,
+    roughness: 0.84,
+    metalness: 0.12,
+  });
+  const standBoardMaterial = new THREE.MeshStandardMaterial({
+    color: 0x241a12,
+    roughness: 0.6,
+    metalness: 0.18,
+    emissive: 0x2a1a0c,
+    emissiveIntensity: 0.6,
+  });
+  const lanternStand = new THREE.Group();
+  lanternStand.position.set(19.4, -31.2, 2.4);
+
+  const standBase = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3.0, 0.8, 8), standWood);
+  standBase.position.y = -6.2;
+  lanternStand.add(standBase);
+
+  const standPost = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.36, 12.4, 6), standWood);
+  standPost.position.y = 0.1;
+  lanternStand.add(standPost);
+
+  const standArch = new THREE.Mesh(new THREE.TorusGeometry(3.1, 0.22, 5, 10, Math.PI), standWood);
+  standArch.position.y = 6.3;
+  lanternStand.add(standArch);
+
+  const standPanel = new THREE.Mesh(new THREE.BoxGeometry(6.2, 3.4, 0.32), standBoardMaterial);
+  standPanel.position.y = 3.4;
+  lanternStand.add(standPanel);
+
+  for (let index = -1; index <= 1; index++) {
+    const glyph = new THREE.Mesh(
+      new THREE.SphereGeometry(0.3, 6, 5),
+      new THREE.MeshStandardMaterial({
+        color: 0xffc478,
+        emissive: 0xffb066,
+        emissiveIntensity: 1.6,
+        roughness: 0.4,
+      }),
+    );
+    glyph.position.set(index * 1.6, 3.5, 0.24);
+    lanternStand.add(glyph);
+  }
+
+  const standGlowMaterial = new THREE.SpriteMaterial({
+    map: glowTexture,
+    color: 0xffc478,
+    transparent: true,
+    opacity: 0.2,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const standGlow = new THREE.Sprite(standGlowMaterial);
+  standGlow.scale.set(14, 14, 1);
+  standGlow.position.set(0, 3.4, 0.6);
+  lanternStand.add(standGlow);
+  scene.add(lanternStand);
+
+  const lanternStandPoint = new THREE.Vector3(19.4, -28.2, 3.1);
+  const lanternStandScreenPoint = new THREE.Vector3();
+
   const emberArcs: EmberArc[] = [];
   const lanternWorldPoint = new THREE.Vector3();
   const lanternScreenPoint = new THREE.Vector3();
@@ -805,6 +878,14 @@ export function createCourtyardScene(
     return { x, y, radius };
   };
 
+  const getLanternStandTarget = (): DiegeticHitTarget | null => {
+    lanternStandScreenPoint.copy(lanternStandPoint).project(stage.camera);
+    const x = (lanternStandScreenPoint.x * 0.5 + 0.5) * viewportWidth;
+    const y = (-lanternStandScreenPoint.y * 0.5 + 0.5) * viewportHeight;
+    const radius = Math.max(32, viewportSpan() * 0.085);
+    return { x, y, radius };
+  };
+
   const updateSelfAppearance = (
     style: AvatarStyle,
     avatarState: AvatarState,
@@ -864,6 +945,25 @@ export function createCourtyardScene(
     if (!node || !node.lit) return;
     const direction = node.pendulum.angle >= 0 ? -1 : 1;
     nudgeLanternPendulum(node.pendulum, direction as 1 | -1);
+  };
+
+  /**
+   * A quiet Say Ameen on an older lantern: the ember climbs to that hook again
+   * and the chain sways once. Lanterns already off the wall simply warm the
+   * room rim a touch. Either way, no new Ameen Window opens.
+   */
+  const rekindleLantern = (hookIndex: number | null): void => {
+    if (hookIndex !== null) {
+      const node = lanternNodes[hookIndex];
+      if (node) {
+        const direction = node.pendulum.angle >= 0 ? -1 : 1;
+        nudgeLanternPendulum(node.pendulum, direction as 1 | -1);
+        spawnEmberArc(hookIndex, null);
+      }
+    }
+    warmthLevel = Math.max(warmthLevel, 0.22);
+    rimBloomLevel = Math.min(1, Math.max(rimBloomLevel, 0.2));
+    applyRimBloom();
   };
 
   const lanternTargetAt = (clientX: number, clientY: number): number | null => {
@@ -998,8 +1098,10 @@ export function createCourtyardScene(
       const breath = 0.92 + 0.08 * Math.sin(elapsed * 0.9 + glow.phase);
       (glow.sprite.material as THREE.SpriteMaterial).opacity = glow.baseOpacity * breath;
     }
+    standGlowMaterial.opacity = 0.18 + 0.05 * Math.sin(elapsed * 0.8);
     options.onSelfTarget?.(getSelfTarget());
     options.onTeaTrayTarget?.(getTeaTrayTarget());
+    options.onLanternStandTarget?.(getLanternStandTarget());
     stage.render();
   };
 
@@ -1053,8 +1155,10 @@ export function createCourtyardScene(
     getSelfTarget,
     applyLanterns,
     nudgeLantern,
+    rekindleLantern,
     lanternTargetAt,
     getTeaTrayTarget,
+    getLanternStandTarget,
     markConnected() {
       warmthLevel = Math.max(warmthLevel, 0.35);
     },
@@ -1075,6 +1179,9 @@ export function createCourtyardScene(
         node.glassMaterial.dispose();
         node.glowMaterial.dispose();
       }
+      standGlowMaterial.dispose();
+      standWood.dispose();
+      standBoardMaterial.dispose();
       cageGeometry.dispose();
       cageMaterial.dispose();
       ironMaterial.dispose();

@@ -9,6 +9,8 @@ export interface BottomDockOptions {
   onPassTea(): void;
   /** Opens the lower-middle intention wheel for a dock-chosen wall hook. */
   onLight?(): void;
+  /** Opens the compact Station Lantern Board (also the diegetic Lantern Stand). */
+  onBoard?(): void;
 }
 
 export interface BottomDock {
@@ -23,6 +25,8 @@ interface DockButtonParts {
 }
 
 const LANTERN_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6"/><path d="M10 3v2h4V3"/><path d="M8 8l2-3h4l2 3"/><path d="M6 9h12l-1.2 9H7.2L6 9Z"/><path d="M12 11v5"/></svg>`;
+
+const BOARD_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4.5h14v15H5z"/><path d="M8 8.5h8"/><path d="M8 12h8"/><path d="M8 15.5h5"/></svg>`;
 
 function createDockButton(testId: string, eyebrowCopy: string, glyphContent: string): DockButtonParts {
   const button = document.createElement("button");
@@ -77,9 +81,16 @@ export function createBottomDock(container: HTMLElement, options: BottomDockOpti
   light.button.setAttribute("aria-label", COPY.lightLanternTitle);
   light.button.addEventListener("click", () => options.onLight?.());
 
+  const board = createDockButton("dock-board", COPY.boardTitle, BOARD_ICON);
+  board.label.textContent = COPY.board;
+  board.button.setAttribute("aria-haspopup", "dialog");
+  board.button.setAttribute("aria-label", COPY.boardTitle);
+  board.button.addEventListener("click", () => options.onBoard?.());
+
   dock.appendChild(state.button);
   dock.appendChild(tea.button);
   dock.appendChild(light.button);
+  dock.appendChild(board.button);
   container.appendChild(dock);
 
   function setState(next: AvatarState): void {
