@@ -46,8 +46,14 @@ test.describe("Courtyard walking skeleton", () => {
     await expect(placePill).toBeVisible();
     await expect(placePill).toContainText("Courtyard");
 
-    const hudText = await page.getByTestId("hud").innerText();
-    expect(hudText).not.toMatch(/\d/);
+    // Place identity and Hide UI stay counter-free; the horizon pill may show
+    // calm minute-level prayer copy but never a numeric headcount/streak.
+    const placeText = await page.getByTestId("place-pill").innerText();
+    expect(placeText).not.toMatch(/\d/);
+    const hideText = await page.getByTestId("hide-ui").innerText();
+    expect(hideText).not.toMatch(/\d/);
+    const rendered = await page.locator("body").innerText();
+    expect(rendered).not.toMatch(/\b\d+\s*(visitors?|people|online|members?|lanterns?|days?|streak)\b/i);
 
     expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);
