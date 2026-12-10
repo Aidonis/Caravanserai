@@ -88,3 +88,10 @@ export const LANTERN_PENDULUM_GENTLE = {
   nudgeImpulse: 1.2,
   breezeAmp: 0.025,
 } as const;
+
+/** Private Caravan size and invite rules (Spec #22 §7). */
+export const CARAVAN_MAX_MEMBERS = 8;
+export const CARAVAN_INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+/** A departing Keeper hands the Caravan to someone seen within this window. */
+export const CARAVAN_SUCCESSION_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+export const CARAVAN_WS_PARTY = "caravan";

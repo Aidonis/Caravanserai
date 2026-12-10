@@ -16,8 +16,9 @@ import {
   type LanternOnWall,
 } from "../shared/lanterns";
 import type { AvatarStyle, IntentionId } from "../shared/types";
-import { jsonResponse } from "./http";
 import type { Env } from "./env";
+import { isRecord } from "./helpers";
+import { jsonResponse } from "./http";
 
 interface CourtyardDirectoryEntry {
   occupancy: number;
@@ -55,10 +56,6 @@ interface LightLanternResult {
   lantern?: LanternOnWall;
   hooks?: (LanternOnWall | null)[];
   replacedHookIndex?: number | null;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
 }
 
 async function readJson(request: Request): Promise<unknown> {
