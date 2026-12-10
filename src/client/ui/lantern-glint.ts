@@ -18,7 +18,7 @@ export interface LanternGlintOptions {
  */
 export function createLanternGlint(
   container: HTMLElement,
-  onActivate: (hookIndex: number) => void,
+  onActivate: (hookIndex: number, event: MouseEvent) => void,
   options: LanternGlintOptions = {},
 ): LanternGlint {
   const glint = document.createElement("button");
@@ -46,7 +46,7 @@ export function createLanternGlint(
   glint.addEventListener("pointerdown", (event) => event.stopPropagation());
   glint.addEventListener("click", (event) => {
     event.stopPropagation();
-    if (hookIndex !== null) onActivate(hookIndex);
+    if (hookIndex !== null) onActivate(hookIndex, event);
   });
 
   return {

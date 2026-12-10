@@ -4,6 +4,7 @@ import { AVATAR_STATE_IDS, PROTOCOL_VERSION } from "./constants";
 import { isIntentionId } from "./intentions";
 import {
   LANTERN_HOOK_COUNT,
+  isCaravanLanternList,
   isLanternHooks,
   isLanternOnWall,
   isStationLanternList,
@@ -13,6 +14,7 @@ import type {
   AmeenWindowState,
   AvatarState,
   AvatarStyle,
+  CaravanLantern,
   CaravanMemberView,
   CaravanSnapshot,
   IntentionId,
@@ -394,6 +396,19 @@ export interface CaravanWelcomeMessage {
   selfUserId: string;
   slotIndex: number;
   caravan: CaravanSnapshot;
+  /** A late member joins any live collective pause. */
+  ameenWindow: AmeenWindowState | null;
+}
+
+/**
+ * The complete named lantern list for a private Caravan. litLanternId is only
+ * present on the broadcast that answers a light, so a companion can spark the
+ * newly lit lantern while every other lantern stays settled.
+ */
+export interface CaravanLanternsMessage {
+  type: "caravan_lanterns";
+  lanterns: CaravanLantern[];
+  litLanternId: string | null;
 }
 
 export interface CaravanSnapshotMessage {
@@ -420,7 +435,12 @@ export type CaravanServerMessage =
   | CaravanWelcomeMessage
   | CaravanSnapshotMessage
   | CaravanTeaSharedMessage
-  | CaravanRemovedMessage;
+  | CaravanRemovedMessage
+  | CaravanLanternsMessage
+  | LanternCooldownMessage
+  | LanternRekindledMessage
+  | AmeenWindowMessage
+  | AmeenResonanceMessage;
 
 function isCaravanMember(value: unknown): value is CaravanMemberView {
   if (!isRecord(value)) return false;
@@ -452,7 +472,8 @@ export function isCaravanSnapshot(value: unknown): value is CaravanSnapshot {
     typeof value.keeperUserId === "string" &&
     isPendingKeeperHandoff(value.pendingKeeperHandoff) &&
     Array.isArray(value.members) &&
-    value.members.every(isCaravanMember)
+    value.members.every(isCaravanMember) &&
+    isCaravanLanternList(value.lanterns)
   );
 }
 
@@ -470,7 +491,8 @@ export function parseCaravanServerMessage(raw: string): CaravanServerMessage | n
       parsed.protocol !== PROTOCOL_VERSION ||
       typeof parsed.selfUserId !== "string" ||
       typeof parsed.slotIndex !== "number" ||
-      !isCaravanSnapshot(parsed.caravan)
+      !isCaravanSnapshot(parsed.caravan) ||
+      (parsed.ameenWindow !== null && !isAmeenWindowState(parsed.ameenWindow))
     ) {
       return null;
     }
@@ -478,6 +500,61 @@ export function parseCaravanServerMessage(raw: string): CaravanServerMessage | n
   }
   if (parsed.type === "caravan_snapshot" && isCaravanSnapshot(parsed.caravan)) {
     return parsed as unknown as CaravanSnapshotMessage;
+  }
+  if (parsed.type === "caravan_lanterns") {
+    if (
+      !isCaravanLanternList(parsed.lanterns) ||
+      (parsed.litLanternId !== null &&
+        (typeof parsed.litLanternId !== "string" ||
+          parsed.litLanternId.length === 0 ||
+          parsed.litLanternId.length > 128))
+    ) {
+      return null;
+    }
+    return {
+      type: "caravan_lanterns",
+      lanterns: parsed.lanterns,
+      litLanternId: parsed.litLanternId,
+    };
+  }
+  if (
+    parsed.type === "lantern_rekindled" &&
+    typeof parsed.lanternId === "string" &&
+    parsed.lanternId.length > 0 &&
+    parsed.lanternId.length <= 128
+  ) {
+    return { type: "lantern_rekindled", lanternId: parsed.lanternId };
+  }
+  if (
+    parsed.type === "lantern_cooldown" &&
+    typeof parsed.message === "string" &&
+    parsed.message.length > 0
+  ) {
+    return { type: "lantern_cooldown", message: parsed.message };
+  }
+  if (parsed.type === "ameen_window") {
+    if (parsed.window !== null && !isAmeenWindowState(parsed.window)) return null;
+    return { type: "ameen_window", window: parsed.window };
+  }
+  if (parsed.type === "ameen_resonance") {
+    if (
+      typeof parsed.windowId !== "string" ||
+      parsed.windowId.length === 0 ||
+      typeof parsed.lanternId !== "string" ||
+      parsed.lanternId.length === 0 ||
+      typeof parsed.resonanceTier !== "number" ||
+      !Number.isInteger(parsed.resonanceTier) ||
+      parsed.resonanceTier < 1 ||
+      parsed.resonanceTier > 4
+    ) {
+      return null;
+    }
+    return {
+      type: "ameen_resonance",
+      windowId: parsed.windowId,
+      lanternId: parsed.lanternId,
+      resonanceTier: parsed.resonanceTier,
+    };
   }
   if (parsed.type === "caravan_tea_shared" && typeof parsed.userId === "string") {
     return { type: "caravan_tea_shared", userId: parsed.userId };

@@ -9,28 +9,35 @@ import {
   CARAVAN_CAMPSITE_TENT_NOOK,
   CARAVAN_HOWDAH_RESTING_SLOT,
   CARAVAN_HOWDAH_SLOT,
+  CARAVAN_LANTERN_RACK_CAP,
   CARAVAN_ROAD_FIXTURES,
   CARAVAN_STAGE,
   CARAVAN_TARGET_HORIZON,
   campsiteMemberPosition,
   campsiteNookPosition,
   campsitePlateFrame,
+  campsiteRackLanternPosition,
+  roadLanternPosition,
   roadMemberPosition,
   roadPlateFrame,
   type BiomeId,
   type CaravanFixture,
+  type CaravanLanternAnchor,
   type CaravanSceneLane,
   type SceneMode,
 } from "../../shared/caravan-layout";
+import { caravanLanternWarmth } from "../../shared/lanterns";
 import type {
   AvatarState,
   AvatarStyle,
+  CaravanLantern,
   CaravanMemberView,
   CaravanSnapshot,
 } from "../../shared/types";
 import { AVATAR_NATURAL_HEIGHT, createAvatarMesh, disposeAvatar, setAvatarAtmosphere } from "./avatar-mesh";
 import type { DiegeticHitTarget } from "./diegetic-hit";
 import { createCampsiteStaging, type CampsiteStaging } from "./campsite-scene";
+import { createDuaLanternMesh, type DuaLanternMesh } from "./lantern-mesh";
 import { createPlateMaterial } from "./plate-shader";
 import { createStageRenderer, VIEW_HEIGHT, type StageRenderer } from "./renderer";
 import { createSkyMaterial, type SkyUniforms } from "./sky-shader";
@@ -97,6 +104,14 @@ export interface CaravanRoadMemberTarget {
   scale: number;
 }
 
+export interface CaravanSceneLanternTarget {
+  id: string;
+  userId: string;
+  x: number;
+  y: number;
+  radius: number;
+}
+
 export interface CaravanRoadSceneOptions {
   onSelfTarget?(target: DiegeticHitTarget | null): void;
   onTeaTarget?(target: DiegeticHitTarget | null): void;
@@ -108,6 +123,8 @@ export interface CaravanRoadSceneOptions {
   onTentTarget?(target: DiegeticHitTarget | null): void;
   /** Streams every projected silhouette for below-avatar labels and tap hints. */
   onMemberTargets?(targets: CaravanRoadMemberTarget[]): void;
+  /** Streams every active named Caravan lantern for direct in-scene inspect. */
+  onLanternTargets?(targets: CaravanSceneLanternTarget[]): void;
 }
 
 export interface CaravanRoadScene {
@@ -117,6 +134,12 @@ export interface CaravanRoadScene {
   /** Switch only this member's local view between travel and the hearth. */
   setSceneMode(sceneMode: SceneMode): void;
   applyCaravan(caravan: CaravanSnapshot, selfUserId: string | null): void;
+  /** Replace the active named lanterns; litLanternId briefly re-kindles one. */
+  setLanterns(lanterns: CaravanLantern[], litLanternId?: string | null): void;
+  /** A quiet personal shimmer on one older lantern, never a new window. */
+  rekindleLantern(lanternId: string): void;
+  /** The active named lantern under a screen point, or null. */
+  lanternAt(clientX: number, clientY: number): CaravanLantern | null;
   updateSelfAppearance(style: AvatarStyle, avatarState: AvatarState, quietMode: boolean): void;
   setAtmosphere(atmosphere: ShaderAtmosphereUniforms): void;
   pulseWarmth(): void;
@@ -653,6 +676,17 @@ export function createCaravanRoadScene(
   let memberTargets: CaravanRoadMemberTarget[] = [];
   let lastAtmosphere: ShaderAtmosphereUniforms | null = null;
 
+  interface LanternEntry {
+    mesh: DuaLanternMesh;
+    lantern: CaravanLantern;
+    /** Brief re-kindling shimmer, decayed every frame. */
+    rekindle: number;
+    target: CaravanSceneLanternTarget;
+  }
+
+  const lanternEntries = new Map<string, LanternEntry>();
+  const ROAD_LANTERN_MODEL_SCALE = 1.8;
+
   const toWorld = (
     nx: number,
     ny: number,
@@ -936,6 +970,9 @@ export function createCaravanRoadScene(
     for (const userId of [...avatars.keys()]) {
       if (!seen.has(userId)) removeAvatar(userId);
     }
+
+    // Lantern anchors follow the member's lane and the current scene.
+    positionLanterns();
   };
 
   const updateSelfAppearance = (
@@ -971,6 +1008,105 @@ export function createCaravanRoadScene(
       Math.max(1, canvas.clientWidth || window.innerWidth),
       Math.max(1, canvas.clientHeight || window.innerHeight),
     );
+  const positionLanterns = (): void => {
+    const memberOrder = new Map<string, number>();
+    if (caravan) {
+      [...caravan.members]
+        .sort((left, right) => left.slotIndex - right.slotIndex)
+        .forEach((member, index) => {
+          memberOrder.set(member.userId, index);
+        });
+    }
+    const memberCount = caravan ? Math.max(1, Math.min(8, caravan.members.length)) : 1;
+
+    const ordered = [...lanternEntries.values()].sort((left, right) => {
+      const leftIndex = memberOrder.get(left.lantern.userId) ?? Number.MAX_SAFE_INTEGER;
+      const rightIndex = memberOrder.get(right.lantern.userId) ?? Number.MAX_SAFE_INTEGER;
+      return leftIndex - rightIndex || left.lantern.litAt - right.lantern.litAt;
+    });
+
+    ordered.forEach((entry, rank) => {
+      let anchor: CaravanLanternAnchor;
+      if (sceneMode === "campsite") {
+        anchor = campsiteRackLanternPosition(Math.min(rank, CARAVAN_LANTERN_RACK_CAP - 1));
+        entry.mesh.group.visible = rank < CARAVAN_LANTERN_RACK_CAP;
+      } else {
+        const memberIndex = memberOrder.get(entry.lantern.userId) ?? rank;
+        const member = caravan?.members.find(
+          (candidate) => candidate.userId === entry.lantern.userId,
+        );
+        anchor = roadLanternPosition(memberIndex, memberCount, member?.online === true);
+        entry.mesh.group.visible = true;
+      }
+      const world = toWorld(anchor.nx, anchor.ny, anchor.z);
+      entry.mesh.group.position.set(world.x, world.y, world.z);
+      entry.mesh.group.scale.setScalar(ROAD_LANTERN_MODEL_SCALE * anchor.scale);
+    });
+  };
+
+  /**
+   * Replace the named lantern set. A lantern that just lit (or is being
+   * re-kindled) gets one soft shimmer; nothing else in the scene restarts.
+   */
+  const applyLanterns = (
+    next: CaravanLantern[],
+    litLanternId: string | null = null,
+  ): void => {
+    const seen = new Set<string>();
+    for (const lantern of next.slice(0, CARAVAN_LANTERN_RACK_CAP)) {
+      seen.add(lantern.id);
+      let entry = lanternEntries.get(lantern.id);
+      if (!entry) {
+        const mesh = createDuaLanternMesh(glowTexture);
+        scene.add(mesh.group);
+        entry = {
+          mesh,
+          lantern,
+          rekindle: 0,
+          target: { id: lantern.id, userId: lantern.userId, x: 0, y: 0, radius: 0 },
+        };
+        lanternEntries.set(lantern.id, entry);
+      }
+      entry.lantern = lantern;
+      entry.target = {
+        id: lantern.id,
+        userId: lantern.userId,
+        x: entry.target.x,
+        y: entry.target.y,
+        radius: entry.target.radius,
+      };
+      if (lantern.id === litLanternId) entry.rekindle = 1.2;
+    }
+
+    for (const [id, entry] of [...lanternEntries]) {
+      if (seen.has(id)) continue;
+      scene.remove(entry.mesh.group);
+      entry.mesh.dispose();
+      lanternEntries.delete(id);
+    }
+
+    positionLanterns();
+  };
+
+  const rekindleLantern = (lanternId: string): void => {
+    const entry = lanternEntries.get(lanternId);
+    if (entry) entry.rekindle = 1.2;
+  };
+
+  const lanternAt = (clientX: number, clientY: number): CaravanLantern | null => {
+    let best: LanternEntry | null = null;
+    let bestDistance = Number.POSITIVE_INFINITY;
+    for (const entry of lanternEntries.values()) {
+      if (!entry.mesh.group.visible) continue;
+      const distance = Math.hypot(clientX - entry.target.x, clientY - entry.target.y);
+      if (distance <= entry.target.radius && distance < bestDistance) {
+        bestDistance = distance;
+        best = entry;
+      }
+    }
+    return best?.lantern ?? null;
+  };
+
 
   const memberTarget = (entry: AvatarEntry): CaravanRoadMemberTarget => {
     const center = projectToScreen(
@@ -1039,6 +1175,24 @@ export function createCaravanRoadScene(
     nextMembers.sort((a, b) => a.x - b.x);
     memberTargets = nextMembers;
     options.onMemberTargets?.(nextMembers);
+
+    const nextLanterns: CaravanSceneLanternTarget[] = [];
+    for (const entry of lanternEntries.values()) {
+      if (!entry.mesh.group.visible) continue;
+      const point = projectToScreen(
+        entry.mesh.group.position.x,
+        entry.mesh.group.position.y + 0.55,
+        entry.mesh.group.position.z,
+      );
+      entry.target = {
+        ...entry.target,
+        x: point.x,
+        y: point.y,
+        radius: Math.max(28, Math.min(38, span * 0.045)),
+      };
+      nextLanterns.push(entry.target);
+    }
+    options.onLanternTargets?.(nextLanterns);
 
     const selfEntry = selfUserId ? avatars.get(selfUserId) : null;
     if (selfEntry) {
@@ -1201,6 +1355,14 @@ export function createCaravanRoadScene(
       }
     }
 
+    // Named Caravan lanterns dim from radiant to lingering ember over the
+    // shared three-hour fade and rest until their day ends.
+    const epochNow = Date.now();
+    for (const entry of lanternEntries.values()) {
+      entry.rekindle = Math.max(0, entry.rekindle - dt * 0.9);
+      entry.mesh.setWarmth(caravanLanternWarmth(entry.lantern.litAt, epochNow), entry.rekindle);
+    }
+
     if (walking) {
       howdah.rotation.z = Math.sin(elapsed * 1.35) * 0.028;
       howdah.position.y = howdahWorld.y + Math.sin(elapsed * 1.1) * 0.22;
@@ -1264,6 +1426,7 @@ export function createCaravanRoadScene(
     loadPlate();
     if (caravan) applyCaravan(caravan, selfUserId);
     snapAvatars();
+    positionLanterns();
   };
 
   const resize = (): void => {
@@ -1287,7 +1450,8 @@ export function createCaravanRoadScene(
       entry.targetZ = world.z;
       entry.group.position.set(world.x, world.y, world.z);
     }
-    if (avatars.size > 0) updateTargets();
+    positionLanterns();
+    if (avatars.size > 0 || lanternEntries.size > 0) updateTargets();
   };
 
   const observer = new ResizeObserver(resize);
@@ -1318,6 +1482,13 @@ export function createCaravanRoadScene(
     applyCaravan(next, nextSelfUserId) {
       applyCaravan(next, nextSelfUserId);
     },
+    setLanterns(lanterns, litLanternId = null) {
+      applyLanterns(lanterns, litLanternId);
+    },
+    rekindleLantern(lanternId) {
+      rekindleLantern(lanternId);
+    },
+    lanternAt,
     updateSelfAppearance(style, avatarState, quietMode) {
       updateSelfAppearance(style, avatarState, quietMode);
     },
@@ -1333,6 +1504,11 @@ export function createCaravanRoadScene(
       cancelAnimationFrame(animationFrame);
       observer.disconnect();
       for (const userId of [...avatars.keys()]) removeAvatar(userId);
+      for (const entry of lanternEntries.values()) {
+        scene.remove(entry.mesh.group);
+        entry.mesh.dispose();
+      }
+      lanternEntries.clear();
       for (const mote of dust) {
         scene.remove(mote.sprite);
         (mote.sprite.material as THREE.SpriteMaterial).dispose();

@@ -1,22 +1,38 @@
 import { avatarBustSvg } from "../../shared/avatar-bust";
 import { COPY, litDuringCopy } from "../../shared/copy";
 import { intentionById } from "../../shared/intentions";
-import { lanternGlowStage } from "../../shared/lanterns";
+import {
+  caravanLanternGlowStage,
+  lanternGlowStage,
+  type LanternGlowStage,
+} from "../../shared/lanterns";
 import { LANTERN_EMBER_FADE_MS } from "../../shared/constants";
 import type { StationLantern } from "../../shared/types";
 import { applySayAmeenButtonState } from "./say-ameen-button";
 
+/** A Station lantern, optionally carrying a private Caravan Display Name. */
+export interface LanternInspectData extends StationLantern {
+  displayName?: string;
+}
+
+export interface LanternInspectView {
+  /** Station cards offer the board link; Caravan cards never do. */
+  board?: boolean;
+  /** Caravan lanterns linger as ember until their day ends. */
+  caravan?: boolean;
+}
+
 export interface LanternInspectOptions {
   /** The secondary link opens the full Station Lantern Board. */
-  onOpenBoard(): void;
+  onOpenBoard?(): void;
   /** A quiet once-per-lantern answer: shimmer only, never a new Ameen Window. */
-  onSayAmeen(lantern: StationLantern): void;
+  onSayAmeen(lantern: LanternInspectData): void;
   hasGivenAmeen(lanternId: string): boolean;
   onOpenChange?(open: boolean): void;
 }
 
 export interface LanternInspect {
-  open(lantern: StationLantern): void;
+  open(lantern: LanternInspectData, view?: LanternInspectView): void;
   close(): void;
   isOpen(): boolean;
   /** Reflect an answered lantern on the open card. */
@@ -43,7 +59,7 @@ export function createLanternInspect(
   container: HTMLElement,
   options: LanternInspectOptions,
 ): LanternInspect {
-  let current: StationLantern | null = null;
+  let current: LanternInspectData | null = null;
 
   const card = document.createElement("aside");
   card.className = "lantern-inspect";
@@ -69,6 +85,11 @@ export function createLanternInspect(
   const meta = document.createElement("div");
   meta.className = "lantern-inspect__meta";
 
+  const name = document.createElement("span");
+  name.className = "lantern-inspect__name";
+  name.dataset.testid = "lantern-inspect-name";
+  name.hidden = true;
+
   const intention = document.createElement("span");
   intention.className = "lantern-inspect__intention";
   intention.dataset.testid = "lantern-inspect-intention";
@@ -77,6 +98,7 @@ export function createLanternInspect(
   windowLabel.className = "lantern-inspect__window";
   windowLabel.dataset.testid = "lantern-inspect-window";
 
+  meta.appendChild(name);
   meta.appendChild(intention);
   meta.appendChild(windowLabel);
   header.appendChild(bust);
@@ -98,7 +120,7 @@ export function createLanternInspect(
   boardLink.addEventListener("click", (event) => {
     event.stopPropagation();
     close();
-    options.onOpenBoard();
+    options.onOpenBoard?.();
   });
 
   const ameen = document.createElement("button");
@@ -132,14 +154,22 @@ export function createLanternInspect(
     options.onOpenChange?.(false);
   };
 
-  const open = (lantern: StationLantern): void => {
+  const open = (lantern: LanternInspectData, view: LanternInspectView = {}): void => {
     current = lantern;
     const metaInfo = intentionById(lantern.intentionId);
+    const displayName = lantern.displayName?.trim() ?? "";
+    name.textContent = displayName;
+    name.hidden = displayName.length === 0;
     bust.innerHTML = avatarBustSvg(lantern.avatarStyle);
     intention.innerHTML = `<svg class="lantern-inspect__icon" viewBox="0 0 24 24" fill="none" stroke="${metaInfo.tint}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${metaInfo.icon}</svg><span>${metaInfo.label}</span>`;
     windowLabel.textContent = litDuringCopy(lantern.prayerWindow);
-    glow.textContent = GLOW_COPY[lanternGlowStage(lantern.litAt, Date.now(), LANTERN_EMBER_FADE_MS)];
-    glow.dataset.glowStage = lanternGlowStage(lantern.litAt, Date.now(), LANTERN_EMBER_FADE_MS);
+    const stage: LanternGlowStage = view.caravan === true
+      ? caravanLanternGlowStage(lantern.litAt, Date.now())
+      : lanternGlowStage(lantern.litAt, Date.now(), LANTERN_EMBER_FADE_MS);
+    glow.textContent = GLOW_COPY[stage];
+    glow.dataset.glowStage = stage;
+    card.dataset.caravan = String(view.caravan === true);
+    boardLink.hidden = view.board === false || options.onOpenBoard === undefined;
     applySayAmeenButtonState(ameen, options.hasGivenAmeen(lantern.id));
     card.dataset.lanternId = lantern.id;
     card.dataset.intentionId = lantern.intentionId;

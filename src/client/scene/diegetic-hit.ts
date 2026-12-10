@@ -41,7 +41,7 @@ export interface DiegeticGlintOptions {
  */
 export function createDiegeticGlint(
   container: HTMLElement,
-  onActivate: () => void,
+  onActivate: (event: MouseEvent) => void,
   options: DiegeticGlintOptions = {},
 ): DiegeticGlint {
   const glint = document.createElement("button");
@@ -63,7 +63,7 @@ export function createDiegeticGlint(
   glint.addEventListener("pointerdown", (event) => event.stopPropagation());
   glint.addEventListener("click", (event) => {
     event.stopPropagation();
-    onActivate();
+    onActivate(event);
   });
   container.appendChild(glint);
 

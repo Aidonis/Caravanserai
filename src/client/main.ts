@@ -30,6 +30,7 @@ import type {
   AmeenWindowState,
   AvatarState,
   AvatarStyle,
+  CaravanLantern,
   CaravanSnapshot,
   CourtyardJoin,
   IntentionId,
@@ -41,6 +42,7 @@ import {
   createCaravanRoadScene,
   type CaravanRoadMemberTarget,
   type CaravanRoadScene,
+  type CaravanSceneLanternTarget,
 } from "./scene/caravan-road-scene";
 import { createCourtyardScene, type LanternTarget } from "./scene/courtyard-scene";
 import { createDiegeticGlint, isDiegeticHit, type DiegeticHitTarget, type DiegeticGlint } from "./scene/diegetic-hit";
@@ -165,6 +167,7 @@ let currentPrayerWindow = "Iftar Glow";
 let pendingLanternSource: { x: number; y: number } | null = null;
 let lastPointer: { x: number; y: number } | null = null;
 let lanternLitEvents = 0;
+let caravanLanternLitEvents = 0;
 let ameen: AmeenWindow | null = null;
 const ameenLedger = createAmeenLedger();
 let activeAmeenWindow: AmeenWindowState | null = null;
@@ -290,6 +293,39 @@ function applyLanternSync(
   }
 }
 
+/**
+ * Replace the active named Caravan lanterns and mirror them into the scene.
+ * A lighting broadcast carries litLanternId so only the fresh lantern sparks.
+ */
+function syncCaravanLanterns(
+  lanterns: CaravanLantern[],
+  litLanternId: string | null = null,
+): void {
+  if (caravan) caravan = { ...caravan, lanterns };
+  roadScene?.setLanterns(lanterns, litLanternId);
+  document.body.dataset.caravanLanternCount = String(lanterns.length);
+  document.body.dataset.caravanLanternIds = lanterns.map((lantern) => lantern.id).join(" ");
+  if (litLanternId !== null) {
+    pendingLanternSource = null;
+    caravanLanternLitEvents += 1;
+    document.body.dataset.caravanLanternLitEvents = String(caravanLanternLitEvents);
+    document.body.dataset.caravanLastLitLanternId = litLanternId;
+  }
+}
+
+/** One writer for the projected in-scene lantern tap points. */
+function syncCaravanLanternTargets(targets: CaravanSceneLanternTarget[]): void {
+  document.body.dataset.caravanLanternPoints = JSON.stringify(
+    targets.map((target) => ({
+      id: target.id,
+      userId: target.userId,
+      x: Math.round(target.x * 10) / 10,
+      y: Math.round(target.y * 10) / 10,
+      radius: Math.round(target.radius * 10) / 10,
+    })),
+  );
+}
+
 /** The wall hook index of a lantern, or null when it already rests off the wall. */
 function hookIndexForLantern(lanternId: string): number | null {
   const index = lanternHooks.findIndex((lantern) => lantern?.id === lanternId);
@@ -306,7 +342,11 @@ function rekindleLantern(lantern: StationLantern): void {
   if (wsClient.connectionCount() > 0) {
     wsClient.send({ type: "rekindle_lantern", lanternId: lantern.id });
   }
-  stationScene.rekindleLantern(hookIndexForLantern(lantern.id));
+  if (mode === "caravan") {
+    roadScene?.rekindleLantern(lantern.id);
+  } else {
+    stationScene.rekindleLantern(hookIndexForLantern(lantern.id));
+  }
   rekindledEvents += 1;
   document.body.dataset.rekindledEvents = String(rekindledEvents);
   document.body.dataset.rekindledLanternId = lantern.id;
@@ -315,7 +355,11 @@ function rekindleLantern(lantern: StationLantern): void {
 }
 
 function applyRemoteRekindle(lanternId: string): void {
-  stationScene.rekindleLantern(hookIndexForLantern(lanternId));
+  if (mode === "caravan") {
+    roadScene?.rekindleLantern(lanternId);
+  } else {
+    stationScene.rekindleLantern(hookIndexForLantern(lanternId));
+  }
   inspectUi?.pulseRekindle(lanternId);
   rekindledEvents += 1;
   document.body.dataset.rekindledEvents = String(rekindledEvents);
@@ -699,6 +743,18 @@ function openAvatarSheet(): void {
   avatarSheet?.open();
 }
 
+/**
+ * A diegetic glint may sit over a named Caravan lantern. The lantern wins: a
+ * tap there inspects it directly instead of activating the glint's fixture.
+ */
+function openCaravanLanternAt(clientX: number, clientY: number): boolean {
+  if (mode !== "caravan") return false;
+  const lantern = roadScene?.lanternAt(clientX, clientY) ?? null;
+  if (!lantern) return false;
+  inspectUi?.open(lantern, { board: false, caravan: true });
+  return true;
+}
+
 function ensureRoadScene(): CaravanRoadScene {
   if (roadScene) return roadScene;
   roadScene = createCaravanRoadScene(caravanCanvas, {
@@ -729,6 +785,9 @@ function ensureRoadScene(): CaravanRoadScene {
       roadMemberTargets = targets;
       updateCaravanMemberDatasets();
       updateCaravanLabels();
+    },
+    onLanternTargets(targets) {
+      syncCaravanLanternTargets(targets);
     },
   });
   roadScene.setBiome(biomeId);
@@ -901,6 +960,7 @@ function commitCaravanSnapshot(next: CaravanSnapshot): void {
   caravan = next;
   if (mode === "caravan") hud?.setPlace(next.name, COPY.caravanMode);
   renderCaravanPresence(next);
+  syncCaravanLanterns(next.lanterns);
 }
 
 /** Live snapshot: update the scene chrome and any open drawer together. */
@@ -918,6 +978,11 @@ function handleCaravanDeparture(caravanName: string): void {
 }
 
 function applyModeChrome(next: ModeId): void {
+  if (mode !== next) {
+    // A collective pause belongs to the room that opened it.
+    activeAmeenWindow = null;
+    ameen?.dismiss();
+  }
   mode = next;
   document.body.dataset.mode = next;
   applySceneChrome();
@@ -940,6 +1005,9 @@ function applyModeChrome(next: ModeId): void {
     document.body.dataset.caravanAwayCount = "0";
     document.body.dataset.caravanLayering = "[]";
     document.body.dataset.caravanMemberPoints = "[]";
+    document.body.dataset.caravanLanternCount = "0";
+    document.body.dataset.caravanLanternIds = "";
+    document.body.dataset.caravanLanternPoints = "[]";
     caravanLabels?.update([], { showNames: false, hideUi: true });
     caravanLabels?.clearHint();
   } else {
@@ -1259,31 +1327,65 @@ atmosphereSheet = createAtmosphereSheet(sheetRoot, {
   },
 });
 
-glint = createDiegeticGlint(diegeticRoot, openAvatarSheet);
+glint = createDiegeticGlint(
+  diegeticRoot,
+  (event) => {
+    if (openCaravanLanternAt(event.clientX, event.clientY)) return;
+    openAvatarSheet();
+  },
+);
 lanternGlint = createLanternGlint(diegeticRoot, (hookIndex) => wheel?.open(hookIndex));
 lanternStandGlint = createDiegeticGlint(diegeticRoot, openLanternBoard, {
   testId: "lantern-stand-glint",
   label: COPY.lanternStand,
   className: "diegetic-glint--board",
 });
-caravanLanternGlint = createLanternGlint(diegeticRoot, () => wheel?.open(null), {
-  testId: "caravan-lantern-glint",
-  label: "Light a Dua Lantern for the Caravan",
-});
-teaGlint = createDiegeticGlint(diegeticRoot, passTea, {
-  testId: "tea-tray-glint",
-  label: "Pass Tea & Dates",
-  className: "diegetic-glint--tea",
-});
-howdahGlint = createDiegeticGlint(diegeticRoot, openAvatarSheet, {
-  testId: "howdah-glint",
-  label: "Open Avatar State",
-});
-kettleGlint = createDiegeticGlint(diegeticRoot, () => kettleSheet?.open(), {
-  testId: "kettle-glint",
-  label: COPY.kettleTitle,
-  className: "diegetic-glint--kettle",
-});
+caravanLanternGlint = createLanternGlint(
+  diegeticRoot,
+  (_hookIndex, event) => {
+    if (openCaravanLanternAt(event.clientX, event.clientY)) return;
+    wheel?.open(null);
+  },
+  {
+    testId: "caravan-lantern-glint",
+    label: "Light a Dua Lantern for the Caravan",
+  },
+);
+teaGlint = createDiegeticGlint(
+  diegeticRoot,
+  (event) => {
+    if (openCaravanLanternAt(event.clientX, event.clientY)) return;
+    passTea();
+  },
+  {
+    testId: "tea-tray-glint",
+    label: "Pass Tea & Dates",
+    className: "diegetic-glint--tea",
+  },
+);
+howdahGlint = createDiegeticGlint(
+  diegeticRoot,
+  (event) => {
+    if (openCaravanLanternAt(event.clientX, event.clientY)) return;
+    openAvatarSheet();
+  },
+  {
+    testId: "howdah-glint",
+    label: "Open Avatar State",
+  },
+);
+kettleGlint = createDiegeticGlint(
+  diegeticRoot,
+  (event) => {
+    if (openCaravanLanternAt(event.clientX, event.clientY)) return;
+    kettleSheet?.open();
+  },
+  {
+    testId: "kettle-glint",
+    label: COPY.kettleTitle,
+    className: "diegetic-glint--kettle",
+  },
+);
 caravanLabels = createCaravanLabels(stageRoot);
 updateGlint();
 
@@ -1309,6 +1411,11 @@ document.body.dataset.inspectOpen = "false";
 document.body.dataset.inspectLanternId = "";
 document.body.dataset.rekindledEvents = "0";
 document.body.dataset.rekindledLanternId = "";
+document.body.dataset.caravanLanternCount = "0";
+document.body.dataset.caravanLanternIds = "";
+document.body.dataset.caravanLanternPoints = "[]";
+document.body.dataset.caravanLanternLitEvents = "0";
+document.body.dataset.caravanLastLitLanternId = "";
 document.body.dataset.warmthPulses = "0";
 document.body.dataset.ameenVisible = "false";
 document.body.dataset.ameenHeld = "false";
@@ -1352,6 +1459,14 @@ canvas.addEventListener("pointerdown", (event) => {
 });
 
 caravanCanvas.addEventListener("pointerdown", (event) => {
+  // A named lantern is inspected directly where it hangs, even under Hide UI.
+  const caravanLantern = roadScene?.lanternAt(event.clientX, event.clientY) ?? null;
+  if (caravanLantern) {
+    inspectUi?.open(caravanLantern, { board: false, caravan: true });
+    return;
+  }
+  inspectUi?.close();
+
   if (isDiegeticHit(lastKettleTarget, event.clientX, event.clientY)) {
     kettleSheet?.open();
     return;
@@ -1599,6 +1714,7 @@ function enterCaravan(next: CaravanSnapshot): void {
   road.setSceneMode(sceneMode);
   road.setBiome(biomeId);
   road.applyCaravan(next, caravanSelfId);
+  syncCaravanLanterns(next.lanterns);
   road.start();
   renderCaravanPresence(next);
   if (!prayerTimes) void loadClock();
@@ -1621,10 +1737,28 @@ function enterCaravan(next: CaravanSnapshot): void {
         caravan = message.caravan;
         renderCaravanPresence(message.caravan);
         roadScene?.applyCaravan(message.caravan, caravanSelfId);
+        syncCaravanLanterns(message.caravan.lanterns);
+        applyAmeenWindow(message.ameenWindow);
         document.body.dataset.caravanState = "connected";
       } else if (message.type === "caravan_snapshot") {
         setCaravanSnapshot(message.caravan);
         roadScene?.applyCaravan(message.caravan, caravanSelfId);
+      } else if (message.type === "caravan_lanterns") {
+        syncCaravanLanterns(message.lanterns, message.litLanternId);
+      } else if (message.type === "lantern_cooldown") {
+        pendingLanternSource = null;
+        showCalmNotice(message.message);
+      } else if (message.type === "lantern_rekindled") {
+        applyRemoteRekindle(message.lanternId);
+      } else if (message.type === "ameen_window") {
+        applyAmeenWindow(message.window);
+      } else if (message.type === "ameen_resonance") {
+        if (quietMode) {
+          document.body.dataset.ameenSuppressed = "true";
+          return;
+        }
+        ameen?.updateResonance(message.resonanceTier);
+        roadScene?.pulseWarmth();
       } else if (message.type === "caravan_tea_shared") {
         pulseWarmth(COPY.teaShared);
       } else if (message.type === "caravan_removed") {
