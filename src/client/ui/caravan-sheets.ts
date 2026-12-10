@@ -1,4 +1,5 @@
 import { AVATAR_STATE_META } from "../../shared/avatar";
+import { CARAVAN_BIOME_LIST, type BiomeId } from "../../shared/caravan-layout";
 import { CARAVAN_NAME_MAX_LENGTH } from "../../shared/constants";
 import { CARAVAN_COPY } from "../../shared/copy";
 import type { CaravanSnapshot } from "../../shared/types";
@@ -20,6 +21,9 @@ export interface CaravanSheetsOptions {
   onEnterStation(): void;
   onStartOwn(): void;
   onOpenAuth(code: string): void;
+  /** Local-only scenery choice, never persisted in the Caravan Durable Object. */
+  getBiomeId?(): BiomeId;
+  onBiomeChange?(biomeId: BiomeId): void;
   /** Fired on open/close transitions so shared sheet chrome stays in sync. */
   onOpenChange?(open: boolean): void;
 }
@@ -497,6 +501,36 @@ export function createCaravanSheets(
     const revoked = caravan.inviteCode.length === 0;
     let linkInput: HTMLInputElement | null = null;
 
+    const scenery = document.createElement("div");
+    scenery.className = "caravan-scenery";
+    const sceneryLabel = document.createElement("span");
+    sceneryLabel.className = "caravan-scenery__label";
+    sceneryLabel.textContent = "Scenery";
+    const sceneryChoices = document.createElement("div");
+    sceneryChoices.className = "caravan-scenery__choices";
+    const biomeButtons: HTMLButtonElement[] = [];
+    const currentBiome = options.getBiomeId?.() ?? "dunes";
+    for (const biome of CARAVAN_BIOME_LIST) {
+      const choice = document.createElement("button");
+      choice.type = "button";
+      choice.className = "caravan-biome";
+      choice.dataset.testid = `caravan-biome-${biome.id}`;
+      choice.textContent = biome.name;
+      choice.setAttribute("aria-pressed", String(biome.id === currentBiome));
+      choice.classList.toggle("is-active", biome.id === currentBiome);
+      choice.addEventListener("click", () => {
+        options.onBiomeChange?.(biome.id);
+        for (const button of biomeButtons) {
+          const active = button.dataset.testid === `caravan-biome-${biome.id}`;
+          button.setAttribute("aria-pressed", String(active));
+          button.classList.toggle("is-active", active);
+        }
+      });
+      biomeButtons.push(choice);
+      sceneryChoices.appendChild(choice);
+    }
+    appendAll(scenery, sceneryLabel, sceneryChoices);
+
     if (revoked) {
       // Explicit revoke stays closed; the Keeper reopens it from governance.
       fragment.appendChild(hint(CARAVAN_COPY.inviteRevokedHint));
@@ -537,6 +571,7 @@ export function createCaravanSheets(
       fragment.appendChild(renderGovernance(caravan));
     }
 
+    fragment.appendChild(scenery);
     sheet.replaceChildren(fragment);
     if (focusInviteOnRender) {
       focusInviteOnRender = false;

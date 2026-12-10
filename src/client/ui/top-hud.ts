@@ -5,7 +5,10 @@ export type ModeId = "station" | "caravan";
 
 export interface TopHudOptions {
   quietMode?: boolean;
+  /** Below-avatar display names are ON by default in Caravan. */
+  showNames?: boolean;
   onQuietToggle?(quietMode: boolean): void;
+  onNamesToggle?(showNames: boolean): void;
   onHiddenChange?(hidden: boolean): void;
   /** Tapping the place pill opens the Station sheet. */
   onPlaceClick?: () => void;
@@ -23,6 +26,8 @@ export interface TopHud {
   isHidden(): boolean;
   setQuiet(quietMode: boolean): void;
   isQuiet(): boolean;
+  setNamesVisible(showNames: boolean): void;
+  namesVisible(): boolean;
   setAuth(signedIn: boolean): void;
   setMode(mode: ModeId): void;
   destroy(): void;
@@ -111,6 +116,15 @@ export function createTopHud(container: HTMLElement, options: TopHudOptions = {}
   right.appendChild(actions);
 
   let quietMode = options.quietMode === true;
+  let showNames = options.showNames !== false;
+
+  const namesButton = document.createElement("button");
+  namesButton.type = "button";
+  namesButton.className = "hud__button hud__button--names";
+  namesButton.dataset.testid = "caravan-names-toggle";
+  namesButton.setAttribute("aria-label", "Below-avatar display names");
+  namesButton.innerHTML = `<span class="hud__aa">Aa</span>`;
+  namesButton.hidden = true;
 
   const accountButton = document.createElement("button");
   accountButton.type = "button";
@@ -145,6 +159,7 @@ export function createTopHud(container: HTMLElement, options: TopHudOptions = {}
   hideButton.setAttribute("aria-label", COPY.hideUi);
   hideButton.innerHTML = `${EYE_OPEN}<span class="hud__label">${COPY.hideUi}</span>`;
 
+  actions.appendChild(namesButton);
   actions.appendChild(accountButton);
   actions.appendChild(atmosphereButton);
   actions.appendChild(quietButton);
@@ -173,6 +188,16 @@ export function createTopHud(container: HTMLElement, options: TopHudOptions = {}
     quietButton.setAttribute("aria-label", quietMode ? `${COPY.quietMode}: on` : `${COPY.quietMode}: off`);
   };
 
+  const applyNames = (next: boolean) => {
+    showNames = next;
+    namesButton.setAttribute("aria-pressed", String(showNames));
+    namesButton.classList.toggle("is-active", showNames);
+    namesButton.setAttribute(
+      "aria-label",
+      showNames ? "Hide below-avatar display names" : "Show below-avatar display names",
+    );
+  };
+
   const applyAuth = (signedIn: boolean) => {
     accountButton.classList.toggle("is-signed-in", signedIn);
     accountButton.setAttribute(
@@ -186,6 +211,8 @@ export function createTopHud(container: HTMLElement, options: TopHudOptions = {}
     caravanMode.setAttribute("aria-pressed", String(mode === "caravan"));
     stationMode.classList.toggle("is-active", mode === "station");
     caravanMode.classList.toggle("is-active", mode === "caravan");
+    // The Aa toggle only exists in Caravan.
+    namesButton.hidden = mode !== "caravan";
   };
 
   const applyHidden = (next: boolean) => {
@@ -194,6 +221,7 @@ export function createTopHud(container: HTMLElement, options: TopHudOptions = {}
     restore.hidden = !hidden;
     hideButton.tabIndex = hidden ? -1 : 0;
     quietButton.tabIndex = hidden ? -1 : 0;
+    namesButton.tabIndex = hidden ? -1 : 0;
     accountButton.tabIndex = hidden ? -1 : 0;
     atmosphereButton.tabIndex = hidden ? -1 : 0;
     stationMode.tabIndex = hidden ? -1 : 0;
@@ -205,6 +233,10 @@ export function createTopHud(container: HTMLElement, options: TopHudOptions = {}
   accountButton.addEventListener("click", () => options.onAccount?.());
   stationMode.addEventListener("click", () => options.onModeSelect?.("station"));
   caravanMode.addEventListener("click", () => options.onModeSelect?.("caravan"));
+  namesButton.addEventListener("click", () => {
+    applyNames(!showNames);
+    options.onNamesToggle?.(showNames);
+  });
   quietButton.addEventListener("click", () => {
     applyQuiet(!quietMode);
     options.onQuietToggle?.(quietMode);
@@ -213,6 +245,7 @@ export function createTopHud(container: HTMLElement, options: TopHudOptions = {}
   restore.addEventListener("click", () => applyHidden(false));
 
   applyQuiet(quietMode);
+  applyNames(showNames);
   applyHidden(hidden);
   applyAuth(false);
   applyMode("station");
@@ -236,6 +269,12 @@ export function createTopHud(container: HTMLElement, options: TopHudOptions = {}
     },
     isQuiet() {
       return quietMode;
+    },
+    setNamesVisible(next) {
+      applyNames(next);
+    },
+    namesVisible() {
+      return showNames;
     },
     setAuth(signedIn) {
       applyAuth(signedIn);

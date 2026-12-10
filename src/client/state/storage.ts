@@ -1,5 +1,6 @@
 import { createAmeenGivenLedger, type AmeenGivenLedger } from "../../shared/ameen";
 import { generateAvatarStyle, isValidAvatarStyle } from "../../shared/avatar";
+import { isBiomeId, type BiomeId } from "../../shared/caravan-layout";
 import { AMEEN_GIVEN_STORAGE_KEY, AVATAR_STATE_IDS } from "../../shared/constants";
 import { PRAYER_ORDER, type HorizonPillMode, type PrayerTimes } from "../../shared/prayer-clock";
 import { isStationId, type StationId } from "../../shared/stations";
@@ -16,6 +17,8 @@ export const STORAGE_KEYS = {
   horizonPillMode: `${STORAGE_PREFIX}horizonPillMode`,
   horizonPillWithinMinutes: `${STORAGE_PREFIX}horizonPillWithinMinutes`,
   wheelLayout: `${STORAGE_PREFIX}wheelLayout`,
+  biomeId: `${STORAGE_PREFIX}biomeId`,
+  showCaravanNames: `${STORAGE_PREFIX}showCaravanNames`,
   ameenGiven: AMEEN_GIVEN_STORAGE_KEY,
   prayerDayPrefix: `${STORAGE_PREFIX}prayerDay:`,
 } as const;
@@ -180,6 +183,25 @@ export function readPrayerDayCache(stationId: StationId, dateKey: string): Cache
 
 export function writePrayerDayCache(entry: CachedPrayerDay): void {
   writeJson(prayerDayCacheKey(entry.stationId, entry.dateKey), entry);
+}
+
+/** Local On the Road biome choice; never sent to CaravanDO. */
+export function loadBiomeId(): BiomeId {
+  const stored: unknown = readJson<unknown>(STORAGE_KEYS.biomeId, "dunes");
+  return isBiomeId(stored) ? stored : "dunes";
+}
+
+export function saveBiomeId(biomeId: BiomeId): void {
+  writeJson(STORAGE_KEYS.biomeId, isBiomeId(biomeId) ? biomeId : "dunes");
+}
+
+/** Below-avatar display names default ON in Caravan. */
+export function loadShowCaravanNames(): boolean {
+  return readJson<boolean>(STORAGE_KEYS.showCaravanNames, true) !== false;
+}
+
+export function saveShowCaravanNames(show: boolean): void {
+  writeJson(STORAGE_KEYS.showCaravanNames, show === true);
 }
 
 /**

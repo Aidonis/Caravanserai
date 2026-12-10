@@ -5,6 +5,12 @@ export interface LanternGlint {
   destroy(): void;
 }
 
+export interface LanternGlintOptions {
+  /** Stable test/id hook so the Station and Caravan fixtures do not collide. */
+  testId?: string;
+  label?: string;
+}
+
 /**
  * A subtle diegetic glint over a reachable unlit cage while the HUD is hidden.
  * Tapping it opens the intention wheel targeted at that exact hook, so the
@@ -13,12 +19,13 @@ export interface LanternGlint {
 export function createLanternGlint(
   container: HTMLElement,
   onActivate: (hookIndex: number) => void,
+  options: LanternGlintOptions = {},
 ): LanternGlint {
   const glint = document.createElement("button");
   glint.type = "button";
   glint.className = "lantern-glint";
-  glint.dataset.testid = "lantern-glint";
-  glint.setAttribute("aria-label", "Light a Dua Lantern");
+  glint.dataset.testid = options.testId ?? "lantern-glint";
+  glint.setAttribute("aria-label", options.label ?? "Light a Dua Lantern");
   glint.hidden = true;
 
   const ring = document.createElement("span");
