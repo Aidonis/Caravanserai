@@ -121,8 +121,23 @@ export class CourtyardDO extends Server<Env> {
         this.broadcastSnapshot();
         break;
       case "set_state":
-        visitor.avatarState = parsed.avatarState;
-        this.broadcastSnapshot();
+      case "update_state":
+        if (visitor.avatarState !== parsed.avatarState) {
+          visitor.avatarState = parsed.avatarState;
+          this.broadcastSnapshot();
+        }
+        break;
+      case "update_quiet":
+        if (visitor.quietMode !== parsed.quietMode) {
+          visitor.quietMode = parsed.quietMode;
+          this.broadcastSnapshot();
+        }
+        break;
+      case "update_style":
+        if (JSON.stringify(visitor.avatarStyle) !== JSON.stringify(parsed.avatarStyle)) {
+          visitor.avatarStyle = parsed.avatarStyle;
+          this.broadcastSnapshot();
+        }
         break;
       case "pass_tea":
         this.broadcast(JSON.stringify({ type: "tea_shared", connectionId: visitor.connectionId }));

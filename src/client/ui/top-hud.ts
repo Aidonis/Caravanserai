@@ -1,20 +1,31 @@
 import { COPY } from "../../shared/copy";
 import { loadHideUi, saveHideUi } from "../state/storage";
 
+export interface TopHudOptions {
+  quietMode?: boolean;
+  onQuietToggle?(quietMode: boolean): void;
+  onHiddenChange?(hidden: boolean): void;
+}
+
 export interface TopHud {
   setPlace(label: string, sublabel: string): void;
   setHidden(hidden: boolean): void;
   isHidden(): boolean;
+  setQuiet(quietMode: boolean): void;
+  isQuiet(): boolean;
   destroy(): void;
 }
 
 const EYE_OPEN = `<svg class="hud__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.2 12s3.6-6.4 9.8-6.4S21.8 12 21.8 12 18.2 18.4 12 18.4 2.2 12 2.2 12Z"/><circle cx="12" cy="12" r="2.6"/></svg>`;
 
+const MOON = `<svg class="hud__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.4A8.4 8.4 0 0 1 9.6 4a8.4 8.4 0 1 0 10.4 10.4Z"/><path d="M16.6 4.6v2.2M15.5 5.7h2.2" opacity=".7"/></svg>`;
+
 /**
- * Variant A slim translucent floating HUD: one place identity pill and one
- * Hide UI control. Hiding collapses every overlay but leaves the canvas live.
+ * Variant A slim translucent floating HUD: one place identity pill, the
+ * secondary Quiet Mode toggle and the Hide UI control. Hiding collapses every
+ * overlay but leaves the canvas live and every action diegetically reachable.
  */
-export function createTopHud(container: HTMLElement): TopHud {
+export function createTopHud(container: HTMLElement, options: TopHudOptions = {}): TopHud {
   const hud = document.createElement("div");
   hud.className = "hud";
   hud.dataset.testid = "hud";
@@ -42,6 +53,19 @@ export function createTopHud(container: HTMLElement): TopHud {
   place.appendChild(name);
   place.appendChild(sub);
 
+  const actions = document.createElement("div");
+  actions.className = "hud__actions";
+
+  let quietMode = options.quietMode === true;
+
+  const quietButton = document.createElement("button");
+  quietButton.type = "button";
+  quietButton.className = "hud__button hud__button--quiet";
+  quietButton.dataset.testid = "quiet-mode";
+  quietButton.setAttribute("aria-label", COPY.quietMode);
+  quietButton.setAttribute("aria-pressed", String(quietMode));
+  quietButton.innerHTML = `${MOON}<span>${COPY.quietMode}</span>`;
+
   const hideButton = document.createElement("button");
   hideButton.type = "button";
   hideButton.className = "hud__button";
@@ -49,8 +73,10 @@ export function createTopHud(container: HTMLElement): TopHud {
   hideButton.setAttribute("aria-label", COPY.hideUi);
   hideButton.innerHTML = `${EYE_OPEN}<span>${COPY.hideUi}</span>`;
 
+  actions.appendChild(quietButton);
+  actions.appendChild(hideButton);
   top.appendChild(place);
-  top.appendChild(hideButton);
+  top.appendChild(actions);
   hud.appendChild(top);
   container.appendChild(hud);
 
@@ -66,18 +92,32 @@ export function createTopHud(container: HTMLElement): TopHud {
 
   let hidden = loadHideUi();
 
-  const apply = (next: boolean) => {
+  const applyQuiet = (next: boolean) => {
+    quietMode = next;
+    quietButton.setAttribute("aria-pressed", String(quietMode));
+    quietButton.classList.toggle("is-active", quietMode);
+    quietButton.setAttribute("aria-label", quietMode ? `${COPY.quietMode}: on` : `${COPY.quietMode}: off`);
+  };
+
+  const applyHidden = (next: boolean) => {
     hidden = next;
     document.body.classList.toggle("hud-hidden", hidden);
     restore.hidden = !hidden;
     hideButton.tabIndex = hidden ? -1 : 0;
+    quietButton.tabIndex = hidden ? -1 : 0;
     saveHideUi(hidden);
+    options.onHiddenChange?.(hidden);
   };
 
-  hideButton.addEventListener("click", () => apply(true));
-  restore.addEventListener("click", () => apply(false));
+  quietButton.addEventListener("click", () => {
+    applyQuiet(!quietMode);
+    options.onQuietToggle?.(quietMode);
+  });
+  hideButton.addEventListener("click", () => applyHidden(true));
+  restore.addEventListener("click", () => applyHidden(false));
 
-  apply(hidden);
+  applyQuiet(quietMode);
+  applyHidden(hidden);
 
   return {
     setPlace(label, sublabel) {
@@ -85,10 +125,16 @@ export function createTopHud(container: HTMLElement): TopHud {
       sub.textContent = sublabel;
     },
     setHidden(next) {
-      apply(next);
+      applyHidden(next);
     },
     isHidden() {
       return hidden;
+    },
+    setQuiet(next) {
+      applyQuiet(next);
+    },
+    isQuiet() {
+      return quietMode;
     },
     destroy() {
       hud.remove();
