@@ -47,10 +47,10 @@ export const LANTERN_HOOK_LAYOUT: readonly LanternHookLayout[] = [
   { hookIndex: 10, nx: 0.735, ny: 0.33, chain: 0.05, scale: 0.82, kind: "garland" },
   // Three right colonnade arches stepping back down the arcade.
   { hookIndex: 11, nx: 0.805, ny: 0.325, chain: 0.04, scale: 0.86, kind: "archway" },
-  { hookIndex: 12, nx: 0.868, ny: 0.375, chain: 0.042, scale: 0.82, kind: "archway" },
-  { hookIndex: 13, nx: 0.928, ny: 0.432, chain: 0.044, scale: 0.78, kind: "archway" },
+  { hookIndex: 12, nx: 0.845, ny: 0.375, chain: 0.042, scale: 0.82, kind: "archway" },
+  { hookIndex: 13, nx: 0.875, ny: 0.432, chain: 0.044, scale: 0.78, kind: "archway" },
   // Two intimate left-wall alcove / sconce hooks.
-  { hookIndex: 14, nx: 0.108, ny: 0.505, chain: 0.034, scale: 1.06, kind: "alcove" },
+  { hookIndex: 14, nx: 0.132, ny: 0.505, chain: 0.034, scale: 1.06, kind: "alcove" },
   { hookIndex: 15, nx: 0.247, ny: 0.462, chain: 0.032, scale: 1.0, kind: "alcove" },
 ] as const;
 
