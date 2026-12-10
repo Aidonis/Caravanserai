@@ -1,6 +1,12 @@
 import { isValidAvatarStyle } from "./avatar";
 import { AVATAR_STATE_IDS, INTENTION_IDS, PROTOCOL_VERSION } from "./constants";
-import type { AvatarState, AvatarStyle, VisitorSnapshot } from "./types";
+import type {
+  AvatarState,
+  AvatarStyle,
+  CaravanMemberView,
+  CaravanSnapshot,
+  VisitorSnapshot,
+} from "./types";
 
 export interface IdentifyMessage {
   type: "identify";
@@ -177,4 +183,83 @@ export function parseServerMessage(raw: string): ServerMessage | null {
 /** True when an intention id belongs to the eight curated dua themes. */
 export function isIntentionId(value: unknown): boolean {
   return typeof value === "string" && (INTENTION_IDS as readonly string[]).includes(value);
+}
+
+export interface CaravanWelcomeMessage {
+  type: "caravan_welcome";
+  protocol: typeof PROTOCOL_VERSION;
+  selfUserId: string;
+  slotIndex: number;
+  caravan: CaravanSnapshot;
+}
+
+export interface CaravanSnapshotMessage {
+  type: "caravan_snapshot";
+  caravan: CaravanSnapshot;
+}
+
+export interface CaravanTeaSharedMessage {
+  type: "caravan_tea_shared";
+  userId: string;
+}
+
+export type CaravanServerMessage =
+  | CaravanWelcomeMessage
+  | CaravanSnapshotMessage
+  | CaravanTeaSharedMessage;
+
+function isCaravanMember(value: unknown): value is CaravanMemberView {
+  if (!isRecord(value)) return false;
+  return (
+    typeof value.userId === "string" &&
+    typeof value.displayName === "string" &&
+    isValidAvatarStyle(value.avatarStyle) &&
+    typeof value.slotIndex === "number" &&
+    isAvatarState(value.avatarState) &&
+    typeof value.online === "boolean" &&
+    typeof value.quietMode === "boolean" &&
+    typeof value.isKeeper === "boolean"
+  );
+}
+
+export function isCaravanSnapshot(value: unknown): value is CaravanSnapshot {
+  if (!isRecord(value)) return false;
+  return (
+    typeof value.caravanId === "string" &&
+    typeof value.name === "string" &&
+    typeof value.inviteCode === "string" &&
+    typeof value.inviteExpiresAt === "number" &&
+    typeof value.keeperUserId === "string" &&
+    Array.isArray(value.members) &&
+    value.members.every(isCaravanMember)
+  );
+}
+
+export function parseCaravanServerMessage(raw: string): CaravanServerMessage | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!isRecord(parsed)) return null;
+
+  if (parsed.type === "caravan_welcome") {
+    if (
+      parsed.protocol !== PROTOCOL_VERSION ||
+      typeof parsed.selfUserId !== "string" ||
+      typeof parsed.slotIndex !== "number" ||
+      !isCaravanSnapshot(parsed.caravan)
+    ) {
+      return null;
+    }
+    return parsed as unknown as CaravanWelcomeMessage;
+  }
+  if (parsed.type === "caravan_snapshot" && isCaravanSnapshot(parsed.caravan)) {
+    return parsed as unknown as CaravanSnapshotMessage;
+  }
+  if (parsed.type === "caravan_tea_shared" && typeof parsed.userId === "string") {
+    return { type: "caravan_tea_shared", userId: parsed.userId };
+  }
+  return null;
 }

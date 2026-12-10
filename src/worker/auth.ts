@@ -24,6 +24,15 @@ export interface PublicUser {
   caravanId: string | null;
 }
 
+/** The session identity trusted by Worker HTTP endpoints and Caravan WebSockets. */
+export interface AuthenticatedSession {
+  userId: string;
+  email: string;
+  displayName: string | null;
+  avatarStyle: AvatarStyle | null;
+  caravanId: string | null;
+}
+
 interface UserRow {
   user_id: string;
   email: string;
@@ -239,6 +248,53 @@ async function verifyCode(
     200,
     { "set-cookie": sessionCookie(sessionToken, request, SESSION_MAX_AGE_SECONDS) },
   );
+}
+
+function avatarStyleFromRow(row: UserRow): AvatarStyle | null {
+  if (!row.avatar_style) return null;
+  try {
+    const parsed: unknown = JSON.parse(row.avatar_style);
+    return isValidAvatarStyle(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Validate the 30-day HttpOnly session cookie for non-auth endpoints. The
+ * clock is injected so expiry stays testable without waiting.
+ */
+export async function authenticateSession(
+  request: Request,
+  env: Env,
+  now: number,
+): Promise<AuthenticatedSession | null> {
+  const token = readCookie(request, SESSION_COOKIE_NAME);
+  if (!token) return null;
+  const tokenHash = await sha256Hex(token);
+
+  const row = await env.DB.prepare(
+    `SELECT u.user_id, u.email, u.display_name, u.avatar_style, u.caravan_id, u.created_at,
+            s.expires_at AS session_expires_at
+       FROM sessions s JOIN users u ON u.user_id = s.user_id
+      WHERE s.session_token_hash = ?`,
+  )
+    .bind(tokenHash)
+    .first<SessionUserRow>();
+
+  if (!row) return null;
+  if (row.session_expires_at <= now) {
+    await env.DB.prepare("DELETE FROM sessions WHERE session_token_hash = ?").bind(tokenHash).run();
+    return null;
+  }
+
+  return {
+    userId: row.user_id,
+    email: row.email,
+    displayName: row.display_name,
+    avatarStyle: avatarStyleFromRow(row),
+    caravanId: row.caravan_id,
+  };
 }
 
 async function currentUser(

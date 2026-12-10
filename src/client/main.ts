@@ -1,12 +1,21 @@
 import "./styles.css";
 
+import { AVATAR_PALETTES } from "../shared/constants";
+import { AVATAR_STATE_META } from "../shared/avatar";
 import { COPY } from "../shared/copy";
 import { describePrayerWindow, formatDateKey, type PrayerTimes } from "../shared/prayer-clock";
 import { resolveStationFromTimeZone, STATIONS, type Station, type StationId } from "../shared/stations";
-import type { AvatarState, AvatarStyle, CourtyardJoin, VisitorSnapshot } from "../shared/types";
+import type {
+  AvatarState,
+  AvatarStyle,
+  CaravanSnapshot,
+  CourtyardJoin,
+  VisitorSnapshot,
+} from "../shared/types";
 import { createCourtyardScene } from "./scene/courtyard-scene";
 import { createDiegeticGlint, isDiegeticHit, type DiegeticHitTarget, type DiegeticGlint } from "./scene/diegetic-hit";
 import { createAuthClient, type AuthUser } from "./state/auth-client";
+import { createCaravanClient } from "./state/caravan-client";
 import { QuietBuffer, type HospitalityEvent } from "./state/quiet-buffer";
 import { loadStationPrayerDay, resolveDisplayTimeZone } from "./state/station-clock";
 import {
@@ -23,13 +32,18 @@ import {
   saveHorizonPillWithinMinutes,
   savePreferredStationId,
 } from "./state/storage";
-import { connectCourtyard, type CourtyardConnection } from "./state/ws-client";
+import { createWsClient } from "./state/ws-client";
 import { createAuthSheet, type AuthSheet } from "./ui/auth-sheet";
 import { createAvatarSheet, type AvatarSheet } from "./ui/avatar-sheet";
 import { createBottomDock } from "./ui/bottom-dock";
+import { createCaravanSheets, type CaravanSheets } from "./ui/caravan-sheets";
 import { createHorizonPill } from "./ui/horizon-pill";
 import { createStationSheet, type StationSheet } from "./ui/station-sheet";
-import { createTopHud, type TopHud } from "./ui/top-hud";
+import { createTopHud, type ModeId, type TopHud } from "./ui/top-hud";
+
+function appendNodes(parent: Node, ...children: Node[]): void {
+  for (const child of children) parent.appendChild(child);
+}
 
 function requireElement<T extends Element>(selector: string): T {
   const element = document.querySelector<T>(selector);
@@ -38,6 +52,7 @@ function requireElement<T extends Element>(selector: string): T {
 }
 
 const canvas = requireElement<HTMLCanvasElement>('[data-testid="scene-canvas"]');
+const stageRoot = requireElement<HTMLElement>(".stage");
 const hudRoot = requireElement<HTMLElement>("#hud-root");
 const dockRoot = requireElement<HTMLElement>("#dock-root");
 const sheetRoot = requireElement<HTMLElement>("#sheet-root");
@@ -55,9 +70,18 @@ let hud: TopHud | null = null;
 let avatarSheet: AvatarSheet | null = null;
 let stationSheet: StationSheet | null = null;
 let authSheet: AuthSheet | null = null;
+let caravans: CaravanSheets | null = null;
 let glint: DiegeticGlint | null = null;
-let connection: CourtyardConnection | null = null;
 let overflowReroutes = 0;
+
+let mode: ModeId = "station";
+let signedInUser: AuthUser | null = null;
+let caravan: CaravanSnapshot | null = null;
+let caravanSelfId: string | null = null;
+let pendingJoinCode: string | null = null;
+
+const wsClient = createWsClient();
+const caravanClient = createCaravanClient();
 
 const browserTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const autoResolution = resolveStationFromTimeZone(browserTimeZone);
@@ -87,7 +111,10 @@ let warmthPulses = 0;
 
 function updateGlint(): void {
   const show =
-    hud?.isHidden() === true && avatarSheet?.isOpen() !== true && authSheet?.isOpen() !== true;
+    hud?.isHidden() === true &&
+    avatarSheet?.isOpen() !== true &&
+    authSheet?.isOpen() !== true &&
+    caravans?.isOpen() !== true;
   glint?.update(lastSelfTarget, show);
 }
 
@@ -115,6 +142,24 @@ function releaseHospitality(): void {
   updateHospitalityDataset();
 }
 
+function updateWsDataset(): void {
+  document.body.dataset.wsMode = wsClient.mode() ?? "none";
+  document.body.dataset.wsConnections = String(wsClient.connectionCount());
+}
+
+function applySelfCaravanAppearance(): void {
+  if (mode !== "caravan" || !caravan || !caravanSelfId) return;
+  caravan = {
+    ...caravan,
+    members: caravan.members.map((member) =>
+      member.userId === caravanSelfId
+        ? { ...member, avatarState, avatarStyle, quietMode }
+        : member,
+    ),
+  };
+  renderCaravanPresence(caravan);
+}
+
 function setAvatarState(next: AvatarState): void {
   if (next === avatarState) {
     avatarSheet?.setState(next);
@@ -126,7 +171,8 @@ function setAvatarState(next: AvatarState): void {
   avatarSheet?.setState(next);
   dock?.setState(next);
   scene.updateSelfAppearance(avatarStyle, avatarState, quietMode);
-  connection?.send({ type: "update_state", avatarState: next });
+  wsClient.send({ type: "update_state", avatarState: next });
+  applySelfCaravanAppearance();
 }
 
 function setAvatarStyle(next: AvatarStyle): void {
@@ -144,7 +190,8 @@ function setAvatarStyle(next: AvatarStyle): void {
   document.body.dataset.avatarStyle = JSON.stringify(next);
   avatarSheet?.setStyle(next);
   scene.updateSelfAppearance(avatarStyle, avatarState, quietMode);
-  connection?.send({ type: "update_style", avatarStyle: next });
+  wsClient.send({ type: "update_style", avatarStyle: next });
+  applySelfCaravanAppearance();
 }
 
 function setQuietMode(next: boolean): void {
@@ -158,7 +205,8 @@ function setQuietMode(next: boolean): void {
   hud?.setQuiet(next);
   avatarSheet?.setQuiet(next);
   scene.updateSelfAppearance(avatarStyle, avatarState, quietMode);
-  connection?.send({ type: "update_quiet", quietMode: next });
+  wsClient.send({ type: "update_quiet", quietMode: next });
+  applySelfCaravanAppearance();
 
   if (quietMode) {
     updateHospitalityDataset();
@@ -184,15 +232,109 @@ const scene = createCourtyardScene(canvas, {
 
 const authClient = createAuthClient();
 
+const presenceRoot = document.createElement("aside");
+presenceRoot.className = "caravan-presence";
+presenceRoot.dataset.testid = "caravan-presence";
+presenceRoot.hidden = true;
+stageRoot.insertBefore(presenceRoot, hudRoot);
+
+function renderCaravanPresence(snapshot: CaravanSnapshot): void {
+  presenceRoot.replaceChildren();
+
+  const badge = document.createElement("div");
+  badge.className = "caravan-presence__badge";
+  const eyebrow = document.createElement("span");
+  eyebrow.className = "caravan-presence__eyebrow";
+  eyebrow.textContent = COPY.caravanMode;
+  const title = document.createElement("span");
+  title.className = "caravan-presence__title";
+  title.dataset.testid = "caravan-place-name";
+  title.textContent = snapshot.name;
+  appendNodes(badge, eyebrow, title);
+
+  const list = document.createElement("div");
+  list.className = "caravan-presence__members";
+  list.dataset.testid = "caravan-member-list";
+
+  for (const member of snapshot.members) {
+    const chip = document.createElement("div");
+    chip.className = "caravan-member";
+    chip.dataset.testid = "caravan-member";
+    chip.dataset.online = String(member.online);
+    chip.dataset.keeper = String(member.isKeeper);
+    chip.dataset.self = String(member.userId === caravanSelfId);
+
+    const silhouette = document.createElement("span");
+    silhouette.className = "caravan-member__silhouette";
+    silhouette.setAttribute("aria-hidden", "true");
+    silhouette.style.background = AVATAR_PALETTES[member.avatarStyle.paletteId].trim;
+
+    const copy = document.createElement("span");
+    copy.className = "caravan-member__copy";
+    const name = document.createElement("span");
+    name.className = "caravan-member__name";
+    name.textContent = member.isKeeper ? `${member.displayName} · Keeper` : member.displayName;
+    const state = document.createElement("span");
+    state.className = "caravan-member__state";
+    state.textContent = AVATAR_STATE_META[member.avatarState].label;
+    appendNodes(copy, name, state);
+
+    appendNodes(chip, silhouette, copy);
+    list.appendChild(chip);
+  }
+
+  const invite = document.createElement("button");
+  invite.type = "button";
+  invite.className = "caravan-presence__invite";
+  invite.dataset.testid = "caravan-invite-open";
+  invite.textContent = "Invite companions";
+  invite.addEventListener("click", () => void openInviteDrawer());
+
+  appendNodes(presenceRoot, badge, list, invite);
+
+  document.body.dataset.caravanId = snapshot.caravanId;
+  document.body.dataset.caravanName = snapshot.name;
+  document.body.dataset.caravanMembers = snapshot.members.map((member) => member.displayName).join("|");
+  document.body.dataset.caravanSelf = caravanSelfId ?? "";
+}
+
+function applyModeChrome(next: ModeId): void {
+  mode = next;
+  document.body.dataset.mode = next;
+  hud?.setMode(next);
+  if (next === "caravan" && caravan) {
+    hud?.setPlace(caravan.name, COPY.caravanMode);
+  }
+  presenceRoot.hidden = next !== "caravan";
+  if (next !== "caravan") {
+    document.body.dataset.caravanState = "none";
+  }
+}
+
 function applyAuth(next: AuthUser | null): void {
+  signedInUser = next;
   document.body.dataset.authState = next ? "signed-in" : "anonymous";
   document.body.dataset.displayNameSet = String(next?.displayName != null);
   hud?.setAuth(next !== null);
   authSheet?.setAuth(next);
+  caravans?.setSignedIn(next !== null);
+
+  if (!next) {
+    caravans?.close();
+    caravan = null;
+    caravanSelfId = null;
+    if (mode === "caravan") enterStation();
+    return;
+  }
+
+  if (pendingJoinCode && authSheet?.isOpen() !== true && caravans?.isOpen() !== true) {
+    void caravans?.openPreview(pendingJoinCode);
+  }
 }
 
 document.body.dataset.authState = "anonymous";
 document.body.dataset.displayNameSet = "false";
+document.body.dataset.mode = "station";
 
 hud = createTopHud(hudRoot, {
   quietMode,
@@ -204,14 +346,17 @@ hud = createTopHud(hudRoot, {
     updateGlint();
   },
   onPlaceClick() {
+    if (mode === "caravan") {
+      void openInviteDrawer();
+      return;
+    }
     stationSheet?.toggle();
   },
   onAccount() {
     authSheet?.open();
   },
-  // Ticket #34 owns full Caravan creation; for now both modes open the account sheet.
-  onModeSelect() {
-    authSheet?.open();
+  onModeSelect(next) {
+    switchMode(next);
   },
 });
 
@@ -235,13 +380,13 @@ stationSheet = createStationSheet(hudRoot, {
   onSelectStation(stationId) {
     selectStation(stationId);
   },
-  onHorizonModeChange(mode, withinMinutes) {
-    horizonPillMode = mode;
+  onHorizonModeChange(modeValue, withinMinutes) {
+    horizonPillMode = modeValue;
     horizonPillWithinMinutes = withinMinutes;
-    saveHorizonPillMode(mode);
+    saveHorizonPillMode(modeValue);
     saveHorizonPillWithinMinutes(withinMinutes);
-    horizonPill.setOptions({ mode, withinMinutes });
-    document.body.dataset.horizonMode = mode;
+    horizonPill.setOptions({ mode: modeValue, withinMinutes });
+    document.body.dataset.horizonMode = modeValue;
     document.body.dataset.horizonWithin = String(withinMinutes);
     refreshClockView();
   },
@@ -275,6 +420,44 @@ authSheet = createAuthSheet(sheetRoot, {
   onOpenChange(open) {
     document.body.dataset.authOpen = String(open);
     updateGlint();
+    if (!open && pendingJoinCode && caravans?.isOpen() !== true) {
+      void caravans?.openPreview(pendingJoinCode);
+    }
+  },
+});
+
+caravans = createCaravanSheets(sheetRoot, {
+  client: caravanClient,
+  isSignedIn: () => signedInUser !== null,
+  onCaravanEntered(next) {
+    pendingJoinCode = null;
+    if (window.location.pathname.startsWith("/join/")) {
+      window.history.replaceState({}, "", "/");
+    }
+    if (signedInUser) {
+      signedInUser = { ...signedInUser, caravanId: next.caravanId };
+      authSheet?.setAuth(signedInUser);
+    }
+    enterCaravan(next);
+  },
+  onEnterStation() {
+    pendingJoinCode = null;
+    if (window.location.pathname.startsWith("/join/")) {
+      window.history.replaceState({}, "", "/");
+    }
+    enterStation();
+  },
+  onStartOwn() {
+    pendingJoinCode = null;
+    if (window.location.pathname.startsWith("/join/")) {
+      window.history.replaceState({}, "", "/");
+    }
+    if (signedInUser) caravans?.openStartOrJoin();
+    else authSheet?.open();
+  },
+  onOpenAuth(code) {
+    pendingJoinCode = code;
+    authSheet?.open();
   },
 });
 
@@ -306,7 +489,7 @@ ripple.addEventListener("animationend", () => ripple.classList.remove("is-active
 
 function applyStationChrome(): void {
   const station = currentStation();
-  hud?.setPlace(COPY.placeCourtyard, station.anchorCity);
+  if (mode === "station") hud?.setPlace(COPY.placeCourtyard, station.anchorCity);
   horizonPill.setOptions({
     mode: horizonPillMode,
     withinMinutes: horizonPillWithinMinutes,
@@ -360,7 +543,7 @@ function selectStation(stationId: StationId | null): void {
   horizonPill.setTimes(null);
   applyStationChrome();
   void loadClock();
-  void startRealtime();
+  if (mode === "station") void startRealtime();
 }
 
 async function joinCourtyard(stationId: string): Promise<CourtyardJoin> {
@@ -376,18 +559,19 @@ function applyPresence(snapshot: VisitorSnapshot[]): void {
 }
 
 async function startRealtime(): Promise<void> {
+  if (mode !== "station") return;
+  wsClient.close();
+  updateWsDataset();
   const token = ++realtimeToken;
   const stationId = currentStation().id;
 
-  connection?.close();
-  connection = null;
   document.body.dataset.courtyardState = "connecting";
 
   try {
     const join = await joinCourtyard(stationId);
-    if (token !== realtimeToken) return;
+    if (token !== realtimeToken || mode !== "station") return;
 
-    connection = connectCourtyard({
+    wsClient.connectCourtyard({
       courtyardId: join.courtyardId,
       stationId: join.stationId,
       identify: {
@@ -427,9 +611,9 @@ async function startRealtime(): Promise<void> {
         if (state === "closed" && document.body.dataset.courtyardState === "connected") {
           document.body.dataset.courtyardState = "reconnecting";
         }
+        updateWsDataset();
       },
       onOverflow() {
-        connection = null;
         if (overflowReroutes >= 3) {
           document.body.dataset.courtyardState = "full";
           return;
@@ -439,30 +623,146 @@ async function startRealtime(): Promise<void> {
         void startRealtime();
       },
     });
+    updateWsDataset();
   } catch {
     // The Courtyard still renders its painted twilight without the live socket.
     if (token === realtimeToken) document.body.dataset.courtyardState = "local";
   }
 }
 
-applyStationChrome();
-void loadClock();
-void startRealtime();
+function enterStation(): void {
+  caravanSelfId = null;
+  applyModeChrome("station");
+  applyStationChrome();
+  scene.setCaravanActive(false);
+  if (!prayerTimes) void loadClock();
+  void startRealtime();
+}
 
-void (async () => {
+function enterCaravan(next: CaravanSnapshot): void {
+  caravan = next;
+  applyModeChrome("caravan");
+  applyStationChrome();
+  scene.applySnapshot([]);
+  renderCaravanPresence(next);
+  scene.setCaravanActive(true);
+  if (!prayerTimes) void loadClock();
+  document.body.dataset.caravanState = "connecting";
+
+  wsClient.connectCaravan({
+    caravanId: next.caravanId,
+    identify: {
+      type: "identify",
+      avatarStyle,
+      avatarState,
+      quietMode,
+    },
+    onMessage(message) {
+      if (message.type === "caravan_welcome") {
+        caravanSelfId = message.selfUserId;
+        caravan = message.caravan;
+        renderCaravanPresence(message.caravan);
+        scene.markConnected();
+        document.body.dataset.caravanState = "connected";
+      } else if (message.type === "caravan_snapshot") {
+        caravan = message.caravan;
+        renderCaravanPresence(message.caravan);
+      } else if (message.type === "caravan_tea_shared") {
+        pulseWarmth();
+      }
+    },
+    onState(state) {
+      if (state === "closed" && document.body.dataset.caravanState === "connected") {
+        document.body.dataset.caravanState = "reconnecting";
+      }
+      updateWsDataset();
+    },
+  });
+  updateWsDataset();
+}
+
+async function openInviteDrawer(): Promise<void> {
+  if (!caravan) return;
+  const current = await caravanClient.current();
+  const fresh = current.ok && current.value ? current.value : caravan;
+  caravan = fresh;
+  renderCaravanPresence(fresh);
+  caravans?.openInvite(fresh);
+}
+
+async function loadCaravanAndEnter(): Promise<void> {
+  const current = await caravanClient.current();
+  if (current.ok && current.value) {
+    enterCaravan(current.value);
+    return;
+  }
+  caravans?.openStartOrJoin();
+}
+
+function switchMode(next: ModeId): void {
+  if (next === "station") {
+    enterStation();
+    return;
+  }
+
+  if (!signedInUser) {
+    authSheet?.open();
+    return;
+  }
+
+  if (!caravan) {
+    if (signedInUser.caravanId) {
+      void loadCaravanAndEnter();
+      return;
+    }
+    caravans?.openStartOrJoin();
+    return;
+  }
+
+  enterCaravan(caravan);
+}
+
+function parseJoinRoute(): string | null {
+  const match = /^\/join\/([^/]+)\/?$/.exec(window.location.pathname);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
+async function bootstrap(): Promise<void> {
+  const joinCode = parseJoinRoute();
+
   const restored = await authClient.me();
   if (restored.ok) applyAuth(restored.value);
-})();
+
+  pendingJoinCode = joinCode;
+  if (pendingJoinCode) {
+    enterStation();
+    await caravans?.openPreview(pendingJoinCode);
+    return;
+  }
+
+  if (restored.ok && restored.value?.caravanId) {
+    const current = await caravanClient.current();
+    if (current.ok && current.value) {
+      enterCaravan(current.value);
+      return;
+    }
+  }
+
+  enterStation();
+}
+
+void bootstrap();
 
 window.addEventListener("pagehide", () => {
   window.clearInterval(clockTicker);
-  connection?.close();
+  wsClient.close();
   scene.stop();
   glint?.destroy();
   dock.destroy();
   avatarSheet?.destroy();
   stationSheet?.destroy();
   authSheet?.destroy();
+  caravans?.destroy();
   horizonPill.destroy();
   hud?.destroy();
 });

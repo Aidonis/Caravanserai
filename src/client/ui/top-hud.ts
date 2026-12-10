@@ -96,10 +96,16 @@ export function createTopHud(container: HTMLElement, options: TopHudOptions = {}
   const left = document.createElement("div");
   left.className = "hud__left";
   left.appendChild(place);
-  left.appendChild(modeSwitcher);
 
   const actions = document.createElement("div");
   actions.className = "hud__actions";
+
+  // The identical [Caravan | Station] switcher sits in the top-right stack,
+  // directly above the account / Quiet Mode / Hide UI actions.
+  const right = document.createElement("div");
+  right.className = "hud__right";
+  right.appendChild(modeSwitcher);
+  right.appendChild(actions);
 
   let quietMode = options.quietMode === true;
 
@@ -129,7 +135,7 @@ export function createTopHud(container: HTMLElement, options: TopHudOptions = {}
   actions.appendChild(quietButton);
   actions.appendChild(hideButton);
   top.appendChild(left);
-  top.appendChild(actions);
+  top.appendChild(right);
   hud.appendChild(top);
   container.appendChild(hud);
 
@@ -201,7 +207,7 @@ export function createTopHud(container: HTMLElement, options: TopHudOptions = {}
       sub.textContent = sublabel;
     },
     mountBesidePlace(element) {
-      top.insertBefore(element, actions);
+      top.insertBefore(element, right);
     },
     setHidden(next) {
       applyHidden(next);

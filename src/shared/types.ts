@@ -55,3 +55,33 @@ export interface CourtyardJoin {
   capacity: number;
   wsPath: string;
 }
+
+/** A named member inside a private Caravan (never includes lastSeenAt). */
+export interface CaravanMemberView {
+  userId: string;
+  displayName: string;
+  avatarStyle: AvatarStyle;
+  slotIndex: number;
+  avatarState: AvatarState;
+  online: boolean;
+  quietMode: boolean;
+  isKeeper: boolean;
+}
+
+/** The complete private Caravan snapshot shared with its members. */
+export interface CaravanSnapshot {
+  caravanId: string;
+  name: string;
+  inviteCode: string;
+  inviteExpiresAt: number;
+  keeperUserId: string;
+  members: CaravanMemberView[];
+}
+
+/** Public availability shown on /join/<code>; never member names or counts. */
+export type InviteStatus = "open" | "full" | "expired";
+
+export interface InvitePreview {
+  caravanName: string | null;
+  status: InviteStatus;
+}
