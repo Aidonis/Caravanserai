@@ -212,7 +212,12 @@ export interface CaravanLanternAnchor {
   scale: number;
 }
 
-const ROAD_LANTERN_OFFSET = { dx: 16, dy: -36, z: 0.4, scale: 0.92 } as const;
+/**
+ * A lantern hangs just beside the companion's shoulder, clear of the torso
+ * centre that opens Avatar State. The pointer resolver in the scene still
+ * compares centre distances, so the two tap targets never fight.
+ */
+const ROAD_LANTERN_OFFSET = { dx: 26, dy: -46, z: 0.4, scale: 0.92 } as const;
 
 export function roadLanternPosition(
   memberIndex: number,
@@ -354,8 +359,12 @@ export const CARAVAN_CAMPSITE_FIXTURES = {
   kettle: { nx: 242, ny: 456, z: 7, hitOffsetY: 5.6, radius: 32 },
   /** Foreground Tea & Dates tray, closest to the seated companions. */
   teaTray: { nx: 195, ny: 566, z: 9, hitOffsetY: 2, radius: 32 },
-  /** Right-side Belongings Lantern Rack. */
-  lanternRack: { nx: 336, ny: 404, z: 4, hitOffsetY: 8.5, radius: 34 },
+  /**
+   * Right-side Belongings Lantern Rack. Its Light tap anchor rides the upper
+   * crossbeam above the three hanging shelves, so a full rack never swallows
+   * the fixture: tapping the crossbeam still opens the Light wheel.
+   */
+  lanternRack: { nx: 336, ny: 404, z: 4, hitOffsetY: 10.6, radius: 34 },
 } as const satisfies Record<string, CaravanCampsiteFixture>;
 
 /** At most one active Dua Lantern per member: eight rack hooks. */

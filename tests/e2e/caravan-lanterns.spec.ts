@@ -1,5 +1,7 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 
+import { CARAVAN_COPY } from "../../src/shared/copy";
+
 function uniqueEmail(): string {
   return `caravan-lanterns-e2e-${Date.now()}-${Math.floor(Math.random() * 1_000_000)}@example.com`;
 }
@@ -68,7 +70,6 @@ async function joinFromInvite(page: Page, code: string, displayName: string): Pr
 
 interface LanternPoint {
   id: string;
-  userId: string;
   x: number;
   y: number;
   radius: number;
@@ -179,9 +180,7 @@ test.describe("Caravan named Dua Lanterns and direct in-scene inspect", () => {
     await page.getByTestId("dock-light").click();
     await page.getByTestId("intention-petal-peace").click();
     await expect(page.getByTestId("calm-notice")).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByTestId("calm-notice")).toContainText(
-      "Your lantern is already glowing on the wall",
-    );
+    await expect(page.getByTestId("calm-notice")).toContainText(CARAVAN_COPY.lanternCooldown);
     await expect(body).toHaveAttribute("data-caravan-lantern-count", "1");
     await expect(body).toHaveAttribute("data-caravan-lantern-lit-events", "1");
 
@@ -192,6 +191,7 @@ test.describe("Caravan named Dua Lanterns and direct in-scene inspect", () => {
     const inspect = page.getByTestId("lantern-inspect");
     await expect(inspect).toBeVisible();
     await expect(page.getByTestId("lantern-inspect-name")).toHaveText("Amina");
+    await expect(inspect).toHaveAttribute("aria-labelledby", "lantern-inspect-name");
     await expect(page.getByTestId("lantern-inspect-bust").locator("svg")).toHaveCount(1);
     await expect(page.getByTestId("lantern-inspect-intention")).toContainText(
       "For Family & Loved Ones",
@@ -220,6 +220,22 @@ test.describe("Caravan named Dua Lanterns and direct in-scene inspect", () => {
 
     // Let the collective pause rest before answering the older lantern.
     await expect(ameen).toBeHidden({ timeout: 18_000 });
+
+    // The lantern hangs beside Amina without stealing her torso tap: the
+    // avatar opens Avatar State, while the lantern opens its own card.
+    const memberPoints = JSON.parse(
+      (await body.getAttribute("data-caravan-member-points")) ?? "[]",
+    ) as Array<{ name: string; x: number; y: number }>;
+    const selfPoint = memberPoints.find((point) => point.name === "Amina") ?? memberPoints[0];
+    expect(selfPoint).toBeDefined();
+    await page.mouse.click(selfPoint!.x, selfPoint!.y);
+    await expect(page.getByTestId("avatar-sheet")).toBeVisible();
+    await page.getByTestId("avatar-sheet-close").click();
+    await expect(page.getByTestId("avatar-sheet")).toBeHidden();
+    await tapLantern(page, await waitForLanternPoint(page));
+    await expect(inspect).toBeVisible();
+    await page.getByTestId("lantern-inspect-close").click();
+    await expect(inspect).toBeHidden();
 
     const rekindledBefore = Number((await body.getAttribute("data-rekindled-events")) ?? 0);
     await tapLantern(page, await waitForLanternPoint(page));

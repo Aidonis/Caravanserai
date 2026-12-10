@@ -17,7 +17,7 @@ import {
   LANTERN_COOLDOWN_MS,
   LANTERN_ROLLING_TTL_MS,
 } from "../shared/constants";
-import { COPY, caravanDepartureCopy } from "../shared/copy";
+import { CARAVAN_COPY, caravanDepartureCopy } from "../shared/copy";
 import { isIntentionId } from "../shared/intentions";
 import { isAvatarState, parseClientMessage } from "../shared/protocol";
 import type {
@@ -161,6 +161,9 @@ export class CaravanDO extends Server<Env> {
     this.ameen = createAmeenPacingState();
     this.ameenSaid.clear();
     this.pruneLanterns(this.clock.now());
+    // Keep the shared alarm honest from a cold start, even before the first
+    // socket writes: it still wakes for the earliest lantern expiry.
+    this.scheduleNextAlarm();
   }
 
   /**
@@ -172,6 +175,11 @@ export class CaravanDO extends Server<Env> {
   }
 
   async onAlarm(): Promise<void> {
+    // One alarm serves both the Ameen timeline and the rolling lantern day.
+    // A lantern that rests between writes is pruned here and broadcast so
+    // every companion's rack empties without waiting for another message.
+    const pruned = this.pruneLanterns(this.clock.now());
+    if (pruned > 0) this.broadcastLanterns(null);
     this.advanceAmeenTimeline();
     this.scheduleNextAlarm();
   }
@@ -221,18 +229,18 @@ export class CaravanDO extends Server<Env> {
     )`;
 
     // An earlier local build keyed this table by user_id without a lantern id.
-    // Recreate only that obsolete shape; shipped lantern rows keep their ids.
+    // Add the column in place and backfill it, so persisted dev rows survive a
+    // schema change instead of being dropped (CODING_STANDARDS.md).
     const lanternColumns = this.sql<{ name: string }>`
       SELECT name FROM pragma_table_info('caravan_lanterns')`;
     if (!lanternColumns.some((column) => column.name === "id")) {
-      this.sql`DROP TABLE caravan_lanterns`;
-      this.sql`CREATE TABLE caravan_lanterns (
-        id TEXT PRIMARY KEY,
-        user_id TEXT NOT NULL UNIQUE,
-        intention_id TEXT NOT NULL,
-        prayer_window TEXT NOT NULL,
-        lit_at INTEGER NOT NULL
-      )`;
+      this.sql`ALTER TABLE caravan_lanterns ADD COLUMN id TEXT`;
+      this.sql`
+        UPDATE caravan_lanterns
+           SET id = 'caravan-lantern-' || lower(hex(randomblob(16)))
+         WHERE id IS NULL`;
+      this.sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_caravan_lanterns_id
+        ON caravan_lanterns (id)`;
     }
 
     this.sql`CREATE INDEX IF NOT EXISTS idx_caravan_lanterns_lit_at
@@ -380,14 +388,21 @@ export class CaravanDO extends Server<Env> {
       case "say_ameen":
         this.sayAmeen(connection.id, parsed);
         return;
-      case "rekindle_lantern":
+      case "rekindle_lantern": {
         // A quiet answer to an older lantern: only the shimmer travels, never a
-        // new Ameen Window. The sender already shimmered locally.
+        // new Ameen Window. The sender already shimmered locally. Only a
+        // lantern that still exists in this Caravan may re-kindle.
+        const active = this.sql<{ id: string }>`
+          SELECT id FROM caravan_lanterns
+           WHERE id = ${parsed.lanternId}
+             AND lit_at > ${this.clock.now() - LANTERN_ROLLING_TTL_MS}`[0];
+        if (!active) return;
         this.broadcast(
           JSON.stringify({ type: "lantern_rekindled", lanternId: parsed.lanternId }),
           [connection.id],
         );
         return;
+      }
     }
 
     this.sql`UPDATE members SET last_seen_at = ${this.clock.now()} WHERE user_id = ${presence.userId}`;
@@ -397,6 +412,8 @@ export class CaravanDO extends Server<Env> {
   onClose(connection: Connection): void {
     const presence = this.presence.get(connection.id);
     this.presence.delete(connection.id);
+    // A departed socket must not keep a Say Ameen stake in the next tier.
+    this.ameenSaid.delete(connection.id);
     if (presence) {
       this.sql`UPDATE members SET last_seen_at = ${this.clock.now()} WHERE user_id = ${presence.userId}`;
     }
@@ -409,15 +426,21 @@ export class CaravanDO extends Server<Env> {
         clearTimeout(this.ameenCoalesceTimer);
         this.ameenCoalesceTimer = null;
       }
-      void this.ctx.storage.deleteAlarm();
+      // Keep the shared alarm for the rolling lantern day even while the
+      // Caravan is empty, so a later arrival never meets a stale lantern.
+      this.scheduleNextAlarm();
     }
     const caravan = this.readCaravan();
     if (caravan) this.broadcastSnapshot(caravan);
   }
 
   /** Prune lanterns older than the rolling day on load, snapshot and writes. */
-  private pruneLanterns(now: number): void {
+  private pruneLanterns(now: number): number {
+    const expired = this.sql<{ id: string }>`
+      SELECT id FROM caravan_lanterns WHERE lit_at <= ${now - LANTERN_ROLLING_TTL_MS}`;
+    if (expired.length === 0) return 0;
     this.sql`DELETE FROM caravan_lanterns WHERE lit_at <= ${now - LANTERN_ROLLING_TTL_MS}`;
+    return expired.length;
   }
 
   /**
@@ -480,7 +503,9 @@ export class CaravanDO extends Server<Env> {
       SELECT lit_at FROM caravan_lanterns WHERE user_id = ${userId}
     `[0];
     if (existing && now - existing.lit_at < LANTERN_COOLDOWN_MS) {
-      connection.send(JSON.stringify({ type: "lantern_cooldown", message: COPY.lanternCooldown }));
+      connection.send(
+        JSON.stringify({ type: "lantern_cooldown", message: CARAVAN_COPY.lanternCooldown }),
+      );
       return;
     }
 
@@ -550,14 +575,30 @@ export class CaravanDO extends Server<Env> {
     }, AMEEN_COALESCE_MS);
   }
 
-  /** Wake gently for the next window expiry or calm breathing gap. */
+  /**
+   * The single DO alarm wakes for whichever comes first: the next Ameen
+   * window/breathing gap, or the earliest named lantern resting at its day's
+   * end. Coordinating both here keeps the rack honest without extra timers.
+   */
   private scheduleNextAlarm(): void {
+    const candidates: number[] = [];
     const ameenAt = nextAmeenWakeAt(this.ameen);
-    if (ameenAt === null) {
+    if (ameenAt !== null) candidates.push(ameenAt);
+    const lanternAt = this.nextLanternExpiryAt();
+    if (lanternAt !== null) candidates.push(lanternAt);
+    if (candidates.length === 0) {
       void this.ctx.storage.deleteAlarm();
       return;
     }
-    void this.ctx.storage.setAlarm(ameenAt);
+    // Never ask for an alarm in the past; a just-expired lantern wakes now.
+    void this.ctx.storage.setAlarm(Math.max(this.clock.now(), Math.min(...candidates)));
+  }
+
+  /** The instant the oldest active lantern reaches the end of its rolling day. */
+  private nextLanternExpiryAt(): number | null {
+    const row = this.sql<{ expires_at: number | null }>`
+      SELECT MIN(lit_at) + ${LANTERN_ROLLING_TTL_MS} AS expires_at FROM caravan_lanterns`[0];
+    return row?.expires_at ?? null;
   }
 
   private async handleCreate(request: Request): Promise<Response> {

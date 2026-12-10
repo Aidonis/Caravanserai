@@ -112,6 +112,12 @@ export interface CaravanSceneLanternTarget {
   radius: number;
 }
 
+/** A named lantern under a screen point plus its centre distance in CSS px. */
+export interface CaravanLanternHit {
+  lantern: CaravanLantern;
+  distance: number;
+}
+
 export interface CaravanRoadSceneOptions {
   onSelfTarget?(target: DiegeticHitTarget | null): void;
   onTeaTarget?(target: DiegeticHitTarget | null): void;
@@ -138,11 +144,16 @@ export interface CaravanRoadScene {
   setLanterns(lanterns: CaravanLantern[], litLanternId?: string | null): void;
   /** A quiet personal shimmer on one older lantern, never a new window. */
   rekindleLantern(lanternId: string): void;
-  /** The active named lantern under a screen point, or null. */
-  lanternAt(clientX: number, clientY: number): CaravanLantern | null;
+  /**
+   * The active named lantern under a screen point, with its centre distance so
+   * the pointer resolver can compare it against an overlapping avatar.
+   */
+  lanternHitAt(clientX: number, clientY: number): CaravanLanternHit | null;
   updateSelfAppearance(style: AvatarStyle, avatarState: AvatarState, quietMode: boolean): void;
   setAtmosphere(atmosphere: ShaderAtmosphereUniforms): void;
   pulseWarmth(): void;
+  /** A shared Say Ameen resonance swells Caravan warmth by collective tier. */
+  pulseAmeen(resonanceTier: number): void;
   /** The top-most companion silhouette under a screen point, or null. */
   memberAt(clientX: number, clientY: number): CaravanRoadMemberTarget | null;
   dispose(): void;
@@ -1025,18 +1036,20 @@ export function createCaravanRoadScene(
       return leftIndex - rightIndex || left.lantern.litAt - right.lantern.litAt;
     });
 
+    const epochNow = Date.now();
     ordered.forEach((entry, rank) => {
       let anchor: CaravanLanternAnchor;
+      const active = caravanLanternWarmth(entry.lantern.litAt, epochNow) > 0;
       if (sceneMode === "campsite") {
         anchor = campsiteRackLanternPosition(Math.min(rank, CARAVAN_LANTERN_RACK_CAP - 1));
-        entry.mesh.group.visible = rank < CARAVAN_LANTERN_RACK_CAP;
+        entry.mesh.group.visible = active && rank < CARAVAN_LANTERN_RACK_CAP;
       } else {
         const memberIndex = memberOrder.get(entry.lantern.userId) ?? rank;
         const member = caravan?.members.find(
           (candidate) => candidate.userId === entry.lantern.userId,
         );
         anchor = roadLanternPosition(memberIndex, memberCount, member?.online === true);
-        entry.mesh.group.visible = true;
+        entry.mesh.group.visible = active;
       }
       const world = toWorld(anchor.nx, anchor.ny, anchor.z);
       entry.mesh.group.position.set(world.x, world.y, world.z);
@@ -1052,8 +1065,12 @@ export function createCaravanRoadScene(
     next: CaravanLantern[],
     litLanternId: string | null = null,
   ): void => {
+    const epochNow = Date.now();
     const seen = new Set<string>();
     for (const lantern of next.slice(0, CARAVAN_LANTERN_RACK_CAP)) {
+      // Expired lanterns rest out of the scene entirely, even if a list
+      // broadcast arrives late.
+      if (caravanLanternWarmth(lantern.litAt, epochNow) <= 0) continue;
       seen.add(lantern.id);
       let entry = lanternEntries.get(lantern.id);
       if (!entry) {
@@ -1093,18 +1110,21 @@ export function createCaravanRoadScene(
     if (entry) entry.rekindle = 1.2;
   };
 
-  const lanternAt = (clientX: number, clientY: number): CaravanLantern | null => {
+  const lanternHitAt = (clientX: number, clientY: number): CaravanLanternHit | null => {
+    const epochNow = Date.now();
     let best: LanternEntry | null = null;
     let bestDistance = Number.POSITIVE_INFINITY;
     for (const entry of lanternEntries.values()) {
       if (!entry.mesh.group.visible) continue;
+      // A lantern past its rolling day is never rendered or tappable.
+      if (caravanLanternWarmth(entry.lantern.litAt, epochNow) <= 0) continue;
       const distance = Math.hypot(clientX - entry.target.x, clientY - entry.target.y);
       if (distance <= entry.target.radius && distance < bestDistance) {
         bestDistance = distance;
         best = entry;
       }
     }
-    return best?.lantern ?? null;
+    return best ? { lantern: best.lantern, distance: bestDistance } : null;
   };
 
 
@@ -1176,9 +1196,11 @@ export function createCaravanRoadScene(
     memberTargets = nextMembers;
     options.onMemberTargets?.(nextMembers);
 
+    const epochNow = Date.now();
     const nextLanterns: CaravanSceneLanternTarget[] = [];
     for (const entry of lanternEntries.values()) {
       if (!entry.mesh.group.visible) continue;
+      if (caravanLanternWarmth(entry.lantern.litAt, epochNow) <= 0) continue;
       const point = projectToScreen(
         entry.mesh.group.position.x,
         entry.mesh.group.position.y + 0.55,
@@ -1360,7 +1382,10 @@ export function createCaravanRoadScene(
     const epochNow = Date.now();
     for (const entry of lanternEntries.values()) {
       entry.rekindle = Math.max(0, entry.rekindle - dt * 0.9);
-      entry.mesh.setWarmth(caravanLanternWarmth(entry.lantern.litAt, epochNow), entry.rekindle);
+      const warmth = caravanLanternWarmth(entry.lantern.litAt, epochNow);
+      // A lantern dims through its ember and then leaves the rack for good.
+      if (warmth <= 0) entry.mesh.group.visible = false;
+      entry.mesh.setWarmth(warmth, entry.rekindle);
     }
 
     if (walking) {
@@ -1488,7 +1513,7 @@ export function createCaravanRoadScene(
     rekindleLantern(lanternId) {
       rekindleLantern(lanternId);
     },
-    lanternAt,
+    lanternHitAt,
     updateSelfAppearance(style, avatarState, quietMode) {
       updateSelfAppearance(style, avatarState, quietMode);
     },
@@ -1497,6 +1522,11 @@ export function createCaravanRoadScene(
     },
     pulseWarmth() {
       warmthLevel = 1;
+    },
+    pulseAmeen(resonanceTier) {
+      const tier = Math.max(1, Math.min(4, Math.round(resonanceTier)));
+      // The shared tier lifts warmth exactly like the Courtyard's bloom.
+      warmthLevel = Math.max(warmthLevel, 0.52 + tier * 0.12);
     },
     memberAt,
     dispose() {

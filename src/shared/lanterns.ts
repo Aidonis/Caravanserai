@@ -313,7 +313,7 @@ export function caravanLanternGlowStage(
   fadeMs: number = LANTERN_EMBER_FADE_MS,
   ttlMs: number = LANTERN_ROLLING_TTL_MS,
 ): LanternGlowStage {
-  if (!Number.isFinite(litAt)) return "radiant";
+  if (!Number.isFinite(litAt)) return "unlit";
   const elapsed = Math.max(0, now - litAt);
   if (elapsed >= ttlMs) return "unlit";
   if (elapsed < fadeMs / 3) return "radiant";

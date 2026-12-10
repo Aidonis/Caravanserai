@@ -60,6 +60,8 @@ export function createLanternInspect(
   options: LanternInspectOptions,
 ): LanternInspect {
   let current: LanternInspectData | null = null;
+  /** The element that opened the card, so Escape/close returns focus there. */
+  let restoreFocus: HTMLElement | null = null;
 
   const card = document.createElement("aside");
   card.className = "lantern-inspect";
@@ -87,6 +89,7 @@ export function createLanternInspect(
 
   const name = document.createElement("span");
   name.className = "lantern-inspect__name";
+  name.id = "lantern-inspect-name";
   name.dataset.testid = "lantern-inspect-name";
   name.hidden = true;
 
@@ -152,14 +155,30 @@ export function createLanternInspect(
     document.body.classList.remove("inspect-open");
     document.body.dataset.inspectOpen = "false";
     options.onOpenChange?.(false);
+    restoreFocus?.focus({ preventScroll: true });
+    restoreFocus = null;
   };
 
   const open = (lantern: LanternInspectData, view: LanternInspectView = {}): void => {
+    const wasHidden = card.hidden;
+    if (wasHidden) {
+      restoreFocus =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    }
     current = lantern;
     const metaInfo = intentionById(lantern.intentionId);
     const displayName = lantern.displayName?.trim() ?? "";
     name.textContent = displayName;
     name.hidden = displayName.length === 0;
+    // A named Caravan lantern announces whose lantern is open; an anonymous
+    // Station lantern keeps the generic dialog label.
+    if (displayName.length > 0) {
+      card.setAttribute("aria-labelledby", name.id);
+      card.removeAttribute("aria-label");
+    } else {
+      card.removeAttribute("aria-labelledby");
+      card.setAttribute("aria-label", COPY.lightLanternTitle);
+    }
     bust.innerHTML = avatarBustSvg(lantern.avatarStyle);
     intention.innerHTML = `<svg class="lantern-inspect__icon" viewBox="0 0 24 24" fill="none" stroke="${metaInfo.tint}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${metaInfo.icon}</svg><span>${metaInfo.label}</span>`;
     windowLabel.textContent = litDuringCopy(lantern.prayerWindow);

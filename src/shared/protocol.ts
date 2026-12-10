@@ -357,7 +357,12 @@ export function parseServerMessage(raw: string): ServerMessage | null {
   ) {
     return { type: "lantern_rekindled", lanternId: parsed.lanternId };
   }
-  if (parsed.type === "lantern_cooldown" && typeof parsed.message === "string" && parsed.message.length > 0) {
+  if (
+    parsed.type === "lantern_cooldown" &&
+    typeof parsed.message === "string" &&
+    parsed.message.length > 0 &&
+    parsed.message.length <= 64
+  ) {
     return { type: "lantern_cooldown", message: parsed.message };
   }
   if (parsed.type === "ameen_window") {
@@ -368,8 +373,10 @@ export function parseServerMessage(raw: string): ServerMessage | null {
     if (
       typeof parsed.windowId !== "string" ||
       parsed.windowId.length === 0 ||
+      parsed.windowId.length > 128 ||
       typeof parsed.lanternId !== "string" ||
       parsed.lanternId.length === 0 ||
+      parsed.lanternId.length > 128 ||
       typeof parsed.resonanceTier !== "number" ||
       !Number.isInteger(parsed.resonanceTier) ||
       parsed.resonanceTier < 1 ||
@@ -528,7 +535,8 @@ export function parseCaravanServerMessage(raw: string): CaravanServerMessage | n
   if (
     parsed.type === "lantern_cooldown" &&
     typeof parsed.message === "string" &&
-    parsed.message.length > 0
+    parsed.message.length > 0 &&
+    parsed.message.length <= 64
   ) {
     return { type: "lantern_cooldown", message: parsed.message };
   }
@@ -540,8 +548,10 @@ export function parseCaravanServerMessage(raw: string): CaravanServerMessage | n
     if (
       typeof parsed.windowId !== "string" ||
       parsed.windowId.length === 0 ||
+      parsed.windowId.length > 128 ||
       typeof parsed.lanternId !== "string" ||
       parsed.lanternId.length === 0 ||
+      parsed.lanternId.length > 128 ||
       typeof parsed.resonanceTier !== "number" ||
       !Number.isInteger(parsed.resonanceTier) ||
       parsed.resonanceTier < 1 ||

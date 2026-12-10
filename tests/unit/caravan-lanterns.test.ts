@@ -56,6 +56,9 @@ describe("Caravan lantern decay", () => {
     expect(caravanLanternGlowStage(litAt, litAt + LANTERN_EMBER_FADE_MS)).toBe("ember");
     expect(caravanLanternGlowStage(litAt, litAt + 23 * HOUR)).toBe("ember");
     expect(caravanLanternGlowStage(litAt, litAt + LANTERN_ROLLING_TTL_MS)).toBe("unlit");
+    // A lantern with no usable timestamp is already at rest, matching warmth.
+    expect(caravanLanternGlowStage(Number.NaN, Date.now())).toBe("unlit");
+    expect(caravanLanternWarmth(Number.NaN, Date.now())).toBe(0);
   });
 });
 

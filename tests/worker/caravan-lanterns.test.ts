@@ -9,6 +9,7 @@ import {
   LANTERN_COOLDOWN_MS,
   LANTERN_ROLLING_TTL_MS,
 } from "../../src/shared/constants";
+import { CARAVAN_COPY } from "../../src/shared/copy";
 import type { AmeenWindowState, CaravanLantern } from "../../src/shared/types";
 import type { Clock, Env } from "../../src/worker/env";
 import { createWorker } from "../../src/worker/index";
@@ -262,7 +263,7 @@ describe("CaravanDO named Dua Lanterns", () => {
     clock.advance(60_000);
     light(open, "guidance");
     const cooldown = await waitFor(open, (message) => message.type === "lantern_cooldown");
-    expect(cooldown.message).toBe("Your lantern is already glowing on the wall");
+    expect(cooldown.message).toBe(CARAVAN_COPY.lanternCooldown);
     expect(open.messages.some((message) => message.type === "caravan_lanterns")).toBe(false);
 
     // A full day later the lantern has rested and is pruned on the next write.
@@ -270,6 +271,35 @@ describe("CaravanDO named Dua Lanterns", () => {
     open.socket.send(JSON.stringify({ type: "update_state", avatarState: "reading" }));
     const snapshot = await waitFor(open, (message) => message.type === "caravan_snapshot");
     expect((snapshot.caravan as CaravanBody).lanterns).toEqual([]);
+
+    open.close();
+  });
+
+  it("wakes on the lantern day's own alarm and broadcasts the emptied rack without a write", async () => {
+    const clock = fakeClock();
+    const worker = createWorker({ clock });
+    const keeper = await signIn(worker, "Amina");
+    const caravan = await createCaravan(worker, keeper.cookie, "Resting Rack");
+    await injectClock(caravan.caravanId, clock);
+
+    const open = await openCaravanSocket(caravan.caravanId, keeper.cookie);
+    await waitFor(open, (message) => message.type === "caravan_welcome");
+
+    light(open, "peace");
+    const [first] = await waitForLanterns(open, (lanterns) => lanterns.length === 1);
+    const window = await waitForAmeen(open, "open");
+
+    // Let the collective pause clear so the shared alarm is scheduled only by
+    // the lantern day, then advance past the rolling TTL with no client write.
+    clock.set(window!.expiresAt);
+    await runAlarm(caravan.caravanId);
+    await waitForAmeen(open, "cleared");
+
+    clock.set(first!.litAt + LANTERN_ROLLING_TTL_MS);
+    await runAlarm(caravan.caravanId);
+
+    const emptied = await waitForLanterns(open, (lanterns) => lanterns.length === 0);
+    expect(emptied).toEqual([]);
 
     open.close();
   });
