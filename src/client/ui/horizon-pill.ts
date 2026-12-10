@@ -17,6 +17,8 @@ export interface HorizonPill {
   element: HTMLElement;
   setTimes(times: PrayerTimes | null, now?: number): PrayerClockState | null;
   setOptions(options: Partial<HorizonPillOptions>): void;
+  /** Shows the "Preview · Auto" cue and wires its 1-tap reset. */
+  setPreview(active: boolean, onReset?: () => void): void;
   destroy(): void;
 }
 
@@ -30,6 +32,8 @@ export function createHorizonPill(container: HTMLElement, initial: HorizonPillOp
   let lastTimes: PrayerTimes | null = null;
   let lastNow = Date.now();
   let currentState: PrayerClockState | null = null;
+  let previewActive = false;
+  let previewReset: (() => void) | null = null;
 
   const pill = document.createElement("div");
   pill.className = "horizon-pill";
@@ -38,24 +42,48 @@ export function createHorizonPill(container: HTMLElement, initial: HorizonPillOp
   pill.setAttribute("aria-live", "polite");
   container.appendChild(pill);
 
+  const cue = document.createElement("button");
+  cue.type = "button";
+  cue.className = "horizon-pill__cue";
+  cue.dataset.testid = "preview-auto";
+  cue.setAttribute("aria-label", "Reset Atmosphere Preview to live local time");
+  cue.textContent = "Preview · Auto";
+  cue.hidden = true;
+  cue.addEventListener("click", (event) => {
+    event.stopPropagation();
+    previewReset?.();
+  });
+
+  const renderLabel = (label: string | null): void => {
+    pill.replaceChildren();
+    if (label === null) {
+      pill.hidden = true;
+      return;
+    }
+    pill.hidden = false;
+    const text = document.createElement("span");
+    text.className = "horizon-pill__label";
+    text.textContent = label;
+    pill.appendChild(text);
+    if (previewActive) {
+      cue.hidden = false;
+      pill.appendChild(cue);
+    } else {
+      cue.hidden = true;
+    }
+  };
+
   const apply = (): void => {
     if (!lastTimes) {
       pill.hidden = true;
-      pill.textContent = "";
+      pill.replaceChildren();
       document.body.dataset.horizonPill = "";
       return;
     }
 
     currentState = resolvePrayerClock(lastTimes, lastNow);
     const label = formatHorizonPill(currentState, options);
-
-    if (label === null) {
-      pill.hidden = true;
-      pill.textContent = "";
-    } else {
-      pill.hidden = false;
-      pill.textContent = label;
-    }
+    renderLabel(label);
 
     pill.dataset.glow = currentState.glow ?? "none";
     document.body.dataset.horizonPill = label ?? "";
@@ -73,6 +101,11 @@ export function createHorizonPill(container: HTMLElement, initial: HorizonPillOp
     },
     setOptions(next) {
       options = { ...options, ...next };
+      apply();
+    },
+    setPreview(active, onReset) {
+      previewActive = active;
+      if (onReset) previewReset = onReset;
       apply();
     },
     destroy() {
