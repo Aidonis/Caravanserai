@@ -84,6 +84,8 @@ async function openTwoVisitors(
   };
 }
 
+// Each test lights lanterns on a Station the other suites never use, so the
+// shared lantern wall stays pristine for courtyard-lanterns.spec.ts.
 test.describe("Live Courtyard Ameen Windows", () => {
   test("lighting a lantern opens a calm Ameen Window above the dock and above the Avatar sheet", async ({
     page,
@@ -91,7 +93,7 @@ test.describe("Live Courtyard Ameen Windows", () => {
     const pageErrors: string[] = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
 
-    await openCourtyard(page, "arabian-gulf");
+    await openCourtyard(page, "americas-west");
     const body = page.locator("body");
     await expect(body).toHaveAttribute("data-ameen-visible", "false");
 
@@ -127,7 +129,7 @@ test.describe("Live Courtyard Ameen Windows", () => {
   });
 
   test("reserves clearance above the Station and Atmosphere sheets", async ({ page }) => {
-    await openCourtyard(page, "uk-west-europe");
+    await openCourtyard(page, "americas-east");
     await lightLantern(page, "knowledge");
     await expect(page.getByTestId("ameen-window")).toBeVisible({ timeout: 10_000 });
 
@@ -148,7 +150,7 @@ test.describe("Live Courtyard Ameen Windows", () => {
   });
 
   test("stacks above the 8-icon wheel with its hint in a frosted pill", async ({ page }) => {
-    await openCourtyard(page, "levant-egypt");
+    await openCourtyard(page, "central-east-europe");
     await lightLantern(page, "guidance");
     await expect(page.getByTestId("ameen-window")).toBeVisible({ timeout: 10_000 });
 
@@ -171,7 +173,7 @@ test.describe("Live Courtyard Ameen Windows", () => {
   test("Say Ameen confirms, dismisses promptly, and waits a calm gap for the next FIFO window", async ({
     browser,
   }) => {
-    const { a, b, close } = await openTwoVisitors(browser, "south-asia");
+    const { a, b, close } = await openTwoVisitors(browser, "north-west-africa");
     try {
       const bodyA = a.locator("body");
       const ameen = a.getByTestId("ameen-window");
@@ -208,7 +210,7 @@ test.describe("Live Courtyard Ameen Windows", () => {
   });
 
   test("Quiet Mode suppresses incoming Ameen Windows silently", async ({ browser }) => {
-    const { a, b, close } = await openTwoVisitors(browser, "southeast-asia");
+    const { a, b, close } = await openTwoVisitors(browser, "east-south-africa");
     try {
       const bodyA = a.locator("body");
       const bodyB = b.locator("body");
