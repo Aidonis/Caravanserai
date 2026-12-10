@@ -11,7 +11,12 @@ import {
   lunarPhaseForAge,
   resolveAtmospherePreview,
 } from "../shared/atmosphere";
-import { CARAVAN_BIOMES, CARAVAN_TARGET_HORIZON, type BiomeId } from "../shared/caravan-layout";
+import {
+  CARAVAN_BIOMES,
+  CARAVAN_TARGET_HORIZON,
+  type BiomeId,
+  type SceneMode,
+} from "../shared/caravan-layout";
 import { CARAVAN_COPY, COPY, caravanDepartureCopy } from "../shared/copy";
 import { oldestLitHook } from "../shared/lanterns";
 import {
@@ -58,6 +63,7 @@ import {
   loadHorizonPillMode,
   loadHorizonPillWithinMinutes,
   loadPreferredStationId,
+  loadSceneMode,
   loadShowCaravanNames,
   saveAvatarState,
   saveAvatarStyle,
@@ -65,6 +71,7 @@ import {
   saveHorizonPillMode,
   saveHorizonPillWithinMinutes,
   savePreferredStationId,
+  saveSceneMode,
   saveShowCaravanNames,
 } from "./state/storage";
 import { createWsClient } from "./state/ws-client";
@@ -77,9 +84,11 @@ import { createCaravanLabels, type CaravanLabels } from "./ui/caravan-labels";
 import { createCaravanSheets, type CaravanSheets } from "./ui/caravan-sheets";
 import { createHorizonPill } from "./ui/horizon-pill";
 import { createIntentionWheel, type IntentionWheel } from "./ui/intention-wheel";
+import { createKettleSheet, type KettleSheet } from "./ui/kettle-sheet";
 import { createLanternBoard, type LanternBoard } from "./ui/lantern-board";
 import { createLanternGlint, type LanternGlint } from "./ui/lantern-glint";
 import { createLanternInspect, type LanternInspect } from "./ui/lantern-inspect";
+import { createSceneSwitch, type SceneSwitch } from "./ui/scene-switch";
 import { createStationSheet, type StationSheet } from "./ui/station-sheet";
 import { createHospitalityToast } from "./ui/toast";
 import { createTopHud, type ModeId, type TopHud } from "./ui/top-hud";
@@ -108,6 +117,7 @@ let avatarStyle = loadAvatarStyle();
 let avatarState = loadAvatarState();
 let quietMode = false;
 let biomeId: BiomeId = loadBiomeId();
+let sceneMode: SceneMode = loadSceneMode();
 let showCaravanNames = loadShowCaravanNames();
 const anonToken = ensureAnonToken();
 
@@ -119,10 +129,15 @@ let lastRoadSelfTarget: DiegeticHitTarget | null = null;
 let lastRoadTeaTarget: DiegeticHitTarget | null = null;
 let lastRoadLanternTarget: DiegeticHitTarget | null = null;
 let lastRoadHowdahTarget: DiegeticHitTarget | null = null;
+let lastKettleTarget: DiegeticHitTarget | null = null;
+let lastTentTarget: DiegeticHitTarget | null = null;
 let roadMemberTargets: CaravanRoadMemberTarget[] = [];
 let roadScene: CaravanRoadScene | null = null;
 let caravanLabels: CaravanLabels | null = null;
 let caravanLanternGlint: LanternGlint | null = null;
+let kettleGlint: DiegeticGlint | null = null;
+let sceneSwitch: SceneSwitch | null = null;
+let kettleSheet: KettleSheet | null = null;
 let hud: TopHud | null = null;
 let avatarSheet: AvatarSheet | null = null;
 let stationSheet: StationSheet | null = null;
@@ -384,12 +399,13 @@ function updateGlint(): void {
   const show = hud?.isHidden() === true && !isAnySheetOpen();
 
   const inCaravan = mode === "caravan";
+  const inCampsite = inCaravan && sceneMode === "campsite";
   glint?.update(inCaravan ? lastRoadSelfTarget : lastSelfTarget, show);
   teaGlint?.update(inCaravan ? lastRoadTeaTarget : lastTeaTrayTarget, show);
   const selfResting = roadMemberTargets.some((target) => target.isSelf && target.resting);
   howdahGlint?.update(
-    inCaravan && !selfResting ? lastRoadHowdahTarget : null,
-    inCaravan && show,
+    inCaravan && !inCampsite && !selfResting ? lastRoadHowdahTarget : null,
+    inCaravan && !inCampsite && show,
   );
   lanternGlint?.update(
     inCaravan ? null : chooseLanternGlintTarget(lanternTargets),
@@ -409,6 +425,7 @@ function updateGlint(): void {
       : null,
     inCaravan && show,
   );
+  kettleGlint?.update(inCampsite ? lastKettleTarget : null, inCampsite && show);
 }
 
 function updateHospitalityDataset(): void {
@@ -424,7 +441,8 @@ function isAnySheetOpen(): boolean {
     authSheet?.isOpen() === true ||
     caravans?.isOpen() === true ||
     boardUi?.isOpen() === true ||
-    inspectUi?.isOpen() === true
+    inspectUi?.isOpen() === true ||
+    kettleSheet?.isOpen() === true
   );
 }
 
@@ -443,6 +461,8 @@ function syncAmeenLayout(): void {
   document.body.classList.toggle("ameen-sheet-open", sheetOpen);
   document.body.classList.toggle("ameen-wheel-open", wheelOpen);
   document.body.classList.toggle("inspect-open", inspectOpen);
+  // The scene pill and dock are one thumb-zone unit and recede together.
+  document.body.classList.toggle("dock-receded", sheetOpen || wheelOpen);
 }
 
 /**
@@ -578,6 +598,27 @@ function applyBiomeChrome(): void {
   document.body.dataset.showCaravanNames = String(showCaravanNames);
 }
 
+/** Scene chrome is local only; it never travels to CaravanDO or other members. */
+function applySceneChrome(): void {
+  document.body.dataset.sceneMode = sceneMode;
+  document.body.dataset.caravanScene = mode === "caravan" ? sceneMode : "none";
+  sceneSwitch?.setVisible(mode === "caravan");
+}
+
+function setSceneMode(next: SceneMode): void {
+  if (next === sceneMode) {
+    sceneSwitch?.setMode(next);
+    applySceneChrome();
+    return;
+  }
+  sceneMode = next;
+  saveSceneMode(next);
+  sceneSwitch?.setMode(next);
+  applySceneChrome();
+  roadScene?.setSceneMode(next);
+  if (mode === "caravan") updateCaravanLabels();
+}
+
 function setBiomeId(next: BiomeId): void {
   biomeId = next;
   saveBiomeId(next);
@@ -674,6 +715,14 @@ function ensureRoadScene(): CaravanRoadScene {
     onHowdahTarget(target) {
       lastRoadHowdahTarget = target;
     },
+    onKettleTarget(target) {
+      lastKettleTarget = target;
+      updateGlint();
+    },
+    onTentTarget(target) {
+      lastTentTarget = target;
+      updateGlint();
+    },
     onMemberTargets(targets) {
       roadMemberTargets = targets;
       updateCaravanMemberDatasets();
@@ -682,6 +731,10 @@ function ensureRoadScene(): CaravanRoadScene {
   });
   roadScene.setBiome(biomeId);
   return roadScene;
+}
+
+function activeTentTarget(): DiegeticHitTarget | null {
+  return sceneMode === "campsite" ? lastTentTarget : null;
 }
 
 const stationScene = createCourtyardScene(canvas, {
@@ -865,12 +918,14 @@ function handleCaravanDeparture(caravanName: string): void {
 function applyModeChrome(next: ModeId): void {
   mode = next;
   document.body.dataset.mode = next;
-  document.body.dataset.caravanScene = next === "caravan" ? "on_the_road" : "none";
+  applySceneChrome();
   dock.setMode(next);
   // Caravan never carries the Station Lantern Board or its inspect card.
   if (next === "caravan") {
     boardUi?.close();
     inspectUi?.close();
+  } else {
+    kettleSheet?.close();
   }
   hud?.setMode(next);
   if (next === "caravan" && caravan) {
@@ -1130,6 +1185,24 @@ caravans = createCaravanSheets(sheetRoot, {
   },
 });
 
+sceneSwitch = createSceneSwitch(dockRoot, {
+  mode: sceneMode,
+  onChange(next) {
+    setSceneMode(next);
+  },
+});
+
+kettleSheet = createKettleSheet(sheetRoot, {
+  onPour() {
+    document.body.dataset.kettlePoured = "true";
+    pulseWarmth(COPY.pouredCup);
+  },
+  onOpenChange() {
+    syncAmeenLayout();
+    updateGlint();
+  },
+});
+
 const dock = createBottomDock(dockRoot, {
   state: avatarState,
   onAvatarState: openAvatarSheet,
@@ -1138,6 +1211,9 @@ const dock = createBottomDock(dockRoot, {
     wheel?.open(null);
   },
   onBoard: openLanternBoard,
+  onKettle() {
+    kettleSheet?.open();
+  },
 });
 
 atmosphereSheet = createAtmosphereSheet(sheetRoot, {
@@ -1202,6 +1278,11 @@ howdahGlint = createDiegeticGlint(diegeticRoot, openAvatarSheet, {
   testId: "howdah-glint",
   label: "Open Avatar State",
 });
+kettleGlint = createDiegeticGlint(diegeticRoot, () => kettleSheet?.open(), {
+  testId: "kettle-glint",
+  label: COPY.kettleTitle,
+  className: "diegetic-glint--kettle",
+});
 caravanLabels = createCaravanLabels(stageRoot);
 updateGlint();
 
@@ -1209,6 +1290,9 @@ document.body.dataset.avatarState = avatarState;
 document.body.dataset.avatarStyle = JSON.stringify(avatarStyle);
 document.body.dataset.quietMode = String(quietMode);
 applyBiomeChrome();
+applySceneChrome();
+document.body.dataset.kettleOpen = "false";
+document.body.dataset.kettlePoured = "false";
 document.body.dataset.quietBuffered = "0";
 document.body.dataset.sheetOpen = "false";
 document.body.dataset.wheelOpen = "false";
@@ -1269,6 +1353,10 @@ canvas.addEventListener("pointerdown", (event) => {
 });
 
 caravanCanvas.addEventListener("pointerdown", (event) => {
+  if (isDiegeticHit(lastKettleTarget, event.clientX, event.clientY)) {
+    kettleSheet?.open();
+    return;
+  }
   if (isDiegeticHit(lastRoadLanternTarget, event.clientX, event.clientY)) {
     wheel?.open(null);
     return;
@@ -1290,6 +1378,10 @@ caravanCanvas.addEventListener("pointerdown", (event) => {
     return;
   }
   if (isDiegeticHit(lastRoadSelfTarget, event.clientX, event.clientY)) {
+    openAvatarSheet();
+    return;
+  }
+  if (isDiegeticHit(activeTentTarget(), event.clientX, event.clientY)) {
     openAvatarSheet();
     return;
   }
@@ -1505,6 +1597,7 @@ function enterCaravan(next: CaravanSnapshot): void {
   canvas.hidden = true;
   caravanCanvas.hidden = false;
   const road = ensureRoadScene();
+  road.setSceneMode(sceneMode);
   road.setBiome(biomeId);
   road.applyCaravan(next, caravanSelfId);
   road.start();
@@ -1673,11 +1766,14 @@ window.addEventListener("pagehide", () => {
   inspectUi?.destroy();
   teaGlint?.destroy();
   howdahGlint?.destroy();
+  kettleGlint?.destroy();
   caravanLabels?.destroy();
   wheel?.destroy();
   ameen?.destroy();
   calmNotice?.remove();
   toast.destroy();
+  kettleSheet?.destroy();
+  sceneSwitch?.destroy();
   dock.destroy();
   avatarSheet?.destroy();
   stationSheet?.destroy();

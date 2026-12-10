@@ -71,6 +71,23 @@ export function isBiomeId(value: unknown): value is BiomeId {
   return typeof value === "string" && Object.prototype.hasOwnProperty.call(CARAVAN_BIOMES, value);
 }
 
+/** A purely local ambience choice: localStorage only, never sent to CaravanDO. */
+export type SceneMode = "on_the_road" | "campsite";
+
+export interface SceneModeMeta {
+  id: SceneMode;
+  label: string;
+}
+
+export const CARAVAN_SCENE_MODES: readonly SceneModeMeta[] = [
+  { id: "on_the_road", label: "On the Road" },
+  { id: "campsite", label: "Campsite" },
+] as const;
+
+export function isSceneMode(value: unknown): value is SceneMode {
+  return value === "on_the_road" || value === "campsite";
+}
+
 export interface CaravanPlateFrame {
   /** Bottom-anchored uniform scale applied to the painted plate. */
   scale: number;
@@ -179,4 +196,111 @@ export const CARAVAN_ROAD_FIXTURES = {
   teaSatchel: { nx: 282, ny: 498, z: 10, radius: 30 },
   /** Diegetic lantern fixture prepared for Dua Lanterns. */
   lantern: { nx: 300, ny: 418, z: 9, radius: 30 },
+} as const;
+
+// ---------------------------------------------------------------------------
+// The Campsite: a hearth-centred clearing for the same 1-8 companions.
+// Every coordinate below is a local stage anchor, never shared state.
+// ---------------------------------------------------------------------------
+
+export interface CaravanCampsitePlate {
+  plate: string;
+  /** Painted horizon as a fraction from the top of the plate image. */
+  plateHorizon: number;
+  skyline: readonly CaravanSkylinePoint[];
+}
+
+/** Ground-first painted clearing: the tent corner at left, dunes at right. */
+export const CAMPSITE_PLATE: CaravanCampsitePlate = {
+  plate: "/plates/caravan-campsite.jpg",
+  plateHorizon: 0.5,
+  skyline: [
+    { x: 0, y: 0.37 },
+    { x: 0.06, y: 0.41 },
+    { x: 0.14, y: 0.43 },
+    { x: 0.22, y: 0.45 },
+    { x: 0.3, y: 0.46 },
+    { x: 0.36, y: 0.52 },
+    { x: 0.56, y: 0.52 },
+    { x: 0.78, y: 0.53 },
+    { x: 0.85, y: 0.46 },
+    { x: 0.91, y: 0.52 },
+    { x: 1, y: 0.52 },
+  ],
+};
+
+/** Same 30% sky / 70% land framing as On the Road. */
+export function campsitePlateFrame(): CaravanPlateFrame {
+  const scale = (1 - CARAVAN_TARGET_HORIZON) / (1 - CAMPSITE_PLATE.plateHorizon);
+  return {
+    scale,
+    cutY: 1 - CARAVAN_TARGET_HORIZON,
+  };
+}
+
+export interface CaravanCampsiteSlot {
+  /** Visual order, index 0 is the closest seat by the hearth. */
+  index: number;
+  nx: number;
+  ny: number;
+  z: number;
+  scale: number;
+}
+
+/**
+ * Eight hand-authored seats ringing the campfire. With a shorter roster the
+ * first slots fill, so a solo Caravan still sits warmly beside the fire
+ * instead of at the edge of the clearing. The centre column stays empty at
+ * every depth so the flames, the kettle tripod and the foreground tray are
+ * never hidden behind a standing silhouette.
+ */
+const CAMPSITE_SLOT_POINTS: ReadonlyArray<Omit<CaravanCampsiteSlot, "index">> = [
+  { nx: 126, ny: 540, z: 10, scale: 1.02 }, // 0: you, foreground left of the hearth
+  { nx: 264, ny: 540, z: 10, scale: 1.02 }, // 1: foreground right of the hearth
+  { nx: 78, ny: 494, z: 9, scale: 0.98 }, // 2: left flank
+  { nx: 312, ny: 494, z: 9, scale: 0.98 }, // 3: right flank
+  { nx: 132, ny: 432, z: 4, scale: 0.9 }, // 4: back left
+  { nx: 258, ny: 432, z: 4, scale: 0.9 }, // 5: back right
+  { nx: 166, ny: 408, z: 3, scale: 0.86 }, // 6: back centre left
+  { nx: 224, ny: 408, z: 3, scale: 0.86 }, // 7: back centre right
+];
+
+export const CARAVAN_CAMPSITE_MEMBER_SLOTS: readonly CaravanCampsiteSlot[] =
+  CAMPSITE_SLOT_POINTS.map((slot, index) => ({ index, ...slot }));
+
+export function campsiteMemberPosition(memberIndex: number): CaravanCampsiteSlot {
+  const safeIndex = Math.max(
+    0,
+    Math.min(CARAVAN_CAMPSITE_MEMBER_SLOTS.length - 1, Math.floor(memberIndex)),
+  );
+  return CARAVAN_CAMPSITE_MEMBER_SLOTS[safeIndex];
+}
+
+/** The left tent nook where a Resting silhouette settles on cushions. */
+export const CARAVAN_CAMPSITE_TENT_NOOK = {
+  nx: 44,
+  ny: 404,
+  z: 3,
+  scale: 0.86,
+  resting: true,
+} as const;
+
+export interface CaravanCampsiteFixture {
+  nx: number;
+  ny: number;
+  z: number;
+  /** Generous thumb-friendly tap radius in CSS pixels. */
+  radius: number;
+}
+
+/** 1:1 dock-to-fixture parity for the four Caravan actions at the Campsite. */
+export const CARAVAN_CAMPSITE_FIXTURES = {
+  /** Central hearth, seated in the painted stone ring at the clearing's heart. */
+  campfire: { nx: 195, ny: 462, z: 6, radius: 34 },
+  /** Simmering Welcome Kettle tripod, a step right of the fire. */
+  kettle: { nx: 242, ny: 456, z: 7, radius: 32 },
+  /** Foreground Tea & Dates tray, closest to the seated companions. */
+  teaTray: { nx: 195, ny: 566, z: 9, radius: 32 },
+  /** Right-side Belongings Lantern Rack. */
+  lanternRack: { nx: 336, ny: 404, z: 4, radius: 32 },
 } as const;

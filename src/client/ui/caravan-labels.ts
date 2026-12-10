@@ -8,7 +8,7 @@ export interface CaravanLabelTarget {
   online: boolean;
   resting: boolean;
   isSelf: boolean;
-  lane: "foreground" | "midground" | "howdah";
+  lane: "foreground" | "midground" | "howdah" | "campsite" | "tent";
   x: number;
   y: number;
   /** Screen-space foot line for the below-avatar pill. */
