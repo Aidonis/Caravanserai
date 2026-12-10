@@ -1,8 +1,8 @@
 import { AVATAR_STATE_META } from "../../shared/avatar";
-import { CARAVAN_BIOME_LIST } from "../../shared/caravan-layout";
+import { CARAVAN_BIOME_LIST, type BiomeId } from "../../shared/caravan-layout";
 import { CARAVAN_NAME_MAX_LENGTH } from "../../shared/constants";
 import { CARAVAN_COPY } from "../../shared/copy";
-import type { BiomeId, CaravanSnapshot } from "../../shared/types";
+import type { CaravanSnapshot } from "../../shared/types";
 import type {
   CaravanClient,
   CaravanResult,

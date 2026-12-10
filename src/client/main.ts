@@ -11,7 +11,7 @@ import {
   lunarPhaseForAge,
   resolveAtmospherePreview,
 } from "../shared/atmosphere";
-import { CARAVAN_BIOMES, CARAVAN_TARGET_HORIZON } from "../shared/caravan-layout";
+import { CARAVAN_BIOMES, CARAVAN_TARGET_HORIZON, type BiomeId } from "../shared/caravan-layout";
 import { CARAVAN_COPY, COPY, caravanDepartureCopy } from "../shared/copy";
 import { oldestLitHook } from "../shared/lanterns";
 import {
@@ -25,7 +25,6 @@ import type {
   AmeenWindowState,
   AvatarState,
   AvatarStyle,
-  BiomeId,
   CaravanSnapshot,
   CourtyardJoin,
   IntentionId,
@@ -135,6 +134,7 @@ let noticeTimer: number | null = null;
 let departureNotice: HTMLElement | null = null;
 let departureTimer: number | null = null;
 let teaGlint: DiegeticGlint | null = null;
+let howdahGlint: DiegeticGlint | null = null;
 let overflowReroutes = 0;
 let lanternTargets: LanternTarget[] = [];
 let lanternHooks: (LanternOnWall | null)[] = [];
@@ -331,6 +331,11 @@ function updateGlint(): void {
   const inCaravan = mode === "caravan";
   glint?.update(inCaravan ? lastRoadSelfTarget : lastSelfTarget, show);
   teaGlint?.update(inCaravan ? lastRoadTeaTarget : lastTeaTrayTarget, show);
+  const selfResting = roadMemberTargets.some((target) => target.isSelf && target.resting);
+  howdahGlint?.update(
+    inCaravan && !selfResting ? lastRoadHowdahTarget : null,
+    inCaravan && show,
+  );
   lanternGlint?.update(
     inCaravan ? null : chooseLanternGlintTarget(lanternTargets),
     !inCaravan && show,
@@ -802,6 +807,7 @@ function applyModeChrome(next: ModeId): void {
     document.body.dataset.caravanLayering = "[]";
     document.body.dataset.caravanMemberPoints = "[]";
     caravanLabels?.update([], { showNames: false, hideUi: true });
+    caravanLabels?.clearHint();
   } else {
     updateCaravanLabels();
   }
@@ -1071,6 +1077,10 @@ teaGlint = createDiegeticGlint(diegeticRoot, passTea, {
   testId: "tea-tray-glint",
   label: "Pass Tea & Dates",
   className: "diegetic-glint--tea",
+});
+howdahGlint = createDiegeticGlint(diegeticRoot, openAvatarSheet, {
+  testId: "howdah-glint",
+  label: "Open Avatar State",
 });
 caravanLabels = createCaravanLabels(stageRoot);
 updateGlint();
@@ -1510,6 +1520,7 @@ window.addEventListener("pagehide", () => {
   lanternGlint?.destroy();
   caravanLanternGlint?.destroy();
   teaGlint?.destroy();
+  howdahGlint?.destroy();
   caravanLabels?.destroy();
   wheel?.destroy();
   ameen?.destroy();

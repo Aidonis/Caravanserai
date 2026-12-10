@@ -1,10 +1,10 @@
 import { createAmeenGivenLedger, type AmeenGivenLedger } from "../../shared/ameen";
 import { generateAvatarStyle, isValidAvatarStyle } from "../../shared/avatar";
-import { isBiomeId } from "../../shared/caravan-layout";
+import { isBiomeId, type BiomeId } from "../../shared/caravan-layout";
 import { AMEEN_GIVEN_STORAGE_KEY, AVATAR_STATE_IDS } from "../../shared/constants";
 import { PRAYER_ORDER, type HorizonPillMode, type PrayerTimes } from "../../shared/prayer-clock";
 import { isStationId, type StationId } from "../../shared/stations";
-import type { AvatarState, AvatarStyle, BiomeId } from "../../shared/types";
+import type { AvatarState, AvatarStyle } from "../../shared/types";
 
 const STORAGE_PREFIX = "caravan:";
 

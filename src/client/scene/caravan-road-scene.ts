@@ -11,12 +11,12 @@ import {
   CARAVAN_TARGET_HORIZON,
   roadMemberPosition,
   roadPlateFrame,
+  type BiomeId,
   type CaravanRoadLaneId,
 } from "../../shared/caravan-layout";
 import type {
   AvatarState,
   AvatarStyle,
-  BiomeId,
   CaravanMemberView,
   CaravanSnapshot,
 } from "../../shared/types";
@@ -27,7 +27,11 @@ import { createStageRenderer, VIEW_HEIGHT, type StageRenderer } from "./renderer
 import { createSkyMaterial, type SkyUniforms } from "./sky-shader";
 
 const ROAD_AVATAR_SCALE = 2.8;
-const HOWDAH_SCALE = 0.9;
+const HOWDAH_SCALE_X = 1.28;
+const HOWDAH_SCALE_Y = 1.42;
+const HOWDAH_SCALE_Z = 1;
+/** Top of the pavilion platform in Howdah model space. */
+const HOWDAH_PLATFORM_TOP = 6.46;
 const DUST_COUNT = 26;
 
 interface AvatarEntry {
@@ -35,6 +39,10 @@ interface AvatarEntry {
   aura: THREE.Sprite;
   appearanceKey: string;
   member: CaravanMemberView;
+  /** Stage-space anchor, kept so resize can re-project without drift. */
+  nx: number;
+  ny: number;
+  z: number;
   targetX: number;
   targetY: number;
   targetZ: number;
@@ -47,6 +55,21 @@ interface DustMote {
   sprite: THREE.Sprite;
   speed: number;
   drift: number;
+}
+
+interface RidgeLayer {
+  mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+  texture: THREE.CanvasTexture;
+  /** Average world Y of the painted crest. */
+  crestY: number;
+  height: number;
+  z: number;
+  /** World units per second of forward travel. */
+  speed: number;
+  /** World width of one seamless texture tile. */
+  patternWidth: number;
+  /** How strongly the ridge takes the prayer-tinted horizon colour. */
+  tintMix: number;
 }
 
 export interface CaravanRoadMemberTarget {
@@ -82,13 +105,8 @@ export interface CaravanRoadScene {
   updateSelfAppearance(style: AvatarStyle, avatarState: AvatarState, quietMode: boolean): void;
   setAtmosphere(atmosphere: ShaderAtmosphereUniforms): void;
   pulseWarmth(): void;
-  getSelfTarget(): DiegeticHitTarget | null;
-  getTeaTarget(): DiegeticHitTarget | null;
-  getLanternTarget(): DiegeticHitTarget | null;
-  getHowdahTarget(): DiegeticHitTarget | null;
   /** The top-most companion silhouette under a screen point, or null. */
   memberAt(clientX: number, clientY: number): CaravanRoadMemberTarget | null;
-  getMemberTargets(): CaravanRoadMemberTarget[];
   dispose(): void;
 }
 
@@ -106,6 +124,49 @@ function makeGlowTexture(): THREE.CanvasTexture {
   context.fillRect(0, 0, size, size);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+/**
+ * A seamless dune/wadi crest as an alpha-cutout strip. The top edge is
+ * transparent, the crest fades in, and the lower body is nearly opaque, so the
+ * plane can slide horizontally forever without a visible seam.
+ */
+function makeRidgeTexture(seed: number, amplitudeRatio: number): THREE.CanvasTexture {
+  const width = 1024;
+  const height = 256;
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d")!;
+  const baseline = height * 0.7;
+  const amplitude = height * amplitudeRatio;
+
+  context.clearRect(0, 0, width, height);
+  context.beginPath();
+  context.moveTo(0, height);
+  for (let x = 0; x <= width; x += 4) {
+    const turn = (x / width) * Math.PI * 2;
+    const ridge =
+      Math.sin(turn * 2 + seed) * 0.5 +
+      Math.sin(turn * 5 + seed * 1.7) * 0.28 +
+      Math.sin(turn * 9 + seed * 2.3) * 0.12;
+    context.lineTo(x, baseline - ridge * amplitude);
+  }
+  context.lineTo(width, height);
+  context.closePath();
+
+  const gradient = context.createLinearGradient(0, baseline - amplitude, 0, height);
+  gradient.addColorStop(0, "rgba(255,255,255,0.42)");
+  gradient.addColorStop(0.55, "rgba(255,255,255,0.82)");
+  gradient.addColorStop(1, "rgba(255,255,255,0.96)");
+  context.fillStyle = gradient;
+  context.fill();
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
   return texture;
 }
 
@@ -309,8 +370,21 @@ export function createCaravanRoadScene(
     platform.position.y = 6.25;
     howdah.add(platform);
 
-    const canopy = new THREE.Mesh(new THREE.ConeGeometry(2.9, 2.1, 6), rug);
-    canopy.position.y = 7.75;
+    // Raised pavilion posts give a Resting silhouette real headroom under the
+    // canopy instead of perching it on the platform rim.
+    for (const [dx, dz] of [
+      [-2.0, -1.5],
+      [2.0, -1.5],
+      [-2.0, 1.5],
+      [2.0, 1.5],
+    ]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 3.6, 5), wood);
+      post.position.set(dx, 8.26, dz);
+      howdah.add(post);
+    }
+
+    const canopy = new THREE.Mesh(new THREE.ConeGeometry(3.3, 2.3, 6), rug);
+    canopy.position.y = 11.21;
     howdah.add(canopy);
 
     const brazier = new THREE.Mesh(new THREE.TorusGeometry(0.6, 0.16, 5, 8), brass);
@@ -384,6 +458,86 @@ export function createCaravanRoadScene(
   }
   scene.add(lanternFixture);
 
+  // ---------- Continuous forward parallax: layered dune ridges ----------
+  const horizonWorldY = VIEW_HEIGHT / 2 - CARAVAN_TARGET_HORIZON * VIEW_HEIGHT;
+  const ridgeLayers: RidgeLayer[] = [];
+  {
+    const specs: Array<{
+      seed: number;
+      crestY: number;
+      height: number;
+      z: number;
+      speed: number;
+      patternWidth: number;
+      color: number;
+      opacity: number;
+      tintMix: number;
+      amplitude: number;
+    }> = [
+      {
+        seed: 0.7,
+        crestY: horizonWorldY,
+        height: 18,
+        z: -2.4,
+        speed: 1.8,
+        patternWidth: 120,
+        color: 0x6b4a32,
+        opacity: 0.5,
+        tintMix: 0.62,
+        amplitude: 0.18,
+      },
+      {
+        seed: 2.4,
+        crestY: horizonWorldY - 6,
+        height: 90,
+        z: -0.6,
+        speed: 5.2,
+        patternWidth: 180,
+        color: 0x3a2418,
+        opacity: 0.38,
+        tintMix: 0.4,
+        amplitude: 0.06,
+      },
+    ];
+
+    for (const spec of specs) {
+      const texture = makeRidgeTexture(spec.seed, spec.amplitude);
+      texture.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+      const material = new THREE.MeshBasicMaterial({
+        map: texture,
+        color: spec.color,
+        transparent: true,
+        opacity: spec.opacity,
+        depthWrite: false,
+        toneMapped: false,
+      });
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material);
+      scene.add(mesh);
+      ridgeLayers.push({
+        mesh,
+        texture,
+        crestY: spec.crestY,
+        height: spec.height,
+        z: spec.z,
+        speed: spec.speed,
+        patternWidth: spec.patternWidth,
+        tintMix: spec.tintMix,
+      });
+    }
+  }
+
+  const layoutRidges = (): void => {
+    const planeWidth = stage.viewWidth + 4;
+    for (const ridge of ridgeLayers) {
+      // The painted crest sits 30% down the texture; keep it on its horizon.
+      const top = ridge.crestY + ridge.height * 0.3;
+      ridge.mesh.scale.set(planeWidth, ridge.height, 1);
+      ridge.mesh.position.set(0, top - ridge.height / 2, ridge.z);
+      ridge.texture.repeat.x = planeWidth / ridge.patternWidth;
+    }
+  };
+  layoutRidges();
+
   // ---------- Forward drift: soft dust motes sliding right-to-left ----------
   const dust: DustMote[] = [];
   for (let index = 0; index < DUST_COUNT; index++) {
@@ -431,7 +585,14 @@ export function createCaravanRoadScene(
   const placeHowdah = (): void => {
     const point = toWorld(CARAVAN_HOWDAH_SLOT.nx, CARAVAN_HOWDAH_SLOT.ny, CARAVAN_HOWDAH_SLOT.z);
     howdah.position.set(point.x, point.y, point.z);
-    howdah.scale.setScalar(HOWDAH_SCALE * CARAVAN_HOWDAH_SLOT.scale);
+    const slotScale = CARAVAN_HOWDAH_SLOT.scale;
+    // A tall, slightly narrow pavilion: taller than every walking silhouette
+    // while still clearing the right edge of a 390 px frame.
+    howdah.scale.set(
+      HOWDAH_SCALE_X * slotScale,
+      HOWDAH_SCALE_Y * slotScale,
+      HOWDAH_SCALE_Z * slotScale,
+    );
     howdahWorld.set(point.x, point.y, point.z);
   };
   placeHowdah();
@@ -445,9 +606,16 @@ export function createCaravanRoadScene(
 
   const restingWorldPoint = (): THREE.Vector3 => {
     const x = toWorld(CARAVAN_HOWDAH_RESTING_SLOT.nx, CARAVAN_HOWDAH_RESTING_SLOT.ny, 0).x;
-    // Sit on the painted Howdah platform rather than the camel's feet.
-    return new THREE.Vector3(x, howdahWorld.y + 6.25 * howdah.scale.y, CARAVAN_HOWDAH_SLOT.z + 1.2);
+    // Feet on the pavilion platform, head below the raised canopy roof.
+    return new THREE.Vector3(
+      x,
+      howdahWorld.y + HOWDAH_PLATFORM_TOP * howdah.scale.y,
+      CARAVAN_HOWDAH_SLOT.z + 0.4,
+    );
   };
+
+  const entryWorldPoint = (entry: AvatarEntry): { x: number; y: number; z: number } =>
+    entry.resting ? restingWorldPoint() : toWorld(entry.nx, entry.ny, entry.z);
 
   const tintAvatar = (group: THREE.Group): void => {
     if (!lastAtmosphere) return;
@@ -472,7 +640,15 @@ export function createCaravanRoadScene(
 
   const buildAvatar = (
     member: CaravanMemberView,
-    position: { x: number; y: number; z: number; scale: number; lane: CaravanRoadLaneId | "howdah" },
+    position: {
+      x: number;
+      y: number;
+      z: number;
+      scale: number;
+      lane: CaravanRoadLaneId | "howdah";
+      nx: number;
+      ny: number;
+    },
     resting: boolean,
     isSelf: boolean,
     phase: number,
@@ -507,6 +683,9 @@ export function createCaravanRoadScene(
       aura,
       appearanceKey: `${avatarAppearanceKey(member.avatarStyle, member.avatarState, member.quietMode)}|${isSelf}`,
       member,
+      nx: position.nx,
+      ny: position.ny,
+      z: position.z,
       targetX: position.x,
       targetY: position.y,
       targetZ: position.z,
@@ -546,6 +725,8 @@ export function createCaravanRoadScene(
               x: world.x,
               y: world.y,
               z: world.z,
+              nx: CARAVAN_HOWDAH_RESTING_SLOT.nx,
+              ny: CARAVAN_HOWDAH_RESTING_SLOT.ny,
               scale: CARAVAN_HOWDAH_RESTING_SLOT.scale,
               lane: "howdah" as const,
             };
@@ -556,6 +737,8 @@ export function createCaravanRoadScene(
               x: world.x,
               y: world.y,
               z: world.z,
+              nx: lanePosition.nx,
+              ny: lanePosition.ny,
               scale: lanePosition.scale,
               lane: lanePosition.lane,
             };
@@ -573,6 +756,9 @@ export function createCaravanRoadScene(
         entry.member = effective;
         entry.resting = resting;
         entry.lane = position.lane;
+        entry.nx = position.nx;
+        entry.ny = position.ny;
+        entry.z = position.z;
         entry.targetX = position.x;
         entry.targetY = position.y;
         entry.targetZ = position.z;
@@ -601,16 +787,21 @@ export function createCaravanRoadScene(
   };
 
   const screenPoint = new THREE.Vector3();
-  const viewportPoint = (x: number, y: number, z: number, radiusPx: number): DiegeticHitTarget => {
+  /** One projection path for hit targets, labels and tap hints. */
+  const projectToScreen = (x: number, y: number, z: number): { x: number; y: number } => {
     screenPoint.set(x, y, z).project(stage.camera);
     const width = Math.max(1, canvas.clientWidth || window.innerWidth);
     const height = Math.max(1, canvas.clientHeight || window.innerHeight);
     return {
       x: (screenPoint.x * 0.5 + 0.5) * width,
       y: (-screenPoint.y * 0.5 + 0.5) * height,
-      radius: radiusPx,
     };
   };
+
+  const viewportPoint = (x: number, y: number, z: number, radiusPx: number): DiegeticHitTarget => ({
+    ...projectToScreen(x, y, z),
+    radius: radiusPx,
+  });
 
   const viewportSpan = (): number =>
     Math.min(
@@ -619,19 +810,16 @@ export function createCaravanRoadScene(
     );
 
   const memberTarget = (entry: AvatarEntry): CaravanRoadMemberTarget => {
-    const width = Math.max(1, canvas.clientWidth || window.innerWidth);
-    const height = Math.max(1, canvas.clientHeight || window.innerHeight);
-    const center = new THREE.Vector3(
+    const center = projectToScreen(
       entry.group.position.x,
       entry.group.position.y + (AVATAR_NATURAL_HEIGHT * entry.group.scale.y) / 2,
       entry.group.position.z,
     );
-    center.project(stage.camera);
-    const foot = new THREE.Vector3(
+    const foot = projectToScreen(
       entry.group.position.x,
       entry.group.position.y,
       entry.group.position.z,
-    ).project(stage.camera);
+    );
     return {
       userId: entry.member.userId,
       displayName: entry.member.displayName,
@@ -640,15 +828,13 @@ export function createCaravanRoadScene(
       resting: entry.resting,
       isSelf: entry.member.userId === selfUserId,
       lane: entry.lane,
-      x: (center.x * 0.5 + 0.5) * width,
-      y: (-center.y * 0.5 + 0.5) * height,
-      labelY: (-foot.y * 0.5 + 0.5) * height,
+      x: center.x,
+      y: center.y,
+      labelY: foot.y,
       radius: Math.max(30, viewportSpan() * (entry.member.online ? 0.085 : 0.07)),
       scale: entry.group.scale.y / ROAD_AVATAR_SCALE,
     };
   };
-
-  const getMemberTargets = (): CaravanRoadMemberTarget[] => memberTargets;
 
   const memberAt = (clientX: number, clientY: number): CaravanRoadMemberTarget | null => {
     let best: CaravanRoadMemberTarget | null = null;
@@ -667,11 +853,6 @@ export function createCaravanRoadScene(
   let teaTargetCache: DiegeticHitTarget | null = null;
   let lanternTargetCache: DiegeticHitTarget | null = null;
   let howdahTargetCache: DiegeticHitTarget | null = null;
-
-  const getSelfTarget = (): DiegeticHitTarget | null => selfTargetCache;
-  const getTeaTarget = (): DiegeticHitTarget | null => teaTargetCache;
-  const getLanternTarget = (): DiegeticHitTarget | null => lanternTargetCache;
-  const getHowdahTarget = (): DiegeticHitTarget | null => howdahTargetCache;
 
   const updateTargets = (): void => {
     const span = viewportSpan();
@@ -706,8 +887,8 @@ export function createCaravanRoadScene(
     options.onTeaTarget?.(teaTargetCache);
 
     lanternTargetCache = viewportPoint(
-      lanternFixture.position.x + 2.3 * HOWDAH_SCALE,
-      lanternFixture.position.y + 6.3 * HOWDAH_SCALE,
+      lanternFixture.position.x + 2.3,
+      lanternFixture.position.y + 6.3,
       lanternFixture.position.z,
       radius,
     );
@@ -758,6 +939,14 @@ export function createCaravanRoadScene(
     );
     plateUniforms.uGradeLuma.value = atmosphere.brightness;
     plateUniforms.uGlowStrength.value = Math.max(atmosphere.suhoorGlow, atmosphere.iftarGlow);
+
+    for (const ridge of ridgeLayers) {
+      ridge.mesh.material.color.setRGB(
+        Math.max(0.03, atmosphere.horizon[0] * ridge.tintMix + atmosphere.ambientColor[0] * 0.22),
+        Math.max(0.02, atmosphere.horizon[1] * ridge.tintMix + atmosphere.ambientColor[1] * 0.2),
+        Math.max(0.02, atmosphere.horizon[2] * ridge.tintMix + atmosphere.ambientColor[2] * 0.24),
+      );
+    }
 
     hemisphere.color.setRGB(atmosphere.ambientColor[0], atmosphere.ambientColor[1], atmosphere.ambientColor[2]);
     hemisphere.intensity = atmosphere.ambientIntensity * 1.15;
@@ -829,6 +1018,13 @@ export function createCaravanRoadScene(
       }
     }
 
+    // Ridges slide right-to-left continuously, so the land itself moves under
+    // the Caravan instead of leaving it floating in stationary scenery.
+    for (const ridge of ridgeLayers) {
+      ridge.texture.offset.x -= (ridge.speed * dt) / ridge.patternWidth;
+      if (ridge.texture.offset.x <= -1) ridge.texture.offset.x += 1;
+    }
+
     warmthLevel = Math.max(0, warmthLevel - dt * 0.8);
     (warmth.material as THREE.SpriteMaterial).opacity = warmthLevel * 0.55;
 
@@ -845,10 +1041,22 @@ export function createCaravanRoadScene(
   const resize = (): void => {
     stage.resize();
     applyPlateFrame();
+    layoutRidges();
     // Keep the howdah and fixtures mapped to the resized stage.
     placeHowdah();
     placeFixture(teaSatchel, CARAVAN_ROAD_FIXTURES.teaSatchel);
     placeFixture(lanternFixture, CARAVAN_ROAD_FIXTURES.lantern);
+
+    // URL-bar and viewport changes must re-project every companion immediately;
+    // otherwise their stored target coordinates drift away from the stage.
+    for (const entry of avatars.values()) {
+      const world = entryWorldPoint(entry);
+      entry.targetX = world.x;
+      entry.targetY = world.y;
+      entry.targetZ = world.z;
+      entry.group.position.set(world.x, world.y, world.z);
+    }
+    if (avatars.size > 0) updateTargets();
   };
 
   const observer = new ResizeObserver(resize);
@@ -883,12 +1091,7 @@ export function createCaravanRoadScene(
     pulseWarmth() {
       warmthLevel = 1;
     },
-    getSelfTarget,
-    getTeaTarget,
-    getLanternTarget,
-    getHowdahTarget,
     memberAt,
-    getMemberTargets,
     dispose() {
       running = false;
       cancelAnimationFrame(animationFrame);
@@ -899,6 +1102,13 @@ export function createCaravanRoadScene(
         (mote.sprite.material as THREE.SpriteMaterial).dispose();
       }
       dust.length = 0;
+      for (const ridge of ridgeLayers) {
+        scene.remove(ridge.mesh);
+        ridge.mesh.geometry.dispose();
+        ridge.mesh.material.dispose();
+        ridge.texture.dispose();
+      }
+      ridgeLayers.length = 0;
       scene.remove(warmth);
       (warmth.material as THREE.SpriteMaterial).dispose();
       for (const texture of plateTextures.values()) texture.dispose();
