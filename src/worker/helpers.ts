@@ -1,8 +1,10 @@
 /** Shared JSON-request and invite helpers for Worker endpoints and CaravanDO. */
 
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
+import { isRecord } from "../shared/validation";
+
+// Worker code keeps importing the guard from here; the definition lives in
+// shared/ so the client-side wire validators reuse exactly one copy.
+export { isRecord };
 
 export async function readJson(request: Request): Promise<Record<string, unknown> | null> {
   try {

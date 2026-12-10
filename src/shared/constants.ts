@@ -89,6 +89,30 @@ export const LANTERN_PENDULUM_GENTLE = {
   breezeAmp: 0.025,
 } as const;
 
+/**
+ * A single live Ameen Window dims softly over nine seconds (Spec #22 §5).
+ * It deliberately renders no ticking numeric countdown.
+ */
+export const AMEEN_WINDOW_MS = 9_000;
+
+/** Tapping Say Ameen confirms "Intention held ✦" then dismisses promptly. */
+export const AMEEN_HELD_DISMISS_MS = 650;
+
+/** A calm pause between a closing window and the next FIFO-queued intention. */
+export const AMEEN_BREATHING_GAP_MS = 4_200;
+
+/** Busy bursts queue up to six intentions; overflow hangs silently on the wall. */
+export const AMEEN_QUEUE_CAP = 6;
+
+/** Simultaneous Say Ameen taps inside this window coalesce into one resonance. */
+export const AMEEN_COALESCE_MS = 120;
+
+/**
+ * One local key for the once-per-lantern Say Ameen ledger, shared by the
+ * generic ledger factory and the client storage map so the string exists once.
+ */
+export const AMEEN_GIVEN_STORAGE_KEY = "caravan:ameenGiven";
+
 /** Private Caravan size and invite rules (Spec #22 §7). */
 export const CARAVAN_MAX_MEMBERS = 8;
 export const CARAVAN_INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;

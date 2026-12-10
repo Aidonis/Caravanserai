@@ -2041,3 +2041,221 @@ body.hud-hidden .caravan-presence {
     transition: none;
   }
 }
+
+
+/* ---------- Live Ameen Window (collective Say Ameen) ---------- */
+
+.ameen-window {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--safe-bottom) + 76px);
+  transform: translateX(-50%);
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: min(342px, calc(100vw - 28px));
+  padding: 10px 11px 10px 13px;
+  border-radius: 20px;
+  background:
+    radial-gradient(120% 150% at 12% 20%, rgba(255, 196, 122, 0.14), transparent 52%),
+    linear-gradient(135deg, rgba(43, 31, 60, 0.96), rgba(19, 14, 31, 0.97));
+  border: 1px solid rgba(255, 226, 178, 0.3);
+  box-shadow:
+    0 14px 38px rgba(0, 0, 0, 0.46),
+    0 0 26px rgba(255, 182, 104, 0.14);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  color: var(--text-main);
+  pointer-events: auto;
+  opacity: 0.99;
+}
+
+.ameen-window[hidden] {
+  display: none;
+}
+
+.ameen-window.is-dimming {
+  animation: ameen-dim var(--ameen-dim-ms, 9000ms) linear forwards;
+}
+
+.ameen-window.is-held {
+  border-color: rgba(255, 225, 168, 0.56);
+  box-shadow:
+    0 14px 38px rgba(0, 0, 0, 0.46),
+    0 0 30px rgba(255, 204, 128, 0.3);
+}
+
+/* Pulse the lantern icon only: the root keeps its slow soft-dim animation. */
+.ameen-window.is-resonating .ameen-window__icon {
+  animation: ameen-resonate 900ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+@keyframes ameen-dim {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.52;
+  }
+}
+
+@keyframes ameen-resonate {
+  0% {
+    box-shadow:
+      0 14px 38px rgba(0, 0, 0, 0.46),
+      0 0 26px rgba(255, 182, 104, 0.14);
+  }
+  40% {
+    box-shadow:
+      0 14px 38px rgba(0, 0, 0, 0.46),
+      0 0 42px rgba(255, 202, 122, 0.44);
+  }
+  100% {
+    box-shadow:
+      0 14px 38px rgba(0, 0, 0, 0.46),
+      0 0 26px rgba(255, 182, 104, 0.14);
+  }
+}
+
+.ameen-window__icon {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  color: #ffd79a;
+  background: rgba(255, 196, 112, 0.12);
+  border: 1px solid rgba(255, 214, 154, 0.28);
+  box-shadow: 0 0 16px rgba(255, 190, 108, 0.2);
+}
+
+.ameen-window__icon svg {
+  width: 19px;
+  height: 19px;
+}
+
+.ameen-window__copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.ameen-window__eyebrow {
+  font-size: 8.5px;
+  font-weight: 650;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: rgba(214, 202, 188, 0.82);
+}
+
+.ameen-window__intention {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  color: #ffe8c4;
+}
+
+.ameen-window__invitation {
+  font-size: 10px;
+  color: rgba(226, 214, 198, 0.72);
+}
+
+.ameen-window__button {
+  flex-shrink: 0;
+  padding: 10px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(245, 185, 99, 0.55);
+  background: rgba(245, 185, 99, 0.2);
+  color: #ffe6bf;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  transition: background-color 160ms ease, border-color 160ms ease, transform 120ms ease;
+}
+
+.ameen-window__button:hover {
+  background: rgba(245, 185, 99, 0.3);
+}
+
+.ameen-window__button:active {
+  transform: translateY(0.5px);
+}
+
+.ameen-window.is-held .ameen-window__button {
+  border-color: rgba(255, 228, 178, 0.5);
+  background: rgba(255, 220, 158, 0.16);
+  color: #fff3da;
+  cursor: default;
+  pointer-events: none;
+}
+
+/* Sheets reserve a calm bottom clearance while an Ameen Window is live. */
+body.ameen-active.ameen-sheet-open .avatar-sheet {
+  margin-bottom: 166px;
+  max-height: calc(88vh - 174px);
+  /* Appear in its reserved place immediately: no transient overlap with the
+     live Ameen Window while the sheet rises. */
+  animation: none;
+}
+
+body.ameen-active.ameen-sheet-open .sheet:not([hidden]) {
+  bottom: calc(var(--safe-bottom) + 152px);
+  max-height: calc(82vh - 164px);
+}
+
+/* The 8-icon wheel keeps its own thumb zone; the Ameen Window stacks above. */
+body.ameen-active.ameen-wheel-open .ameen-window {
+  bottom: calc(var(--safe-bottom) + 424px);
+}
+
+body.ameen-active.ameen-wheel-open .wheel-tooltip {
+  bottom: calc(var(--safe-bottom) + 500px);
+}
+
+/* The wheel hint gains its own frosted pill so it never blends into petals. */
+.wheel-hint {
+  padding: 7px 13px;
+  border-radius: 999px;
+  background: rgba(18, 14, 29, 0.8);
+  border: 1px solid rgba(255, 228, 188, 0.18);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
+}
+
+@media (max-width: 360px) {
+  .ameen-window {
+    gap: 8px;
+    padding: 9px 9px 9px 11px;
+  }
+  .ameen-window__invitation {
+    display: none;
+  }
+  .ameen-window__button {
+    padding: 9px 11px;
+    font-size: 11px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ameen-window,
+  .ameen-window__button {
+    transition: none;
+  }
+  .ameen-window.is-dimming {
+    animation: none;
+    opacity: 0.72;
+  }
+  .ameen-window.is-resonating .ameen-window__icon {
+    animation: none;
+  }
+}
