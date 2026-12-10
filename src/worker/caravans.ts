@@ -1,0 +1,251 @@
+import { CARAVAN_INVITE_TTL_MS } from "../shared/constants";
+import type { CaravanSnapshot, InviteStatus } from "../shared/types";
+import { authenticateSession, type AuthenticatedSession } from "./auth";
+import type { Clock, Env } from "./env";
+import { mintInviteCode, readJson } from "./helpers";
+import { jsonResponse } from "./http";
+
+export interface CaravanDeps {
+  clock: Clock;
+}
+
+interface CaravanSnapshotEnvelope {
+  caravan: CaravanSnapshot;
+}
+
+interface InviteResponse {
+  status: InviteStatus;
+  caravanName: string | null;
+  caravanId?: string;
+}
+
+const MAX_NAME_LENGTH = 40;
+
+function normalizeName(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const name = value.trim();
+  const length = [...name].length;
+  if (length < 1 || length > MAX_NAME_LENGTH) return null;
+  return name;
+}
+
+function caravanIdFromInvite(code: string): string | null {
+  const separator = code.indexOf(".");
+  if (separator <= 0) return null;
+  const caravanId = code.slice(0, separator);
+  return /^cav_[\w-]+$/.test(caravanId) ? caravanId : null;
+}
+
+async function callCaravan(
+  env: Env,
+  caravanId: string,
+  path: string,
+  body: Record<string, unknown>,
+): Promise<Response> {
+  const stub = env.Caravan.get(env.Caravan.idFromName(caravanId));
+  return stub.fetch(`https://caravan${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+async function readSnapshot(response: Response): Promise<CaravanSnapshot | null> {
+  if (!response.ok) return null;
+  try {
+    const body = (await response.json()) as CaravanSnapshotEnvelope;
+    return body.caravan ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function unauthorized(): Response {
+  return jsonResponse({ ok: false, error: "unauthenticated" }, 401);
+}
+
+async function createCaravan(
+  request: Request,
+  env: Env,
+  deps: CaravanDeps,
+  session: AuthenticatedSession,
+): Promise<Response> {
+  if (session.caravanId) {
+    return jsonResponse({ ok: false, error: "already_in_caravan" }, 409);
+  }
+
+  const body = await readJson(request);
+  const name = normalizeName(body?.name);
+  if (!name) return jsonResponse({ ok: false, error: "invalid_name" }, 400);
+
+  const now = deps.clock.now();
+  const caravanId = `cav_${crypto.randomUUID()}`;
+  const inviteCode = mintInviteCode(caravanId);
+
+  const response = await callCaravan(env, caravanId, "/create", {
+    name,
+    inviteCode,
+    inviteExpiresAt: now + CARAVAN_INVITE_TTL_MS,
+    keeper: {
+      userId: session.userId,
+      displayName: session.displayName,
+      avatarStyle: session.avatarStyle,
+    },
+    now,
+  });
+  const caravan = await readSnapshot(response);
+  if (!caravan) return jsonResponse({ ok: false, error: "caravan_unavailable" }, 502);
+
+  await env.DB.prepare("UPDATE users SET caravan_id = ? WHERE user_id = ?")
+    .bind(caravanId, session.userId)
+    .run();
+
+  return jsonResponse({ caravan });
+}
+
+async function currentCaravan(
+  env: Env,
+  deps: CaravanDeps,
+  session: AuthenticatedSession,
+): Promise<Response> {
+  if (!session.caravanId) return jsonResponse({ caravan: null });
+
+  const response = await callCaravan(env, session.caravanId, "/snapshot", { now: deps.clock.now() });
+  const caravan = await readSnapshot(response);
+  if (!caravan) {
+    // A dissolved Caravan must not trap the user in a dangling D1 reference.
+    await env.DB.prepare("UPDATE users SET caravan_id = NULL WHERE user_id = ?")
+      .bind(session.userId)
+      .run();
+    return jsonResponse({ caravan: null });
+  }
+
+  return jsonResponse({ caravan });
+}
+
+async function invitePreview(code: string, env: Env, deps: CaravanDeps): Promise<Response> {
+  const caravanId = caravanIdFromInvite(code);
+  if (!caravanId) {
+    return jsonResponse({ caravanName: null, status: "expired" });
+  }
+
+  const response = await callCaravan(env, caravanId, "/invite", { code, now: deps.clock.now() });
+  if (!response.ok) return jsonResponse({ caravanName: null, status: "expired" });
+
+  const body = (await response.json()) as InviteResponse;
+  // Privacy-first: only the name and open/full/expired leave the server.
+  return jsonResponse({ caravanName: body.caravanName ?? null, status: body.status });
+}
+
+async function joinInvite(
+  request: Request,
+  code: string,
+  env: Env,
+  deps: CaravanDeps,
+  session: AuthenticatedSession,
+): Promise<Response> {
+  const caravanId = caravanIdFromInvite(code);
+  if (!caravanId) return jsonResponse({ status: "expired" }, 410);
+
+  const now = deps.clock.now();
+
+  if (session.caravanId === caravanId) {
+    const response = await callCaravan(env, caravanId, "/snapshot", { now });
+    const caravan = await readSnapshot(response);
+    if (!caravan) return jsonResponse({ status: "expired" }, 410);
+    return jsonResponse({ status: "joined", caravan });
+  }
+
+  const inviteResponse = await callCaravan(env, caravanId, "/invite", { code, now });
+  if (!inviteResponse.ok) return jsonResponse({ status: "expired" }, 410);
+
+  const invite = (await inviteResponse.json()) as InviteResponse;
+  if (invite.status === "expired") {
+    return jsonResponse({ status: "expired", caravanName: invite.caravanName }, 410);
+  }
+  if (invite.status === "full") {
+    return jsonResponse({ status: "full", caravanName: invite.caravanName }, 409);
+  }
+
+  const body = await readJson(request);
+  const confirmSwitch = body?.confirmSwitch === true;
+
+  if (session.caravanId && !confirmSwitch) {
+    const currentResponse = await callCaravan(env, session.caravanId, "/snapshot", { now });
+    const current = await readSnapshot(currentResponse);
+    return jsonResponse({
+      status: "confirm_switch",
+      currentCaravanName: current?.name ?? "your Caravan",
+      targetCaravanName: invite.caravanName,
+    });
+  }
+
+  const joinResponse = await callCaravan(env, caravanId, "/join", {
+    userId: session.userId,
+    displayName: session.displayName,
+    avatarStyle: session.avatarStyle,
+    now,
+  });
+  const caravan = await readSnapshot(joinResponse);
+  if (!caravan) {
+    if (joinResponse.status === 409) {
+      return jsonResponse({ status: "full", caravanName: invite.caravanName }, 409);
+    }
+    return jsonResponse({ status: "expired", caravanName: invite.caravanName }, 410);
+  }
+
+  // Leave the previous circle only after the target accepted the member.
+  if (session.caravanId && session.caravanId !== caravanId) {
+    await callCaravan(env, session.caravanId, "/leave", { userId: session.userId, now }).catch(() => null);
+  }
+
+  await env.DB.prepare("UPDATE users SET caravan_id = ? WHERE user_id = ?")
+    .bind(caravanId, session.userId)
+    .run();
+
+  return jsonResponse({ status: "joined", caravan });
+}
+
+/**
+ * The private Caravan HTTP surface. Every endpoint except the public invite
+ * preview requires the 30-day session cookie; single-Caravan membership lives
+ * in D1 while CaravanDO owns the circle itself.
+ */
+export async function handleCaravanRequest(
+  request: Request,
+  env: Env,
+  deps: CaravanDeps,
+): Promise<Response | null> {
+  const url = new URL(request.url);
+  const now = deps.clock.now();
+
+  if (url.pathname === "/api/caravans") {
+    if (request.method !== "POST") return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+    const session = await authenticateSession(request, env, now);
+    if (!session) return unauthorized();
+    return createCaravan(request, env, deps, session);
+  }
+
+  if (url.pathname === "/api/caravans/current") {
+    if (request.method !== "GET") return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+    const session = await authenticateSession(request, env, now);
+    if (!session) return unauthorized();
+    return currentCaravan(env, deps, session);
+  }
+
+  const inviteMatch = /^\/api\/invites\/([^/]+)$/.exec(url.pathname);
+  if (inviteMatch) {
+    if (request.method !== "GET") return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+    return invitePreview(decodeURIComponent(inviteMatch[1]), env, deps);
+  }
+
+  const joinMatch = /^\/api\/invites\/([^/]+)\/join$/.exec(url.pathname);
+  if (joinMatch) {
+    if (request.method !== "POST") return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+    const session = await authenticateSession(request, env, now);
+    if (!session) return unauthorized();
+    return joinInvite(request, decodeURIComponent(joinMatch[1]), env, deps, session);
+  }
+
+  return null;
+}

@@ -3,6 +3,7 @@ import { routePartykitRequest } from "partyserver";
 import { COURTYARD_WS_PARTY, DEFAULT_STATION_ID } from "../shared/constants";
 import type { CourtyardJoin } from "../shared/types";
 import { handleAuthRequest } from "./auth";
+import { handleCaravanRequest } from "./caravans";
 import { CaravanDO } from "./caravan-do";
 import { CourtyardDO } from "./courtyard-do";
 import type { Clock, EmailProvider, Env } from "./env";
@@ -48,6 +49,9 @@ export function createWorker(deps: WorkerDependencies = {}) {
         emailProvider: deps.emailProvider ?? createEmailProvider(env, clock),
       });
       if (authResponse) return authResponse;
+
+      const caravanResponse = await handleCaravanRequest(request, env, { clock });
+      if (caravanResponse) return caravanResponse;
 
       if (url.pathname === "/api/courtyard/join") {
         const stationId = readStationId(url);

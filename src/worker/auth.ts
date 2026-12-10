@@ -1,6 +1,7 @@
 import type { AvatarStyle } from "../shared/types";
 import { isValidAvatarStyle } from "../shared/avatar";
 import type { Clock, EmailProvider, Env } from "./env";
+import { readJson } from "./helpers";
 import { jsonResponse } from "./http";
 
 /** Ten-minute single-use code TTL (Spec #22 §2). */
@@ -19,6 +20,15 @@ export interface AuthDeps {
 /** The only user shape that ever crosses the HTTP boundary. */
 export interface PublicUser {
   userId: string;
+  displayName: string | null;
+  avatarStyle: AvatarStyle | null;
+  caravanId: string | null;
+}
+
+/** The session identity trusted by Worker HTTP endpoints and Caravan WebSockets. */
+export interface AuthenticatedSession {
+  userId: string;
+  email: string;
   displayName: string | null;
   avatarStyle: AvatarStyle | null;
   caravanId: string | null;
@@ -121,22 +131,12 @@ function publicUser(row: UserRow): PublicUser {
   };
 }
 
-async function readJsonBody(request: Request): Promise<Record<string, unknown> | null> {
-  try {
-    const parsed: unknown = await request.json();
-    if (typeof parsed !== "object" || parsed === null) return null;
-    return parsed as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-}
-
 async function requestCode(
   request: Request,
   env: Env,
   deps: AuthDeps,
 ): Promise<Response> {
-  const body = await readJsonBody(request);
+  const body = await readJson(request);
   const email = normalizeEmail(body?.email);
   if (!email) {
     return jsonResponse({ ok: false, error: "invalid_email" }, 400);
@@ -171,7 +171,7 @@ async function verifyCode(
   env: Env,
   deps: AuthDeps,
 ): Promise<Response> {
-  const body = await readJsonBody(request);
+  const body = await readJson(request);
   const email = normalizeEmail(body?.email);
   const code = typeof body?.code === "string" ? body.code.trim() : "";
   if (!email) return jsonResponse({ ok: false, error: "invalid_email" }, 400);
@@ -241,6 +241,53 @@ async function verifyCode(
   );
 }
 
+function avatarStyleFromRow(row: UserRow): AvatarStyle | null {
+  if (!row.avatar_style) return null;
+  try {
+    const parsed: unknown = JSON.parse(row.avatar_style);
+    return isValidAvatarStyle(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Validate the 30-day HttpOnly session cookie for non-auth endpoints. The
+ * clock is injected so expiry stays testable without waiting.
+ */
+export async function authenticateSession(
+  request: Request,
+  env: Env,
+  now: number,
+): Promise<AuthenticatedSession | null> {
+  const token = readCookie(request, SESSION_COOKIE_NAME);
+  if (!token) return null;
+  const tokenHash = await sha256Hex(token);
+
+  const row = await env.DB.prepare(
+    `SELECT u.user_id, u.email, u.display_name, u.avatar_style, u.caravan_id, u.created_at,
+            s.expires_at AS session_expires_at
+       FROM sessions s JOIN users u ON u.user_id = s.user_id
+      WHERE s.session_token_hash = ?`,
+  )
+    .bind(tokenHash)
+    .first<SessionUserRow>();
+
+  if (!row) return null;
+  if (row.session_expires_at <= now) {
+    await env.DB.prepare("DELETE FROM sessions WHERE session_token_hash = ?").bind(tokenHash).run();
+    return null;
+  }
+
+  return {
+    userId: row.user_id,
+    email: row.email,
+    displayName: row.display_name,
+    avatarStyle: avatarStyleFromRow(row),
+    caravanId: row.caravan_id,
+  };
+}
+
 async function currentUser(
   request: Request,
   env: Env,
@@ -282,7 +329,7 @@ async function updateDisplayName(
   const session = await currentUser(request, env, deps);
   if (!session) return jsonResponse({ ok: false, error: "unauthenticated" }, 401);
 
-  const body = await readJsonBody(request);
+  const body = await readJson(request);
   const raw = body?.displayName;
   if (typeof raw !== "string") {
     return jsonResponse({ ok: false, error: "invalid_display_name" }, 400);

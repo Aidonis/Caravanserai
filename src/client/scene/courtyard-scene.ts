@@ -95,6 +95,7 @@ export interface CourtyardScene {
   pulseAmeen(resonanceTier: number): void;
   setSelf(connectionId: string, majlisIndex: number): void;
   applySnapshot(snapshot: VisitorSnapshot[]): void;
+  setCaravanActive(active: boolean): void;
   /** Optimistically restyle/restate the local silhouette before the echo arrives. */
   updateSelfAppearance(style: AvatarStyle, avatarState: AvatarState, quietMode: boolean): void;
   getSelfTarget(): DiegeticHitTarget | null;
@@ -1001,6 +1002,9 @@ export function createCourtyardScene(
     },
     applySnapshot(snapshot) {
       applySnapshot(snapshot);
+    },
+    setCaravanActive(active) {
+      plateMaterial.uniforms.uOpacity.value = active ? 0.16 : 1;
     },
     updateSelfAppearance(style, avatarState, quietMode) {
       updateSelfAppearance(style, avatarState, quietMode);
