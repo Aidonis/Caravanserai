@@ -94,6 +94,15 @@ export interface CaravanMemberView {
   isKeeper: boolean;
 }
 
+/**
+ * A single cancellable offer to hand the Caravan Keeper role to another
+ * member. The role transfers only when that member accepts.
+ */
+export interface PendingKeeperHandoff {
+  targetUserId: string;
+  offeredAt: number;
+}
+
 /** The complete private Caravan snapshot shared with its members. */
 export interface CaravanSnapshot {
   caravanId: string;
@@ -101,6 +110,7 @@ export interface CaravanSnapshot {
   inviteCode: string;
   inviteExpiresAt: number;
   keeperUserId: string;
+  pendingKeeperHandoff: PendingKeeperHandoff | null;
   members: CaravanMemberView[];
 }
 

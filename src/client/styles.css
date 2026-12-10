@@ -1826,6 +1826,62 @@ body.hud-hidden .caravan-presence {
   background: rgba(245, 185, 99, 0.26);
 }
 
+.caravan-handoff {
+  pointer-events: auto;
+  max-width: 290px;
+  padding: 12px 14px;
+  border-radius: 18px;
+  border: 1px solid rgba(245, 185, 99, 0.42);
+  background: linear-gradient(160deg, rgba(62, 43, 38, 0.94), rgba(26, 19, 30, 0.94));
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.34);
+}
+
+.caravan-handoff__title {
+  margin: 0 0 4px;
+  font-size: 12px;
+  font-weight: 650;
+  color: #ffe6bf;
+}
+
+.caravan-handoff__hint {
+  margin: 0 0 9px;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.caravan-handoff__actions {
+  display: flex;
+  gap: 7px;
+}
+
+.caravan-handoff__actions .caravan-submit {
+  flex: 1;
+  padding: 9px 10px;
+  font-size: 11px;
+}
+
+.caravan-departure {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--safe-bottom) + 118px);
+  z-index: 32;
+  width: min(320px, calc(100vw - 32px));
+  transform: translateX(-50%);
+  padding: 14px 18px;
+  border-radius: 18px;
+  border: 1px solid rgba(245, 185, 99, 0.36);
+  background: linear-gradient(160deg, rgba(48, 34, 52, 0.96), rgba(21, 16, 28, 0.96));
+  color: #ffe6bf;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.4);
+}
+.caravan-departure[hidden] {
+  display: none;
+}
+
 .caravan-sheet {
   padding-bottom: calc(var(--safe-bottom) + 18px);
 }
@@ -1954,6 +2010,98 @@ body.hud-hidden .caravan-presence {
   flex-wrap: wrap;
   gap: 8px;
   padding: 4px 16px 6px;
+}
+
+.caravan-governance {
+  margin-top: 8px;
+  padding: 12px 0 6px;
+  border-top: 1px solid rgba(255, 232, 198, 0.12);
+}
+
+.caravan-governance__title {
+  margin: 0;
+  padding: 0 16px;
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  color: #ffe6bf;
+}
+
+.caravan-governance__subtitle {
+  margin: 10px 0 2px;
+  padding: 0 16px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.caravan-governance__members {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 16px 8px;
+}
+
+.caravan-governance__member {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 232, 198, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.caravan-governance__member-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.caravan-governance__member-name {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.caravan-governance__member-state {
+  font-size: 9px;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.caravan-governance__member-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.caravan-submit--small {
+  padding: 7px 10px;
+  border-radius: 10px;
+  font-size: 10px;
+}
+
+.caravan-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 16px 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.caravan-checkbox input {
+  accent-color: #f5b963;
+  width: 15px;
+  height: 15px;
 }
 
 .caravan-link-row {
