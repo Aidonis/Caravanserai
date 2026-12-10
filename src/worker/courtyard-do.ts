@@ -9,6 +9,7 @@ import {
   DEFAULT_STATION_ID,
   MAJLIS_SEATS_PER_CLUSTER,
   PROTOCOL_VERSION,
+  TEA_COALESCE_MS,
 } from "../shared/constants";
 import { parseClientMessage } from "../shared/protocol";
 import type { AvatarState, AvatarStyle, VisitorSnapshot } from "../shared/types";
@@ -50,10 +51,15 @@ function stationIdFromRequest(request: Request): string {
  */
 export class CourtyardDO extends Server<Env> {
   private readonly visitors = new Map<string, CourtyardVisitor>();
+  private teaRippleTimer: ReturnType<typeof setTimeout> | null = null;
 
   onStart(): void {
     // Explicitly no storage: a Courtyard dissolves with its last visitor.
     this.visitors.clear();
+    if (this.teaRippleTimer !== null) {
+      clearTimeout(this.teaRippleTimer);
+      this.teaRippleTimer = null;
+    }
   }
 
   async onConnect(connection: Connection, ctx: ConnectionContext): Promise<void> {
@@ -140,7 +146,9 @@ export class CourtyardDO extends Server<Env> {
         }
         break;
       case "pass_tea":
-        this.broadcast(JSON.stringify({ type: "tea_shared", connectionId: visitor.connectionId }));
+        // Fire-and-forget hospitality: nothing is stored and no sender identity
+        // is ever attached. Pulses inside the window collapse into one ripple.
+        this.scheduleTeaRipple();
         break;
     }
   }
@@ -150,6 +158,14 @@ export class CourtyardDO extends Server<Env> {
     this.visitors.delete(connection.id);
     await this.reportOccupancy(visitor?.stationId ?? DEFAULT_STATION_ID);
     this.broadcastSnapshot();
+  }
+
+  private scheduleTeaRipple(): void {
+    if (this.teaRippleTimer !== null) return;
+    this.teaRippleTimer = setTimeout(() => {
+      this.teaRippleTimer = null;
+      this.broadcast(JSON.stringify({ type: "tea_ripple" }));
+    }, TEA_COALESCE_MS);
   }
 
   private async reportOccupancy(stationId: string): Promise<void> {
