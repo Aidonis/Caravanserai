@@ -10,11 +10,15 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
+    "lint": "biome check src tests scripts",
+    "check:glossary": "node scripts/check-glossary.mjs",
+    "check": "npm run typecheck && npm run lint && npm run check:glossary && npm test",
     "db:migrate": "wrangler d1 migrations apply caravan-db --local",
     "test": "npm run test:unit && npm run test:worker",
     "test:unit": "vitest run -c vitest.unit.config.ts",
     "test:worker": "vitest run -c vitest.worker.config.ts",
-    "test:e2e": "playwright test"
+    "test:e2e": "node scripts/run-e2e.mjs",
+    "prepare": "git config core.hooksPath .githooks || true"
   },
   "dependencies": {
     "partyserver": "^0.5.10",
@@ -22,6 +26,7 @@
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
     "@cloudflare/vitest-pool-workers": "^0.23.0",
     "@cloudflare/workers-types": "^5.20261208.1",
     "@playwright/test": "^1.65.2",

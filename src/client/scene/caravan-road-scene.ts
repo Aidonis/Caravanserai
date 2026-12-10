@@ -397,7 +397,7 @@ export function createCaravanRoadScene(
     howdah.add(tassel);
   }
   const howdahWorld = new THREE.Vector3();
-  let howdahVisible = true;
+  const howdahVisible = true;
   scene.add(howdah);
 
   const teaSatchel = new THREE.Group();
