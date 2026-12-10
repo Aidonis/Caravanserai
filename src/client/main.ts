@@ -1,21 +1,32 @@
 import "./styles.css";
 
 import { COPY } from "../shared/copy";
+import { describePrayerWindow, formatDateKey, type PrayerTimes } from "../shared/prayer-clock";
+import { resolveStationFromTimeZone, STATIONS, type Station, type StationId } from "../shared/stations";
 import type { AvatarState, AvatarStyle, CourtyardJoin, VisitorSnapshot } from "../shared/types";
 import { createCourtyardScene } from "./scene/courtyard-scene";
 import { createDiegeticGlint, isDiegeticHit, type DiegeticHitTarget, type DiegeticGlint } from "./scene/diegetic-hit";
 import { QuietBuffer, type HospitalityEvent } from "./state/quiet-buffer";
+import { loadStationPrayerDay, resolveDisplayTimeZone } from "./state/station-clock";
 import {
   ensureAnonToken,
   loadAvatarState,
   loadAvatarStyle,
   loadHideUi,
+  loadHorizonPillMode,
+  loadHorizonPillWithinMinutes,
+  loadPreferredStationId,
   saveAvatarState,
   saveAvatarStyle,
+  saveHorizonPillMode,
+  saveHorizonPillWithinMinutes,
+  savePreferredStationId,
 } from "./state/storage";
 import { connectCourtyard, type CourtyardConnection } from "./state/ws-client";
 import { createAvatarSheet, type AvatarSheet } from "./ui/avatar-sheet";
 import { createBottomDock } from "./ui/bottom-dock";
+import { createHorizonPill } from "./ui/horizon-pill";
+import { createStationSheet, type StationSheet } from "./ui/station-sheet";
 import { createTopHud, type TopHud } from "./ui/top-hud";
 
 function requireElement<T extends Element>(selector: string): T {
@@ -39,14 +50,40 @@ ensureAnonToken();
 const hospitality = new QuietBuffer(() => quietMode);
 let lastSelfTarget: DiegeticHitTarget | null = null;
 let hud: TopHud | null = null;
-let sheet: AvatarSheet | null = null;
+let avatarSheet: AvatarSheet | null = null;
+let stationSheet: StationSheet | null = null;
 let glint: DiegeticGlint | null = null;
 let connection: CourtyardConnection | null = null;
 let overflowReroutes = 0;
+
+const browserTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const autoResolution = resolveStationFromTimeZone(browserTimeZone);
+
+let preferredStationId: StationId | null = loadPreferredStationId();
+let horizonPillMode = loadHorizonPillMode();
+let horizonPillWithinMinutes = loadHorizonPillWithinMinutes();
+
+let prayerTimes: PrayerTimes | null = null;
+let prayerDateKey: string | null = null;
+let clockLoadToken = 0;
+let realtimeToken = 0;
+
+function currentStation(): Station {
+  return preferredStationId ? STATIONS[preferredStationId] : autoResolution.station;
+}
+
+function isManualStation(): boolean {
+  return preferredStationId !== null;
+}
+
+function displayTimeZone(): string {
+  return resolveDisplayTimeZone(currentStation(), isManualStation(), browserTimeZone);
+}
+
 let warmthPulses = 0;
 
 function updateGlint(): void {
-  const show = hud?.isHidden() === true && sheet?.isOpen() !== true;
+  const show = hud?.isHidden() === true && avatarSheet?.isOpen() !== true;
   glint?.update(lastSelfTarget, show);
 }
 
@@ -76,13 +113,13 @@ function releaseHospitality(): void {
 
 function setAvatarState(next: AvatarState): void {
   if (next === avatarState) {
-    sheet?.setState(next);
+    avatarSheet?.setState(next);
     return;
   }
   avatarState = next;
   saveAvatarState(next);
   document.body.dataset.avatarState = next;
-  sheet?.setState(next);
+  avatarSheet?.setState(next);
   dock?.setState(next);
   scene.updateSelfAppearance(avatarStyle, avatarState, quietMode);
   connection?.send({ type: "update_state", avatarState: next });
@@ -95,13 +132,13 @@ function setAvatarStyle(next: AvatarStyle): void {
     next.scarfId === avatarStyle.scarfId &&
     next.paletteId === avatarStyle.paletteId;
   if (unchanged) {
-    sheet?.setStyle(next);
+    avatarSheet?.setStyle(next);
     return;
   }
   avatarStyle = next;
   saveAvatarStyle(next);
   document.body.dataset.avatarStyle = JSON.stringify(next);
-  sheet?.setStyle(next);
+  avatarSheet?.setStyle(next);
   scene.updateSelfAppearance(avatarStyle, avatarState, quietMode);
   connection?.send({ type: "update_style", avatarStyle: next });
 }
@@ -109,13 +146,13 @@ function setAvatarStyle(next: AvatarStyle): void {
 function setQuietMode(next: boolean): void {
   if (next === quietMode) {
     hud?.setQuiet(next);
-    sheet?.setQuiet(next);
+    avatarSheet?.setQuiet(next);
     return;
   }
   quietMode = next;
   document.body.dataset.quietMode = String(next);
   hud?.setQuiet(next);
-  sheet?.setQuiet(next);
+  avatarSheet?.setQuiet(next);
   scene.updateSelfAppearance(avatarStyle, avatarState, quietMode);
   connection?.send({ type: "update_quiet", quietMode: next });
 
@@ -128,8 +165,18 @@ function setQuietMode(next: boolean): void {
 }
 
 function openAvatarSheet(): void {
-  sheet?.open();
+  avatarSheet?.open();
 }
+
+const scene = createCourtyardScene(canvas, {
+  avatarStyle,
+  avatarState,
+  quietMode,
+  onSelfTarget(target) {
+    lastSelfTarget = target;
+    updateGlint();
+  },
+});
 
 hud = createTopHud(hudRoot, {
   quietMode,
@@ -140,9 +187,44 @@ hud = createTopHud(hudRoot, {
     document.body.dataset.hideUi = String(hidden);
     updateGlint();
   },
+  onPlaceClick() {
+    stationSheet?.toggle();
+  },
 });
 
-sheet = createAvatarSheet(sheetRoot, {
+const horizonPill = createHorizonPill(hudRoot, {
+  mode: horizonPillMode,
+  withinMinutes: horizonPillWithinMinutes,
+  timeZone: displayTimeZone(),
+});
+hud.mountBesidePlace(horizonPill.element);
+
+stationSheet = createStationSheet(hudRoot, {
+  getState() {
+    return {
+      autoStationId: autoResolution.stationId,
+      currentStationId: currentStation().id,
+      preferredStationId,
+      horizonPillMode,
+      horizonPillWithinMinutes,
+    };
+  },
+  onSelectStation(stationId) {
+    selectStation(stationId);
+  },
+  onHorizonModeChange(mode, withinMinutes) {
+    horizonPillMode = mode;
+    horizonPillWithinMinutes = withinMinutes;
+    saveHorizonPillMode(mode);
+    saveHorizonPillWithinMinutes(withinMinutes);
+    horizonPill.setOptions({ mode, withinMinutes });
+    document.body.dataset.horizonMode = mode;
+    document.body.dataset.horizonWithin = String(withinMinutes);
+    refreshClockView();
+  },
+});
+
+avatarSheet = createAvatarSheet(sheetRoot, {
   style: avatarStyle,
   state: avatarState,
   quietMode,
@@ -168,16 +250,6 @@ const dock = createBottomDock(dockRoot, {
 
 glint = createDiegeticGlint(diegeticRoot, openAvatarSheet);
 
-const scene = createCourtyardScene(canvas, {
-  avatarStyle,
-  avatarState,
-  quietMode,
-  onSelfTarget(target) {
-    lastSelfTarget = target;
-    updateGlint();
-  },
-});
-
 document.body.dataset.avatarState = avatarState;
 document.body.dataset.avatarStyle = JSON.stringify(avatarStyle);
 document.body.dataset.quietMode = String(quietMode);
@@ -197,8 +269,67 @@ canvas.addEventListener("pointerdown", (event) => {
 
 ripple.addEventListener("animationend", () => ripple.classList.remove("is-active"));
 
-async function joinCourtyard(): Promise<CourtyardJoin> {
-  const response = await fetch("/api/courtyard/join");
+function applyStationChrome(): void {
+  const station = currentStation();
+  hud?.setPlace(COPY.placeCourtyard, station.anchorCity);
+  horizonPill.setOptions({
+    mode: horizonPillMode,
+    withinMinutes: horizonPillWithinMinutes,
+    timeZone: displayTimeZone(),
+  });
+  document.body.dataset.stationId = station.id;
+  document.body.dataset.stationAnchor = station.anchorCity;
+  document.body.dataset.stationMode = isManualStation() ? "manual" : "auto";
+  document.body.dataset.horizonMode = horizonPillMode;
+  document.body.dataset.horizonWithin = String(horizonPillWithinMinutes);
+}
+
+function refreshClockView(): void {
+  if (!prayerTimes) return;
+  const state = horizonPill.setTimes(prayerTimes, Date.now());
+  if (!state) return;
+  document.body.dataset.lunarIllumination = state.lunar.illumination.toFixed(3);
+  document.body.dataset.lunarWaxing = String(state.lunar.waxing);
+  document.body.dataset.prayerWindow = describePrayerWindow(state);
+  document.body.dataset.diurnalPhase = state.phase;
+  document.body.dataset.glowWindow = state.glow ?? "none";
+}
+
+async function loadClock(): Promise<void> {
+  const station = currentStation();
+  const token = ++clockLoadToken;
+  const loaded = await loadStationPrayerDay(station);
+  if (token !== clockLoadToken) return;
+
+  prayerTimes = loaded.times;
+  prayerDateKey = loaded.dateKey;
+  document.body.dataset.prayerSource = loaded.source;
+  refreshClockView();
+}
+
+const clockTicker = window.setInterval(() => {
+  const station = currentStation();
+  const dateKey = formatDateKey(new Date(), station.timeZone);
+  if (prayerDateKey !== null && dateKey !== prayerDateKey) {
+    void loadClock();
+    return;
+  }
+  refreshClockView();
+}, 15_000);
+
+function selectStation(stationId: StationId | null): void {
+  preferredStationId = stationId;
+  savePreferredStationId(stationId);
+  prayerTimes = null;
+  prayerDateKey = null;
+  horizonPill.setTimes(null);
+  applyStationChrome();
+  void loadClock();
+  void startRealtime();
+}
+
+async function joinCourtyard(stationId: string): Promise<CourtyardJoin> {
+  const response = await fetch(`/api/courtyard/join?stationId=${encodeURIComponent(stationId)}`);
   if (!response.ok) throw new Error(`Courtyard join failed: ${response.status}`);
   return (await response.json()) as CourtyardJoin;
 }
@@ -210,10 +341,16 @@ function applyPresence(snapshot: VisitorSnapshot[]): void {
 }
 
 async function startRealtime(): Promise<void> {
+  const token = ++realtimeToken;
+  const stationId = currentStation().id;
+
+  connection?.close();
+  connection = null;
   document.body.dataset.courtyardState = "connecting";
+
   try {
-    const join = await joinCourtyard();
-    connection?.close();
+    const join = await joinCourtyard(stationId);
+    if (token !== realtimeToken) return;
 
     connection = connectCourtyard({
       courtyardId: join.courtyardId,
@@ -269,17 +406,22 @@ async function startRealtime(): Promise<void> {
     });
   } catch {
     // The Courtyard still renders its painted twilight without the live socket.
-    document.body.dataset.courtyardState = "local";
+    if (token === realtimeToken) document.body.dataset.courtyardState = "local";
   }
 }
 
+applyStationChrome();
+void loadClock();
 void startRealtime();
 
 window.addEventListener("pagehide", () => {
+  window.clearInterval(clockTicker);
   connection?.close();
   scene.stop();
   glint?.destroy();
   dock.destroy();
-  sheet?.destroy();
+  avatarSheet?.destroy();
+  stationSheet?.destroy();
+  horizonPill.destroy();
   hud?.destroy();
 });
