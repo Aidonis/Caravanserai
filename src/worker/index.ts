@@ -1,5 +1,6 @@
 import { routePartykitRequest } from "partyserver";
 
+import { ambientBotsEnabled } from "../shared/ambient-bots";
 import { COURTYARD_WS_PARTY, DEFAULT_STATION_ID } from "../shared/constants";
 import type { CourtyardJoin } from "../shared/types";
 import { handleAuthRequest } from "./auth";
@@ -55,6 +56,8 @@ export function createWorker(deps: WorkerDependencies = {}) {
 
       if (url.pathname === "/api/courtyard/join") {
         const stationId = readStationId(url);
+        const botsParam = url.searchParams.get("bots");
+        const ambientBots = ambientBotsEnabled(env.AMBIENT_BOTS, botsParam);
         try {
           const station = env.Station.get(env.Station.idFromName(stationId));
           const response = await station.fetch("https://station/allocate", {
@@ -67,11 +70,13 @@ export function createWorker(deps: WorkerDependencies = {}) {
           }
 
           const allocation = (await response.json()) as StationAllocation;
+          const bots = ambientBots ? "1" : "0";
           const join: CourtyardJoin = {
             stationId: allocation.stationId,
             courtyardId: allocation.courtyardId,
             capacity: allocation.capacity,
-            wsPath: `/parties/${COURTYARD_WS_PARTY}/${encodeURIComponent(allocation.courtyardId)}?station=${encodeURIComponent(allocation.stationId)}`,
+            wsPath: `/parties/${COURTYARD_WS_PARTY}/${encodeURIComponent(allocation.courtyardId)}?station=${encodeURIComponent(allocation.stationId)}&bots=${bots}`,
+            ambientBots,
           };
           return jsonResponse(join);
         } catch {

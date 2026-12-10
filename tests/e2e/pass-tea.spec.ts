@@ -12,7 +12,7 @@ test.describe("Courtyard Pass Tea & Dates", () => {
     const pageErrors: string[] = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
 
-    await page.goto("/");
+    await page.goto("/?bots=0");
     const body = page.locator("body");
     await expect(body).toHaveAttribute("data-courtyard-state", "connected", { timeout: 20_000 });
     await expect(body).toHaveAttribute("data-warmth-pulses", "0");
@@ -66,11 +66,11 @@ test.describe("Courtyard Pass Tea & Dates", () => {
     pageB.on("pageerror", (error) => pageErrors.push(`B: ${error.message}`));
 
     try {
-      await pageA.goto("/");
+      await pageA.goto("/?bots=0");
       await expect(pageA.locator("body")).toHaveAttribute("data-courtyard-state", "connected", {
         timeout: 20_000,
       });
-      await pageB.goto("/");
+      await pageB.goto("/?bots=0");
       await expect(pageB.locator("body")).toHaveAttribute("data-courtyard-state", "connected", {
         timeout: 20_000,
       });

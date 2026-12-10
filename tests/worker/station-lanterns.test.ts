@@ -247,7 +247,7 @@ interface OpenCourtyard {
 async function openCourtyard(stationId: string, courtyardId?: string): Promise<OpenCourtyard> {
   const resolvedCourtyardId = courtyardId ?? `lantern-courtyard-${crypto.randomUUID()}`;
   const response = await SELF.fetch(
-    `http://example.com/parties/courtyard/${encodeURIComponent(resolvedCourtyardId)}?station=${encodeURIComponent(stationId)}`,
+    `http://example.com/parties/courtyard/${encodeURIComponent(resolvedCourtyardId)}?station=${encodeURIComponent(stationId)}&bots=0`,
     { headers: { Upgrade: "websocket" } },
   );
   expect(response.status).toBe(101);

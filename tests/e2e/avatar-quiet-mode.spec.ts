@@ -5,7 +5,7 @@ test.describe("Avatar States, modular customization & Quiet Mode", () => {
     const pageErrors: string[] = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
 
-    await page.goto("/");
+    await page.goto("/?bots=0");
     await expect(page.locator("body")).toHaveAttribute("data-courtyard-state", "connected", {
       timeout: 20_000,
     });
@@ -40,7 +40,7 @@ test.describe("Avatar States, modular customization & Quiet Mode", () => {
     const pageErrors: string[] = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
 
-    await page.goto("/");
+    await page.goto("/?bots=0");
     await expect(page.locator("body")).toHaveAttribute("data-courtyard-state", "connected", {
       timeout: 20_000,
     });
@@ -85,7 +85,7 @@ test("opens the Avatar State sheet from a diegetic tap while Hide UI is active",
     const pageErrors: string[] = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
 
-    await page.goto("/");
+    await page.goto("/?bots=0");
     await expect(page.locator("body")).toHaveAttribute("data-courtyard-state", "connected", {
       timeout: 20_000,
     });
@@ -117,7 +117,7 @@ test("opens the Avatar State sheet from a diegetic tap while Hide UI is active",
     const pageErrors: string[] = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
 
-    await page.goto("/");
+    await page.goto("/?bots=0");
     await expect(page.locator("body")).toHaveAttribute("data-courtyard-state", "connected", {
       timeout: 20_000,
     });

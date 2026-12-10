@@ -52,7 +52,7 @@ async function inviteCode(page: Page): Promise<string> {
 }
 
 async function joinFromInvite(page: Page, code: string, displayName: string): Promise<void> {
-  await page.goto(`/join/${code}`);
+  await page.goto(`/join/${code}?bots=0`);
   await expect(page.getByTestId("caravan-preview-status")).toHaveText("A spot is open");
   await page.getByTestId("caravan-preview-join").click();
 
@@ -79,7 +79,7 @@ test.describe("Caravan On the Road", () => {
     const pageErrors: string[] = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
 
-    await page.goto("/");
+    await page.goto("/?bots=0");
     await expect(page.locator("body")).toHaveAttribute("data-courtyard-state", "connected", {
       timeout: 20_000,
     });
@@ -122,7 +122,7 @@ test.describe("Caravan On the Road", () => {
     const pageErrors: string[] = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
 
-    await page.goto("/");
+    await page.goto("/?bots=0");
     await expect(page.locator("body")).toHaveAttribute("data-courtyard-state", "connected", {
       timeout: 20_000,
     });
@@ -154,7 +154,7 @@ test.describe("Caravan On the Road", () => {
       expect(await body.innerText()).not.toMatch(/offline|last seen/i);
 
       // The same warm identity steps forward when the companion connects again.
-      await guestPage.goto("/");
+      await guestPage.goto("/?bots=0");
       await expect(guestPage.locator("body")).toHaveAttribute("data-caravan-state", "connected", {
         timeout: 20_000,
       });
@@ -176,7 +176,7 @@ test.describe("Caravan On the Road", () => {
     const pageErrors: string[] = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
 
-    await page.goto("/");
+    await page.goto("/?bots=0");
     await expect(page.locator("body")).toHaveAttribute("data-courtyard-state", "connected", {
       timeout: 20_000,
     });

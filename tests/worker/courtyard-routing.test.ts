@@ -29,7 +29,9 @@ async function allocate(stationId: string): Promise<CourtyardJoin> {
 }
 
 async function openCourtyard(join: CourtyardJoin): Promise<OpenCourtyard> {
-  const response = await SELF.fetch(`http://example.com${join.wsPath}`, {
+  const url = new URL(`http://example.com${join.wsPath}`);
+  url.searchParams.set("bots", "0");
+  const response = await SELF.fetch(url.toString(), {
     headers: { Upgrade: "websocket" },
   });
   expect(response.status).toBe(101);

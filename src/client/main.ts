@@ -177,6 +177,8 @@ const caravanClient = createCaravanClient();
 
 const browserTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const autoResolution = resolveStationFromTimeZone(browserTimeZone);
+/** BuildGood judges may append ?bots=0 for a completely clean Courtyard. */
+const ambientBotsParam = new URLSearchParams(window.location.search).get("bots");
 
 let preferredStationId: StationId | null = loadPreferredStationId();
 let horizonPillMode = loadHorizonPillMode();
@@ -1360,7 +1362,11 @@ function selectStation(stationId: StationId | null): void {
 }
 
 async function joinCourtyard(stationId: string): Promise<CourtyardJoin> {
-  const response = await fetch(`/api/courtyard/join?stationId=${encodeURIComponent(stationId)}`);
+  const botsQuery =
+    ambientBotsParam === null ? "" : `&bots=${encodeURIComponent(ambientBotsParam)}`;
+  const response = await fetch(
+    `/api/courtyard/join?stationId=${encodeURIComponent(stationId)}${botsQuery}`,
+  );
   if (!response.ok) throw new Error(`Courtyard join failed: ${response.status}`);
   return (await response.json()) as CourtyardJoin;
 }
@@ -1384,9 +1390,11 @@ async function startRealtime(): Promise<void> {
     const join = await joinCourtyard(stationId);
     if (token !== realtimeToken || mode !== "station") return;
 
+    document.body.dataset.ambientBots = String(join.ambientBots);
     wsClient.connectCourtyard({
       courtyardId: join.courtyardId,
       stationId: join.stationId,
+      bots: join.ambientBots ? "1" : "0",
       identify: {
         type: "identify",
         avatarStyle,

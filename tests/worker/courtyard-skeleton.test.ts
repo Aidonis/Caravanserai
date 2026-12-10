@@ -16,7 +16,7 @@ interface OpenCourtyard {
 async function openCourtyard(room?: string): Promise<OpenCourtyard> {
   const courtyardRoom = room ?? `walking-skeleton-${crypto.randomUUID()}`;
 
-  const response = await SELF.fetch(`http://example.com/parties/courtyard/${courtyardRoom}`, {
+  const response = await SELF.fetch(`http://example.com/parties/courtyard/${courtyardRoom}?bots=0`, {
     headers: { Upgrade: "websocket" },
   });
   expect(response.status).toBe(101);
@@ -69,7 +69,7 @@ describe("Worker HTTP surface", () => {
     expect(body.courtyardId).toBeTypeOf("string");
     expect(body.capacity).toBe(30);
     expect(body.wsPath).toBe(
-      `/parties/courtyard/${encodeURIComponent(String(body.courtyardId))}?station=global`,
+      `/parties/courtyard/${encodeURIComponent(String(body.courtyardId))}?station=global&bots=1`,
     );
   });
 });

@@ -52,7 +52,7 @@ async function inviteCode(page: Page): Promise<string> {
 }
 
 async function joinFromInvite(page: Page, code: string, displayName: string): Promise<void> {
-  await page.goto(`${BASE_URL}/join/${code}`);
+  await page.goto(`${BASE_URL}/join/${code}?bots=0`);
   const preview = page.getByTestId("caravan-sheet");
   await expect(preview).toBeVisible();
   await expect(page.getByTestId("caravan-preview-status")).toHaveText("A spot is open");
@@ -94,7 +94,7 @@ test.describe("Caravan Keeper governance, succession & gentle departure", () => 
     const pageErrors: string[] = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
 
-    await page.goto("/");
+    await page.goto("/?bots=0");
     await expect(page.locator("body")).toHaveAttribute("data-courtyard-state", "connected", {
       timeout: 20_000,
     });

@@ -9,7 +9,7 @@ test.describe("Courtyard walking skeleton", () => {
     });
     page.on("pageerror", (error) => pageErrors.push(error.message));
 
-    await page.goto("/");
+    await page.goto("/?bots=0");
 
     const canvas = page.getByTestId("scene-canvas");
     await expect(canvas).toBeVisible();
@@ -63,7 +63,7 @@ test.describe("Courtyard walking skeleton", () => {
     const pageErrors: string[] = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
 
-    await page.goto("/");
+    await page.goto("/?bots=0");
     await expect(page.getByTestId("place-pill")).toBeVisible();
 
     await page.getByTestId("hide-ui").click();

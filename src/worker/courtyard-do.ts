@@ -7,9 +7,17 @@ import {
   nextAmeenWakeAt,
   resonanceTierForCount,
 } from "../shared/ameen";
+import {
+  ambientBotCountForSeed,
+  ambientBotsEnabled,
+  ambientPulseDelayForSeed,
+  hashAmbientSeed,
+  yieldedBotCount,
+} from "../shared/ambient-bots";
 import { generateAvatarStyle } from "../shared/avatar";
 import {
   AMEEN_COALESCE_MS,
+  AVATAR_STATE_IDS,
   COURTYARD_CAPACITY,
   COURTYARD_FULL_CLOSE_CODE,
   COURTYARD_FULL_CLOSE_REASON,
@@ -51,6 +59,8 @@ interface CourtyardVisitor {
   quietMode: boolean;
   majlisIndex: number;
   seatIndex: number;
+  /** Ambient background silhouettes yield their seats to every real visitor. */
+  isBot: boolean;
 }
 
 function seatForIndex(seatIndex: number): { majlisIndex: number; seatIndex: number } | null {
@@ -67,6 +77,14 @@ function stationIdFromRequest(request: Request): string {
     return station && station.length > 0 ? station : DEFAULT_STATION_ID;
   } catch {
     return DEFAULT_STATION_ID;
+  }
+}
+
+function botsParamFromRequest(request: Request): string | null {
+  try {
+    return new URL(request.url).searchParams.get("bots");
+  } catch {
+    return null;
   }
 }
 
@@ -88,6 +106,13 @@ export class CourtyardDO extends Server<Env> {
   private ameen = createAmeenPacingState();
   private ameenSaid = new Set<string>();
   private ameenCoalesceTimer: ReturnType<typeof setTimeout> | null = null;
+  private ambientSeed = 0;
+  private ambientBotsAllowed = false;
+  private ambientBotsSuppressed = false;
+  private ambientBotTarget: number | null = null;
+  private ambientNextPulseAt: number | null = null;
+  private ambientPulseCount = 0;
+  private botSerial = 0;
 
   onStart(): void {
     // Explicitly no storage: a Courtyard dissolves with its last visitor.
@@ -96,6 +121,13 @@ export class CourtyardDO extends Server<Env> {
     this.lanternBoard = [];
     this.ameen = createAmeenPacingState();
     this.ameenSaid.clear();
+    this.ambientSeed = hashAmbientSeed(this.name);
+    this.ambientBotsAllowed = false;
+    this.ambientBotsSuppressed = false;
+    this.ambientBotTarget = null;
+    this.ambientNextPulseAt = null;
+    this.ambientPulseCount = 0;
+    this.botSerial = 0;
     if (this.teaRippleTimer !== null) {
       clearTimeout(this.teaRippleTimer);
       this.teaRippleTimer = null;
@@ -115,7 +147,20 @@ export class CourtyardDO extends Server<Env> {
   }
 
   async onAlarm(): Promise<void> {
+    const now = this.clock.now();
     this.advanceAmeenTimeline();
+    if (
+      this.ambientNextPulseAt !== null &&
+      now >= this.ambientNextPulseAt &&
+      this.botCount() > 0 &&
+      this.realVisitorCount() > 0
+    ) {
+      this.emitAmbientPulse();
+      this.ambientPulseCount += 1;
+      this.ambientNextPulseAt =
+        now + ambientPulseDelayForSeed(this.ambientSeed + this.ambientPulseCount);
+    }
+    this.scheduleNextAlarm();
   }
 
   /**
@@ -159,19 +204,37 @@ export class CourtyardDO extends Server<Env> {
 
   async onConnect(connection: Connection, ctx: ConnectionContext): Promise<void> {
     const stationId = stationIdFromRequest(ctx.request);
+    const botsParam = botsParamFromRequest(ctx.request);
+
+    if (botsParam === "0") {
+      // A session that asks for a clean Courtyard clears any ambient silhouettes
+      // and keeps this Courtyard bot-free until it empties.
+      this.ambientBotsSuppressed = true;
+      this.ambientBotTarget = null;
+      this.ambientNextPulseAt = null;
+      this.clearBots();
+    }
+    this.ambientBotsAllowed =
+      !this.ambientBotsSuppressed && ambientBotsEnabled(this.env.AMBIENT_BOTS, botsParam);
+
+    const realCountBefore = this.realVisitorCount();
+    if (realCountBefore >= COURTYARD_CAPACITY) {
+      this.overflow(connection, stationId);
+      return;
+    }
+
+    const nextRealCount = realCountBefore + 1;
+    if (this.ambientBotsAllowed) {
+      // Free enough seats for the newcomer before looking for one. Bots always
+      // yield; a real visitor is never pushed into overflow by a silhouette.
+      this.yieldBots(nextRealCount);
+    } else {
+      this.clearBots();
+    }
 
     const seat = this.nextFreeSeat();
-    if (!seat || this.visitors.size >= COURTYARD_CAPACITY) {
-      // Structured overflow signal first, then the close code the client
-      // watches for so it can re-route through StationDO.
-      connection.send(
-        JSON.stringify({
-          type: "overflow" as const,
-          stationId,
-          courtyardId: this.name,
-        }),
-      );
-      connection.close(COURTYARD_FULL_CLOSE_CODE, COURTYARD_FULL_CLOSE_REASON);
+    if (!seat) {
+      this.overflow(connection, stationId);
       return;
     }
 
@@ -183,17 +246,26 @@ export class CourtyardDO extends Server<Env> {
       quietMode: false,
       majlisIndex: seat.majlisIndex,
       seatIndex: seat.seatIndex,
+      isBot: false,
     };
     this.visitors.set(connection.id, visitor);
 
+    if (this.ambientBotsAllowed) this.syncBotsForRealCount(nextRealCount);
+    this.scheduleAmbientPulse();
+
     // Publish occupancy before welcoming so the Station directory is current
-    // by the time the next visitor asks where to sit.
+    // by the time the next visitor asks where to sit. Bots never count toward
+    // occupancy: only real visitors occupy Station capacity.
     await this.reportOccupancy(stationId);
 
     // Hydrate the sixteen Station-level wall hooks and the rolling day board
     // before the first frame so a late visitor never sees an empty wall while
-    // the Station already glows.
-    const stationLanterns = await this.fetchStationLanterns(stationId);
+    // the Station already glows. The first real arrival on an enabled build
+    // also seeds a few warm lanterns for the BuildGood demo.
+    const stationLanterns =
+      realCountBefore === 0 && this.ambientBotsAllowed
+        ? await this.seedStationLanterns(stationId)
+        : await this.fetchStationLanterns(stationId);
     this.applyWallHooks(stationLanterns.hooks);
     this.lanternBoard = stationLanterns.board;
 
@@ -280,6 +352,22 @@ export class CourtyardDO extends Server<Env> {
   async onClose(connection: Connection): Promise<void> {
     const visitor = this.visitors.get(connection.id);
     this.visitors.delete(connection.id);
+
+    if (this.realVisitorCount() === 0) {
+      // The last real visitor left: the ambient silhouettes fade out, pending
+      // music stops and the empty Courtyard dissolves from StationDO.
+      this.ambientBotsSuppressed = false;
+      this.ambientBotTarget = null;
+      this.ambientNextPulseAt = null;
+      this.clearBots();
+      this.ameen = createAmeenPacingState();
+      this.ameenSaid.clear();
+      void this.ctx.storage.deleteAlarm();
+    } else if (this.ambientBotsAllowed) {
+      this.syncBotsForRealCount(this.realVisitorCount());
+      this.scheduleAmbientPulse();
+    }
+
     await this.reportOccupancy(visitor?.stationId ?? DEFAULT_STATION_ID);
     this.broadcastSnapshot();
   }
@@ -311,6 +399,206 @@ export class CourtyardDO extends Server<Env> {
     } catch {
       return { hooks: emptyLanternHooks(), board: [] };
     }
+  }
+
+  /**
+   * On the first real arrival of an AMBIENT_BOTS Courtyard, ask the Station to
+   * seed four to six warm lanterns across the hooks and the rolling board. The
+   * seed is deterministic per Station/Courtyard so the wall stays calm and the
+   * same on a warm restart.
+   */
+  private async seedStationLanterns(
+    stationId: string,
+  ): Promise<{ hooks: (LanternOnWall | null)[]; board: StationLantern[] }> {
+    try {
+      const stub = this.env.Station.get(this.env.Station.idFromName(stationId));
+      const response = await stub.fetch("https://station/seed-lanterns", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ courtyardId: this.name, seed: this.ambientSeed }),
+      });
+      if (!response.ok) return this.fetchStationLanterns(stationId);
+      const body = (await response.json()) as { hooks?: unknown; board?: unknown };
+      return {
+        hooks: isLanternHooks(body.hooks) ? body.hooks : emptyLanternHooks(),
+        board: isStationLanternList(body.board) ? body.board : [],
+      };
+    } catch {
+      return this.fetchStationLanterns(stationId);
+    }
+  }
+
+  private realVisitorCount(): number {
+    let count = 0;
+    for (const visitor of this.visitors.values()) {
+      if (!visitor.isBot) count += 1;
+    }
+    return count;
+  }
+
+  private botCount(): number {
+    let count = 0;
+    for (const visitor of this.visitors.values()) {
+      if (visitor.isBot) count += 1;
+    }
+    return count;
+  }
+
+  /** Reduce the ambient population, never below zero, to fit real visitors. */
+  private yieldBots(realCount: number): void {
+    const ceiling = yieldedBotCount(
+      this.ambientBotTarget ?? COURTYARD_CAPACITY,
+      realCount,
+    );
+    if (this.ambientBotTarget !== null) {
+      this.ambientBotTarget = Math.min(this.ambientBotTarget, ceiling);
+    }
+    while (this.botCount() > ceiling) this.removeOneBot();
+  }
+
+  /**
+   * Keep the Courtyard populated while it is sparse, then yield one seat per
+   * real visitor until thirty real visitors sit with zero silhouettes.
+   */
+  private syncBotsForRealCount(realCount: number): void {
+    if (!this.ambientBotsAllowed || realCount <= 0) {
+      this.clearBots();
+      return;
+    }
+    if (this.ambientBotTarget === null) {
+      this.ambientBotTarget = ambientBotCountForSeed(this.ambientSeed);
+    }
+    this.ambientBotTarget = Math.min(
+      this.ambientBotTarget,
+      yieldedBotCount(this.ambientBotTarget, realCount),
+    );
+    while (this.botCount() > this.ambientBotTarget) this.removeOneBot();
+    if (this.botCount() === 0 && this.ambientBotTarget > 0) {
+      this.populateBots(this.ambientBotTarget);
+    }
+  }
+
+  private populateBots(count: number): void {
+    const available = this.freeSeats();
+    if (available.length === 0) return;
+
+    // One silhouette in each Majlis first, so the Courtyard reads as a warm
+    // gathering rather than a single crowded cluster.
+    const chosen: { majlisIndex: number; seatIndex: number }[] = [];
+    const byCluster = new Map<number, { majlisIndex: number; seatIndex: number }[]>();
+    for (const seat of available) {
+      const list = byCluster.get(seat.majlisIndex) ?? [];
+      list.push(seat);
+      byCluster.set(seat.majlisIndex, list);
+    }
+    for (const cluster of [...byCluster.keys()].sort((left, right) => left - right)) {
+      const seats = byCluster.get(cluster)!;
+      const picked = seats[(this.botSerial + cluster) % seats.length]!;
+      chosen.push(picked);
+      if (chosen.length >= count) break;
+    }
+
+    const remaining = available.filter(
+      (seat) =>
+        !chosen.some(
+          (picked) => picked.majlisIndex === seat.majlisIndex && picked.seatIndex === seat.seatIndex,
+        ),
+    );
+    for (const seat of remaining) {
+      if (chosen.length >= count) break;
+      chosen.push(seat);
+    }
+
+    for (const seat of chosen) {
+      const serial = this.botSerial++;
+      const connectionId = `bot-${crypto.randomUUID()}`;
+      this.visitors.set(connectionId, {
+        connectionId,
+        stationId: DEFAULT_STATION_ID,
+        avatarStyle: generateAvatarStyle(),
+        avatarState: AVATAR_STATE_IDS[serial % AVATAR_STATE_IDS.length]!,
+        quietMode: false,
+        majlisIndex: seat.majlisIndex,
+        seatIndex: seat.seatIndex,
+        isBot: true,
+      });
+    }
+  }
+
+  private removeOneBot(): void {
+    let highest: CourtyardVisitor | null = null;
+    for (const visitor of this.visitors.values()) {
+      if (!visitor.isBot) continue;
+      if (
+        highest === null ||
+        visitor.majlisIndex * MAJLIS_SEATS_PER_CLUSTER + visitor.seatIndex >
+          highest.majlisIndex * MAJLIS_SEATS_PER_CLUSTER + highest.seatIndex
+      ) {
+        highest = visitor;
+      }
+    }
+    if (highest) this.visitors.delete(highest.connectionId);
+  }
+
+  private clearBots(): void {
+    for (const [connectionId, visitor] of [...this.visitors]) {
+      if (visitor.isBot) this.visitors.delete(connectionId);
+    }
+  }
+
+  private freeSeats(): { majlisIndex: number; seatIndex: number }[] {
+    const taken = new Set<string>();
+    for (const visitor of this.visitors.values()) {
+      taken.add(`${visitor.majlisIndex}:${visitor.seatIndex}`);
+    }
+    const seats: { majlisIndex: number; seatIndex: number }[] = [];
+    for (let index = 0; index < COURTYARD_CAPACITY; index++) {
+      const seat = seatForIndex(index);
+      if (seat && !taken.has(`${seat.majlisIndex}:${seat.seatIndex}`)) seats.push(seat);
+    }
+    return seats;
+  }
+
+  private overflow(connection: Connection, stationId: string): void {
+    // Structured overflow signal first, then the close code the client watches
+    // for so it can re-route through StationDO.
+    connection.send(
+      JSON.stringify({
+        type: "overflow" as const,
+        stationId,
+        courtyardId: this.name,
+      }),
+    );
+    connection.close(COURTYARD_FULL_CLOSE_CODE, COURTYARD_FULL_CLOSE_REASON);
+  }
+
+  private scheduleAmbientPulse(): void {
+    if (!this.ambientBotsAllowed || this.botCount() === 0 || this.realVisitorCount() === 0) {
+      this.ambientNextPulseAt = null;
+      this.scheduleNextAlarm();
+      return;
+    }
+    if (this.ambientNextPulseAt === null) {
+      this.ambientNextPulseAt =
+        this.clock.now() +
+        ambientPulseDelayForSeed(this.ambientSeed + this.ambientPulseCount);
+    }
+    this.scheduleNextAlarm();
+  }
+
+  private emitAmbientPulse(): void {
+    // Alternate calm hospitality and a collective pause; both carry zero
+    // identity and never reveal that a background silhouette triggered them.
+    if (this.ambientPulseCount % 2 === 0) {
+      this.broadcast(JSON.stringify({ type: "tea_ripple" }));
+      return;
+    }
+
+    const lit = this.wallHooks.filter((lantern): lantern is LanternOnWall => lantern !== null);
+    const lantern = lit.length > 0 ? lit[this.ambientPulseCount % lit.length]! : null;
+    const lanternId = lantern?.id ?? `bot-lantern-${crypto.randomUUID()}`;
+    const intentionId: IntentionId = lantern?.intentionId ?? "peace";
+    this.noteLanternForAmeen(lanternId, intentionId);
   }
 
   /**
@@ -416,7 +704,7 @@ export class CourtyardDO extends Server<Env> {
         this.broadcast(JSON.stringify({ type: "ameen_window", window: null }));
       }
     }
-    this.scheduleAmeenWake();
+    this.scheduleNextAlarm();
   }
 
   /**
@@ -450,13 +738,26 @@ export class CourtyardDO extends Server<Env> {
     }, AMEEN_COALESCE_MS);
   }
 
-  private scheduleAmeenWake(): void {
-    const at = nextAmeenWakeAt(this.ameen);
-    if (at === null) {
+  /**
+   * One Courtyard alarm serves both the Ameen pacing queue and the calm ambient
+   * pulse, so a hibernated Courtyard still wakes gently for either.
+   */
+  private scheduleNextAlarm(): void {
+    const candidates: number[] = [];
+    const ameenAt = nextAmeenWakeAt(this.ameen);
+    if (ameenAt !== null) candidates.push(ameenAt);
+    if (
+      this.ambientNextPulseAt !== null &&
+      this.botCount() > 0 &&
+      this.realVisitorCount() > 0
+    ) {
+      candidates.push(this.ambientNextPulseAt);
+    }
+    if (candidates.length === 0) {
       void this.ctx.storage.deleteAlarm();
       return;
     }
-    void this.ctx.storage.setAlarm(at);
+    void this.ctx.storage.setAlarm(Math.min(...candidates));
   }
 
   private async reportOccupancy(stationId: string): Promise<void> {
@@ -467,7 +768,7 @@ export class CourtyardDO extends Server<Env> {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           courtyardId: this.name,
-          occupancy: this.visitors.size,
+          occupancy: this.realVisitorCount(),
           capacity: COURTYARD_CAPACITY,
         }),
       });

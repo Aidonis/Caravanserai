@@ -31,7 +31,7 @@ async function openCourtyard(page: Page, stationId: string): Promise<void> {
       // A fresh origin may not expose storage before the first navigation.
     }
   }, stationId);
-  await page.goto("/");
+  await page.goto("/?bots=0");
   await expect(page.locator("body")).toHaveAttribute("data-courtyard-state", "connected", {
     timeout: 25_000,
   });

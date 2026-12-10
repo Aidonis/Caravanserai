@@ -17,7 +17,7 @@ async function openCourtyard(page: Page, stationId: string): Promise<void> {
       // A fresh origin may not expose storage before the first navigation.
     }
   }, stationId);
-  await page.goto("/");
+  await page.goto("/?bots=0");
   await expect(page.locator("body")).toHaveAttribute("data-courtyard-state", "connected", {
     timeout: 25_000,
   });
@@ -226,10 +226,16 @@ test.describe("Station Lantern Board, Lantern Stand and older-lantern inspect", 
     await page.waitForTimeout(700);
     await expect(page.getByTestId("ameen-window")).toBeHidden();
 
-    // Once per lantern: reopening the card keeps the quiet confirmation.
+    // Once per lantern: reopening the card keeps the quiet confirmation. The
+    // lit lantern keeps its gentle pendulum swing, so re-read its current point
+    // instead of tapping coordinates captured a moment ago.
     await page.getByTestId("lantern-inspect-close").click();
     await expect(card).toBeHidden();
-    await page.mouse.click(point!.x, point!.y);
+    const reopenPoint = (await readHookPoints(page)).find(
+      (candidate) => candidate.hookIndex === hook,
+    );
+    expect(reopenPoint).toBeTruthy();
+    await page.mouse.click(reopenPoint!.x, reopenPoint!.y);
     await expect(card).toBeVisible();
     await expect(page.getByTestId("lantern-inspect-say-ameen")).toBeDisabled();
   });

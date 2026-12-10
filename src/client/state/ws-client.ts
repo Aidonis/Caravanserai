@@ -21,6 +21,8 @@ export type WsConnectionState = "connecting" | "open" | "closed";
 export interface ConnectCourtyardOptions {
   courtyardId: string;
   stationId: string;
+  /** Resolved AMBIENT_BOTS for this session: "0" opts out entirely. */
+  bots?: "0" | "1";
   identify: IdentifyMessage;
   onMessage(message: ServerMessage): void;
   onState(state: WsConnectionState): void;
@@ -87,7 +89,10 @@ export function createWsClient(): WsClient {
         host: window.location.host,
         party: COURTYARD_WS_PARTY,
         room: options.courtyardId,
-        query: { station: options.stationId },
+        query: {
+          station: options.stationId,
+          ...(options.bots === undefined ? {} : { bots: options.bots }),
+        },
         shouldReconnectOnClose: (event) => event.code !== COURTYARD_FULL_CLOSE_CODE,
       });
       socket = next;

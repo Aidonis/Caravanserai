@@ -19,12 +19,12 @@ test.describe("multi-visitor Courtyard presence", () => {
     pageB.on("pageerror", (error) => pageErrors.push(`B: ${error.message}`));
 
     try {
-      await pageA.goto("/");
+      await pageA.goto("/?bots=0");
       await expect(pageA.locator("body")).toHaveAttribute("data-courtyard-state", "connected", {
         timeout: 20_000,
       });
 
-      await pageB.goto("/");
+      await pageB.goto("/?bots=0");
       await expect(pageB.locator("body")).toHaveAttribute("data-courtyard-state", "connected", {
         timeout: 20_000,
       });

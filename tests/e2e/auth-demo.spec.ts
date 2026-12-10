@@ -35,7 +35,7 @@ test.describe("Demo-mode passwordless auth", () => {
     const pageErrors: string[] = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
 
-    await page.goto("/");
+    await page.goto("/?bots=0");
     await expect(page.locator("body")).toHaveAttribute("data-courtyard-state", "connected", {
       timeout: 20_000,
     });
@@ -60,7 +60,7 @@ test.describe("Demo-mode passwordless auth", () => {
     const pageErrors: string[] = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
 
-    await page.goto("/");
+    await page.goto("/?bots=0");
     await expect(page.locator("body")).toHaveAttribute("data-courtyard-state", "connected", {
       timeout: 20_000,
     });
@@ -115,7 +115,7 @@ test.describe("Demo-mode passwordless auth", () => {
     const pageErrors: string[] = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
 
-    await page.goto("/");
+    await page.goto("/?bots=0");
     await expect(page.locator("body")).toHaveAttribute("data-courtyard-state", "connected", {
       timeout: 20_000,
     });

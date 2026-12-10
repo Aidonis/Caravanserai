@@ -79,7 +79,7 @@ test.describe("Regional Stations & prayer clock", () => {
     const { consoleErrors, pageErrors } = watchErrors(page);
     await stubAladhan(page);
     await page.clock.install({ time: FIXED_NOW });
-    await page.goto("/");
+    await page.goto("/?bots=0");
 
     const body = page.locator("body");
     await expect(body).toHaveAttribute("data-courtyard-state", "connected", { timeout: 20_000 });
@@ -129,7 +129,7 @@ test.describe("Regional Stations & prayer clock", () => {
     const { consoleErrors, pageErrors } = watchErrors(page);
     await stubAladhan(page, false);
     await page.clock.install({ time: FIXED_NOW });
-    await page.goto("/");
+    await page.goto("/?bots=0");
 
     const body = page.locator("body");
     await expect(body).toHaveAttribute("data-courtyard-state", "connected", { timeout: 20_000 });
