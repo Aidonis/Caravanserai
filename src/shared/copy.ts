@@ -3,6 +3,8 @@
  * elapsed time, and no numeric counters anywhere rendered.
  */
 export const COPY = {
+  /** Stored fallback when a Display Name has not been chosen yet. */
+  travellerFallback: "Traveller",
   placeCourtyard: "Courtyard",
   placeStation: "Station",
   stationMode: "Station",

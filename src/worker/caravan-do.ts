@@ -27,6 +27,7 @@ import {
   idleWelcomeKettleState,
   parseStoredKettleSenders,
   pruneKettleSenders,
+  scrubStoredKettleSenders,
   type WelcomeKettleSender,
 } from "../shared/kettle";
 import { isAvatarState, parseClientMessage } from "../shared/protocol";
@@ -401,7 +402,6 @@ export class CaravanDO extends Server<Env> {
       case "pass_tea":
         // Hospitality reaches online companions as one coalesced live ripple,
         // while every other currently away member's kettle warms privately.
-        this.sql`UPDATE members SET last_seen_at = ${this.clock.now()} WHERE user_id = ${presence.userId}`;
         this.warmAwayKettles(presence.userId, this.clock.now());
         this.scheduleTeaRipple();
         return;
@@ -519,7 +519,11 @@ export class CaravanDO extends Server<Env> {
     const row = this.sql<{ senders_json: string; updated_at: number }>`
       SELECT senders_json, updated_at FROM welcome_kettle
        WHERE recipient_user_id = ${recipientUserId}`[0];
-    if (!row) return [];
+    return row ? this.readKettleRow(row) : [];
+  }
+
+  /** One decode path for persisted senders, including legacy bare names. */
+  private readKettleRow(row: { senders_json: string; updated_at: number }): WelcomeKettleSender[] {
     try {
       return parseStoredKettleSenders(JSON.parse(row.senders_json), row.updated_at);
     } catch {
@@ -557,12 +561,7 @@ export class CaravanDO extends Server<Env> {
 
     const changed: string[] = [];
     for (const row of rows) {
-      let senders: WelcomeKettleSender[];
-      try {
-        senders = parseStoredKettleSenders(JSON.parse(row.senders_json), row.updated_at);
-      } catch {
-        senders = [];
-      }
+      const senders = this.readKettleRow(row);
       const fresh = pruneKettleSenders(senders, now);
       if (fresh.length === senders.length && fresh.length > 0) continue;
       changed.push(row.recipient_user_id);
@@ -600,9 +599,7 @@ export class CaravanDO extends Server<Env> {
    * the kettle calm again; only the pouring member hears the confirmation.
    */
   private pourKettle(connection: Connection, userId: string): void {
-    const now = this.clock.now();
     this.sql`DELETE FROM welcome_kettle WHERE recipient_user_id = ${userId}`;
-    this.sql`UPDATE members SET last_seen_at = ${now} WHERE user_id = ${userId}`;
     connection.send(
       JSON.stringify({ type: "kettle_poured", kettle: idleWelcomeKettleState() }),
     );
@@ -777,13 +774,7 @@ export class CaravanDO extends Server<Env> {
       SELECT senders_json, updated_at FROM welcome_kettle`;
     let earliest: number | null = null;
     for (const row of rows) {
-      let senders: WelcomeKettleSender[];
-      try {
-        senders = parseStoredKettleSenders(JSON.parse(row.senders_json), row.updated_at);
-      } catch {
-        continue;
-      }
-      for (const sender of senders) {
+      for (const sender of this.readKettleRow(row)) {
         const expiresAt = sender.warmedAt + WELCOME_KETTLE_TTL_MS;
         if (earliest === null || expiresAt < earliest) earliest = expiresAt;
       }
@@ -897,7 +888,9 @@ export class CaravanDO extends Server<Env> {
 
     const pending = this.readHandoff(caravan);
     const leaving = this.findMember(userId);
-    if (leaving) this.scrubKettleSender(userId, leaving.display_name);
+    const scrubbedKettles = leaving
+      ? this.scrubKettleSender(userId, leaving.display_name)
+      : [];
     this.sql`DELETE FROM caravan_lanterns WHERE user_id = ${userId}`;
     this.sql`DELETE FROM welcome_kettle WHERE recipient_user_id = ${userId}`;
     this.sql`DELETE FROM members WHERE user_id = ${userId}`;
@@ -925,6 +918,7 @@ export class CaravanDO extends Server<Env> {
     }
 
     const fresh = this.readCaravan();
+    if (scrubbedKettles.length > 0) this.broadcastKettleUpdates(scrubbedKettles);
     if (fresh) this.broadcastSnapshot(fresh);
 
     return jsonResponse({ ok: true, dissolved: false });
@@ -1061,7 +1055,7 @@ export class CaravanDO extends Server<Env> {
     if (!target) return jsonResponse({ ok: false, error: "member_not_found" }, 404);
 
     const pending = this.readHandoff(caravan);
-    this.scrubKettleSender(targetUserId, target.display_name);
+    const scrubbedKettles = this.scrubKettleSender(targetUserId, target.display_name);
     this.sql`DELETE FROM caravan_lanterns WHERE user_id = ${targetUserId}`;
     this.sql`DELETE FROM welcome_kettle WHERE recipient_user_id = ${targetUserId}`;
     this.sql`DELETE FROM members WHERE user_id = ${targetUserId}`;
@@ -1090,6 +1084,7 @@ export class CaravanDO extends Server<Env> {
     // The removed member's lantern leaves with them, with no ghost left on the
     // rack or beside their old companion.
     this.broadcastLanterns(null);
+    if (scrubbedKettles.length > 0) this.broadcastKettleUpdates(scrubbedKettles);
     this.broadcastSnapshot(fresh);
     return jsonResponse({
       ok: true,
@@ -1188,9 +1183,10 @@ export class CaravanDO extends Server<Env> {
    * A departing member's Display Name must not linger in anyone's Welcome
    * Kettle hosts list. Rows left with no hosts are dropped with the name.
    */
-  private scrubKettleSender(userId: string, displayName: string): void {
+  private scrubKettleSender(userId: string, displayName: string): string[] {
     const rows = this.sql<{ recipient_user_id: string; senders_json: string }>`
       SELECT recipient_user_id, senders_json FROM welcome_kettle`;
+    const changed: string[] = [];
     for (const row of rows) {
       let senders: unknown;
       try {
@@ -1199,15 +1195,9 @@ export class CaravanDO extends Server<Env> {
         continue;
       }
       if (!Array.isArray(senders)) continue;
-      // Legacy rows stored bare Display Names; new rows store the stable userId.
-      const kept = senders.filter((sender) => {
-        if (typeof sender === "string") return sender !== displayName;
-        if (!isRecord(sender)) return false;
-        return typeof sender.userId === "string" && sender.userId.length > 0
-          ? sender.userId !== userId
-          : sender.displayName !== displayName;
-      });
+      const kept = scrubStoredKettleSenders(senders, userId, displayName);
       if (kept.length === senders.length) continue;
+      changed.push(row.recipient_user_id);
       if (kept.length === 0) {
         this.sql`DELETE FROM welcome_kettle WHERE recipient_user_id = ${row.recipient_user_id}`;
       } else {
@@ -1216,6 +1206,7 @@ export class CaravanDO extends Server<Env> {
         this.sql`UPDATE welcome_kettle SET senders_json = ${JSON.stringify(kept)} WHERE recipient_user_id = ${row.recipient_user_id}`;
       }
     }
+    return changed;
   }
 
   private readHandoff(caravan: CaravanRow): PendingKeeperHandoff | null {

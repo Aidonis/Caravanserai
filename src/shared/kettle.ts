@@ -41,19 +41,20 @@ export function deriveKettleTier(senderCount: number): KettleWarmthTier {
   return "brimming";
 }
 
+const KETTLE_TIER_META: Record<KettleWarmthTier, { level: number; copy: string }> = {
+  idle: { level: 0, copy: COPY.kettleIdle },
+  gently_warm: { level: 1, copy: COPY.kettleWarm },
+  steaming: { level: 2, copy: COPY.kettleSteaming },
+  brimming: { level: 3, copy: COPY.kettleBrimming },
+};
+
 /** A small presentation scale for hearth steam and ember glow. */
 export function kettleTierLevel(tier: KettleWarmthTier): number {
-  if (tier === "gently_warm") return 1;
-  if (tier === "steaming") return 2;
-  if (tier === "brimming") return 3;
-  return 0;
+  return KETTLE_TIER_META[tier].level;
 }
 
 export function kettleTierCopy(tier: KettleWarmthTier): string {
-  if (tier === "gently_warm") return COPY.kettleWarm;
-  if (tier === "steaming") return COPY.kettleSteaming;
-  if (tier === "brimming") return COPY.kettleBrimming;
-  return COPY.kettleIdle;
+  return KETTLE_TIER_META[tier].copy;
 }
 
 export function idleWelcomeKettleState(): WelcomeKettleState {
@@ -84,7 +85,7 @@ export function coalesceKettleSender(
   const fresh = pruneKettleSenders(senders, now).filter(
     (sender) => sender.userId !== incoming.userId,
   );
-  const displayName = incoming.displayName.trim() || "Traveller";
+  const displayName = incoming.displayName.trim() || COPY.travellerFallback;
   return [{ userId: incoming.userId, displayName, warmedAt: now }, ...fresh].slice(
     0,
     WELCOME_KETTLE_MAX_SENDERS,
@@ -176,9 +177,30 @@ export function parseStoredKettleSenders(
   return unique;
 }
 
+/**
+ * Remove one departing host from a stored senders_json array. New rows key on
+ * the stable userId; legacy rows stored bare Display Names, so the Display
+ * Name is the only key available for those. The array shape is preserved.
+ */
+export function scrubStoredKettleSenders(
+  senders: readonly unknown[],
+  userId: string,
+  displayName: string,
+): unknown[] {
+  return senders.filter((sender) => {
+    if (typeof sender === "string") return sender !== displayName;
+    if (!isRecord(sender)) return false;
+    return typeof sender.userId === "string" && sender.userId.length > 0
+      ? sender.userId !== userId
+      : sender.displayName !== displayName;
+  });
+}
+
 /** "Warmth left by Amina, Tariq, and Layla" — names only, never counts. */
 export function warmHostsCopy(displayNames: readonly string[]): string {
-  const names = displayNames.map((name) => name.trim()).filter((name) => name.length > 0);
+  const names = [
+    ...new Set(displayNames.map((name) => name.trim()).filter((name) => name.length > 0)),
+  ];
   if (names.length === 0) return "";
   if (names.length === 1) return `${COPY.kettleHostsPrefix} ${names[0]}`;
   if (names.length === 2) {

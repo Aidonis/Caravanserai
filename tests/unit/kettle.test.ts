@@ -124,6 +124,8 @@ describe("Welcome Kettle domain", () => {
       "Warmth left by Amina, Tariq, and Layla",
     );
     expect(warmHostsCopy(["Amina", "Tariq", "Layla"])).not.toMatch(/\d/);
+    // Two members may share a Display Name; the names still read once.
+    expect(warmHostsCopy(["Amina", "Amina", "Tariq"])).toBe("Warmth left by Amina and Tariq");
   });
 
   it("accepts only well-shaped welcome kettle state at runtime", () => {

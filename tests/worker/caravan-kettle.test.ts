@@ -243,6 +243,9 @@ describe("CaravanDO Welcome Kettle", () => {
     expect(afterTea[0]!.senders).toEqual([
       { userId: amina.user.userId, displayName: "Amina", warmedAt: clock.now() },
     ]);
+    // Another member never receives Layla's private host list.
+    expect((await openWelcome(caravan.caravanId, amina.cookie)).tier).toBe("idle");
+    expect((await openWelcome(caravan.caravanId, tariq.cookie)).tier).toBe("idle");
 
     // Light Lantern is a collective pause, never hospitality.
     aminaSocket.socket.send(
@@ -437,14 +440,26 @@ describe("CaravanDO Welcome Kettle", () => {
 
     await passTea(aminaSocket, tariqSocket);
     await passTea(tariqSocket, aminaSocket);
-    expect((await openWelcome(caravan.caravanId, layla.cookie)).senders.map((sender) => sender.displayName)).toEqual([
-      "Tariq",
-      "Amina",
-    ]);
-    await waitForAway(aminaSocket, layla.user.userId);
 
-    // A departing host leaves no ghost warmth in anyone's list.
+    // Layla is online with a warm card open when Tariq departs.
+    const laylaSocket = await openCaravanSocket(caravan.caravanId, layla.cookie);
+    const laylaWelcome = await waitFor(
+      laylaSocket,
+      (message) => message.type === "caravan_welcome",
+    );
+    expect(
+      welcomeKettleOf(laylaWelcome).senders.map((sender) => sender.displayName),
+    ).toEqual(["Tariq", "Amina"]);
+
+    // A departing host leaves no ghost warmth in anyone's live list.
     expect((await joinCaravan(worker, tariq.cookie, other.inviteCode, true)).status).toBe(200);
+    const refreshed = await waitFor(
+      laylaSocket,
+      (message) =>
+        message.type === "welcome_kettle" &&
+        kettleOf(message).senders.every((sender) => sender.displayName !== "Tariq"),
+    );
+    expect(kettleOf(refreshed).senders.map((sender) => sender.displayName)).toEqual(["Amina"]);
     const afterDeparture = (await kettleRows(caravan.caravanId))[0]!;
     expect(afterDeparture.senders.map((sender) => sender.displayName)).toEqual(["Amina"]);
 

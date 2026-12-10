@@ -1,5 +1,7 @@
 import * as THREE from "three";
 
+import { kettleTierLevel, type KettleWarmthTier } from "../../shared/kettle";
+
 /** One local unit keeps the hearth props legible beside an ~80 px silhouette. */
 const CAMP_UNIT = 8;
 
@@ -126,8 +128,7 @@ export interface CampsiteStaging {
   tentNook: THREE.Group;
   /** Every fixture group, so the scene can place and toggle them together. */
   groups: readonly THREE.Group[];
-  /** 0 idle, 1 gently warm, 2 steaming, 3 brimming. */
-  setKettleWarmth(level: number): void;
+  setKettleWarmth(tier: KettleWarmthTier): void;
   pulseKettleBloom(): void;
   update(elapsed: number, warmthLevel: number): void;
   dispose(): void;
@@ -514,8 +515,8 @@ export function createCampsiteStaging(glowTexture: THREE.Texture): CampsiteStagi
     lanternRack,
     tentNook,
     groups,
-    setKettleWarmth(level) {
-      kettleWarmth = Math.max(0, Math.min(3, level));
+    setKettleWarmth(tier) {
+      kettleWarmth = kettleTierLevel(tier);
     },
     pulseKettleBloom() {
       kettleBloom = 1;
@@ -530,9 +531,9 @@ export function createCampsiteStaging(glowTexture: THREE.Texture): CampsiteStagi
       innerFlame.scale.y = 0.62 * CAMP_UNIT * (0.9 + flicker * 0.16);
       (flame.material as THREE.SpriteMaterial).opacity = 0.86 + flicker * 0.1;
       (innerFlame.material as THREE.SpriteMaterial).opacity = 0.9 + flicker * 0.08;
-      fireLight.intensity = 1 + flicker * 0.25 + warmthLevel * 1.1 + kettleWarmth * 0.04;
+      fireLight.intensity = 1 + flicker * 0.25 + warmthLevel * 1.1;
       (fireGlow.material as THREE.SpriteMaterial).opacity =
-        0.4 + flicker * 0.08 + warmthLevel * 0.25 + kettleWarmth * 0.02;
+        0.4 + flicker * 0.08 + warmthLevel * 0.25;
 
       for (const mote of embers) {
         const t = (elapsed * mote.speed + mote.phase) % 1;
@@ -541,11 +542,14 @@ export function createCampsiteStaging(glowTexture: THREE.Texture): CampsiteStagi
         (mote.sprite.material as THREE.SpriteMaterial).opacity = (1 - t) * 0.45;
       }
 
-      // Steam and ember glow visibly deepen across gently warm, steaming and
-      // brimming; a fresh pour sends one soft bloom through every wisp.
+      // A single wisp becomes rising curls and then braided steam as the
+      // kettle warms; a fresh pour blooms every wisp at once.
+      const activeWisps =
+        kettleBloom > 0.02 ? 4 : kettleWarmth === 2 ? 3 : kettleWarmth >= 3 ? 4 : 1;
       const steamStrength = 0.16 + kettleWarmth * 0.11 + kettleBloom * 0.48;
-      for (const wisp of steam) {
+      for (const [index, wisp] of steam.entries()) {
         const t = (elapsed * wisp.speed + wisp.phase) % 1;
+        wisp.sprite.visible = index < activeWisps;
         wisp.sprite.position.y = (0.92 + t * 0.85) * CAMP_UNIT;
         wisp.sprite.position.x =
           Math.sin(elapsed * 1.7 + wisp.phase * 8) * 0.18 * CAMP_UNIT + wisp.drift * t * CAMP_UNIT;

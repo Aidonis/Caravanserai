@@ -447,11 +447,6 @@ export interface CaravanSnapshotMessage {
   caravan: CaravanSnapshot;
 }
 
-export interface CaravanTeaSharedMessage {
-  type: "caravan_tea_shared";
-  userId: string;
-}
-
 /**
  * Sent only to a member who has just been gently removed. The copy is calm and
  * present-tense (never "kicked" or "banned") and the socket then closes.
@@ -465,7 +460,6 @@ export interface CaravanRemovedMessage {
 export type CaravanServerMessage =
   | CaravanWelcomeMessage
   | CaravanSnapshotMessage
-  | CaravanTeaSharedMessage
   | WelcomeKettleMessage
   | KettlePouredMessage
   | TeaRippleMessage
@@ -602,9 +596,6 @@ export function parseCaravanServerMessage(raw: string): CaravanServerMessage | n
       lanternId: parsed.lanternId,
       resonanceTier: parsed.resonanceTier,
     };
-  }
-  if (parsed.type === "caravan_tea_shared" && typeof parsed.userId === "string") {
-    return { type: "caravan_tea_shared", userId: parsed.userId };
   }
   if (
     parsed.type === "caravan_removed" &&

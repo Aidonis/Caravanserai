@@ -1459,8 +1459,11 @@ export function createCaravanRoadScene(
         (travelKettleGlow.material as THREE.SpriteMaterial).opacity =
           0.22 + kettleLevel * 0.1 + kettleBloom * 0.38;
       }
-      for (const wisp of travelSteam) {
+      const activeTravelWisps =
+        kettleBloom > 0.02 ? 3 : kettleLevel === 2 ? 2 : kettleLevel >= 3 ? 3 : 1;
+      for (const [index, wisp] of travelSteam.entries()) {
         const t = (elapsed * (0.22 + wisp.phase * 0.08) + wisp.phase) % 1;
+        wisp.sprite.visible = index < activeTravelWisps;
         wisp.sprite.position.y = 2.35 + t * 3.2;
         wisp.sprite.position.x =
           Math.sin(elapsed * 1.5 + wisp.phase * 9) * 0.3 + wisp.drift * t;
@@ -1571,7 +1574,7 @@ export function createCaravanRoadScene(
     },
     setKettleTier(tier) {
       kettleTier = tier;
-      campsite.setKettleWarmth(kettleTierLevel(tier));
+      campsite.setKettleWarmth(tier);
     },
     pulseKettleBloom() {
       kettleBloom = 1;

@@ -452,7 +452,6 @@ function updateWelcomeKettlePillVisibility(): void {
   const visible =
     mode === "caravan" && welcomeKettle.tier !== "idle" && hud?.isHidden() !== true;
   kettlePill?.setVisible(visible);
-  document.body.classList.toggle("kettle-pill-on", visible);
   syncAmeenLayout();
 }
 
@@ -1873,7 +1872,7 @@ function enterCaravan(next: CaravanSnapshot): void {
         applyRemoteRekindle(message.lanternId);
       } else if (message.type === "ameen_window" || message.type === "ameen_resonance") {
         applyAmeenMessage(message, (tier) => roadScene?.pulseAmeen(tier));
-      } else if (message.type === "caravan_tea_shared" || message.type === "tea_ripple") {
+      } else if (message.type === "tea_ripple") {
         receiveTeaRipple();
       } else if (message.type === "welcome_kettle" || message.type === "kettle_poured") {
         applyWelcomeKettle(message.kettle);
