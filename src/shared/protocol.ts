@@ -76,12 +76,15 @@ export interface SnapshotMessage {
   snapshot: VisitorSnapshot[];
 }
 
-export interface TeaSharedMessage {
-  type: "tea_shared";
-  connectionId: string;
+/**
+ * One coalesced, space-wide warmth ripple. Deliberately carries no sender
+ * connectionId, display name or numeric count: Pass Tea is anonymous hospitality.
+ */
+export interface TeaRippleMessage {
+  type: "tea_ripple";
 }
 
-export type ServerMessage = WelcomeMessage | SnapshotMessage | TeaSharedMessage | OverflowMessage;
+export type ServerMessage = WelcomeMessage | SnapshotMessage | TeaRippleMessage | OverflowMessage;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -167,8 +170,8 @@ export function parseServerMessage(raw: string): ServerMessage | null {
     if (!Array.isArray(parsed.snapshot) || !parsed.snapshot.every(isVisitorSnapshot)) return null;
     return parsed as unknown as SnapshotMessage;
   }
-  if (parsed.type === "tea_shared" && typeof parsed.connectionId === "string") {
-    return { type: "tea_shared", connectionId: parsed.connectionId };
+  if (parsed.type === "tea_ripple") {
+    return { type: "tea_ripple" };
   }
   if (
     parsed.type === "overflow" &&

@@ -26,6 +26,15 @@ export interface DiegeticGlint {
   destroy(): void;
 }
 
+export interface DiegeticGlintOptions {
+  /** Stable test/id hook so several fixtures can carry their own glint. */
+  testId?: string;
+  /** Thumb-friendly accessible name for the fixture. */
+  label?: string;
+  /** Extra modifier class for fixture-specific warmth treatment. */
+  className?: string;
+}
+
 /**
  * A soft pulsing point over the player's own avatar. It stays in the DOM only
  * while the HUD is collapsed, so it never competes with the dock.
@@ -33,12 +42,13 @@ export interface DiegeticGlint {
 export function createDiegeticGlint(
   container: HTMLElement,
   onActivate: () => void,
+  options: DiegeticGlintOptions = {},
 ): DiegeticGlint {
   const glint = document.createElement("button");
   glint.type = "button";
-  glint.className = "diegetic-glint";
-  glint.dataset.testid = "diegetic-glint";
-  glint.setAttribute("aria-label", "Open Avatar State");
+  glint.className = options.className ? `diegetic-glint ${options.className}` : "diegetic-glint";
+  glint.dataset.testid = options.testId ?? "diegetic-glint";
+  glint.setAttribute("aria-label", options.label ?? "Open Avatar State");
   glint.hidden = true;
 
   const ring = document.createElement("span");

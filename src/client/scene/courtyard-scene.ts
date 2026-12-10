@@ -1,12 +1,14 @@
 import * as THREE from "three";
 
+import type { ShaderAtmosphereUniforms } from "../../shared/atmosphere";
 import { avatarAppearanceKey } from "../../shared/avatar";
 import { MAJLIS_CLUSTER_SLOTS, majlisSeatPoint } from "../../shared/courtyard-layout";
 import type { AvatarState, AvatarStyle, VisitorSnapshot } from "../../shared/types";
-import { AVATAR_NATURAL_HEIGHT, createAvatarMesh, disposeAvatar } from "./avatar-mesh";
+import { AVATAR_NATURAL_HEIGHT, createAvatarMesh, disposeAvatar, setAvatarAtmosphere } from "./avatar-mesh";
 import type { DiegeticHitTarget } from "./diegetic-hit";
 import { createPlateMaterial } from "./plate-shader";
 import { createStageRenderer, VIEW_HEIGHT, type StageRenderer } from "./renderer";
+import { createWarmthRipples } from "./ripples";
 import { createSkyMaterial, type SkyUniforms } from "./sky-shader";
 
 const PLATE_URL = "/plates/station-asym.jpg";
@@ -21,6 +23,8 @@ interface AvatarEntry {
 interface ClusterGlow {
   sprite: THREE.Sprite;
   clusterIndex: number;
+  baseOpacity: number;
+  phase: number;
 }
 
 export interface CourtyardSceneOptions {
@@ -29,6 +33,8 @@ export interface CourtyardSceneOptions {
   quietMode: boolean;
   /** Streams the projected foreground self-avatar for diegetic hit-testing. */
   onSelfTarget?(target: DiegeticHitTarget | null): void;
+  /** Streams the projected foreground Majlis tea & dates tray. */
+  onTeaTrayTarget?(target: DiegeticHitTarget | null): void;
 }
 
 export interface CourtyardScene {
@@ -41,7 +47,10 @@ export interface CourtyardScene {
   /** Optimistically restyle/restate the local silhouette before the echo arrives. */
   updateSelfAppearance(style: AvatarStyle, avatarState: AvatarState, quietMode: boolean): void;
   getSelfTarget(): DiegeticHitTarget | null;
+  getTeaTrayTarget(): DiegeticHitTarget | null;
   markConnected(): void;
+  /** Applies the live five-prayer / Hijri lunar atmosphere to sky, plate and 3D light. */
+  setAtmosphere(atmosphere: ShaderAtmosphereUniforms): void;
   dispose(): void;
 }
 
@@ -187,13 +196,18 @@ export function createCourtyardScene(
     },
   );
 
-  scene.add(new THREE.HemisphereLight(0x9a8fb8, 0x3a241c, 1.15));
+  const hemisphere = new THREE.HemisphereLight(0x9a8fb8, 0x3a241c, 1.15);
+  scene.add(hemisphere);
   const key = new THREE.DirectionalLight(0xffc08a, 2.4);
   key.position.set(12, 22, 24);
   scene.add(key);
-  const rim = new THREE.DirectionalLight(0xd99a6a, 0.9);
-  rim.position.set(-18, 10, 10);
-  scene.add(rim);
+  const rimLight = new THREE.DirectionalLight(0xd99a6a, 0.9);
+  rimLight.position.set(-18, 10, 10);
+  scene.add(rimLight);
+  // Restrained Badr fill; its intensity is capped at 40% of the daylight bounce.
+  const lunarFill = new THREE.HemisphereLight(0x9fb8ff, 0x141a2e, 0);
+  lunarFill.position.set(-14, 24, 12);
+  scene.add(lunarFill);
 
   const warmthLight = new THREE.PointLight(0xffb066, 0, 60, 1.6);
   warmthLight.position.set(FOUNTAIN.x, FOUNTAIN.y + 6, 8);
@@ -257,10 +271,99 @@ export function createCourtyardScene(
     glow.scale.set(slot.radius * 2.1, slot.radius * 1.2, 1);
     glow.position.set(0, 1.4, 1.1);
     cluster.add(glow);
-    clusterGlows.push({ sprite: glow, clusterIndex: slotIndex });
+    clusterGlows.push({
+      sprite: glow,
+      clusterIndex: slotIndex,
+      baseOpacity: 0.08,
+      phase: slotIndex * 0.9,
+    });
 
     scene.add(cluster);
   }
+
+  let lastAtmosphere: ShaderAtmosphereUniforms | null = null;
+
+  const tintAvatar = (group: THREE.Group): void => {
+    if (!lastAtmosphere) return;
+    setAvatarAtmosphere(group, {
+      rimColor: new THREE.Color().setRGB(
+        lastAtmosphere.horizon[0] * 0.72 + lastAtmosphere.light[0] * 0.28,
+        lastAtmosphere.horizon[1] * 0.72 + lastAtmosphere.light[1] * 0.28,
+        lastAtmosphere.horizon[2] * 0.72 + lastAtmosphere.light[2] * 0.28,
+      ),
+      rimIntensity:
+        0.18 +
+        lastAtmosphere.nightFactor * 0.12 +
+        Math.max(lastAtmosphere.suhoorGlow, lastAtmosphere.iftarGlow) * 0.55,
+      ambientColor: new THREE.Color().setRGB(
+        lastAtmosphere.ambientColor[0] * 0.7 + 0.15,
+        lastAtmosphere.ambientColor[1] * 0.7 + 0.17,
+        lastAtmosphere.ambientColor[2] * 0.7 + 0.24,
+      ),
+      ambientIntensity: lastAtmosphere.lunarFill,
+    });
+  };
+
+  const applyAtmosphere = (atmosphere: ShaderAtmosphereUniforms): void => {
+    lastAtmosphere = atmosphere;
+
+    skyUniforms.uZenithColor.value.setRGB(atmosphere.zenith[0], atmosphere.zenith[1], atmosphere.zenith[2]);
+    skyUniforms.uHorizonColor.value.setRGB(atmosphere.horizon[0], atmosphere.horizon[1], atmosphere.horizon[2]);
+    skyUniforms.uSunPos.value.set(atmosphere.sunPos.x, atmosphere.sunPos.y);
+    skyUniforms.uMoonPos.value.set(atmosphere.moonPos.x, atmosphere.moonPos.y);
+    skyUniforms.uMoonVisible.value = atmosphere.moonVisible;
+    skyUniforms.uMoonPhaseDir.value.set(
+      atmosphere.moonPhaseDir[0],
+      atmosphere.moonPhaseDir[1],
+      atmosphere.moonPhaseDir[2],
+    );
+    skyUniforms.uMoonIllum.value = atmosphere.moonIllum;
+    skyUniforms.uNightFactor.value = atmosphere.nightFactor;
+    skyUniforms.uSuhoorGlow.value = atmosphere.suhoorGlow;
+    skyUniforms.uIftarGlow.value = atmosphere.iftarGlow;
+
+    const plateUniforms = plateMaterial.uniforms;
+    plateUniforms.uShadowTint.value.setRGB(
+      0.012 + atmosphere.gradeColor[0] * 0.026,
+      0.011 + atmosphere.gradeColor[1] * 0.026,
+      0.024 + atmosphere.gradeColor[2] * 0.03,
+    );
+    plateUniforms.uWarmTint.value.setRGB(
+      atmosphere.horizon[0] * 0.8 + atmosphere.light[0] * 0.2,
+      atmosphere.horizon[1] * 0.8 + atmosphere.light[1] * 0.2,
+      atmosphere.horizon[2] * 0.8 + atmosphere.light[2] * 0.2,
+    );
+    plateUniforms.uGradeLuma.value = atmosphere.brightness;
+    plateUniforms.uGlowStrength.value = Math.max(atmosphere.suhoorGlow, atmosphere.iftarGlow);
+
+    hemisphere.color.setRGB(atmosphere.ambientColor[0], atmosphere.ambientColor[1], atmosphere.ambientColor[2]);
+    hemisphere.intensity = atmosphere.ambientIntensity * 1.15;
+    key.color.setRGB(atmosphere.light[0], atmosphere.light[1], atmosphere.light[2]);
+    key.intensity = atmosphere.lightIntensity * 0.92;
+    rimLight.color.setRGB(atmosphere.horizon[0], atmosphere.horizon[1], atmosphere.horizon[2]);
+    rimLight.intensity = 0.55 + atmosphere.nightFactor * 0.35 + Math.max(atmosphere.suhoorGlow, atmosphere.iftarGlow) * 0.7;
+    lunarFill.intensity = atmosphere.lunarFill * 2.4;
+
+    (floorGlow.material as THREE.SpriteMaterial).opacity =
+      0.12 + atmosphere.nightFactor * 0.08 + atmosphere.lanternBoost * 0.045;
+
+    for (const entry of avatars.values()) tintAvatar(entry.group);
+  };
+
+  const ripples = createWarmthRipples(
+    scene,
+    MAJLIS_CLUSTER_SLOTS.map((slot) => ({
+      x: slot.x,
+      y: slot.y,
+      z: 0.6,
+      radius: slot.radius,
+    })),
+  );
+
+  // The local hero Majlis tray is the diegetic Pass Tea & Dates fixture.
+  const heroSlot = MAJLIS_CLUSTER_SLOTS[0];
+  const teaTrayPoint = new THREE.Vector3(heroSlot.x, heroSlot.y + 0.55, 1.3);
+  const teaTrayScreenPoint = new THREE.Vector3();
 
   const avatars = new Map<string, AvatarEntry>();
   let selfConnectionId: string | null = null;
@@ -273,6 +376,7 @@ export function createCourtyardScene(
   let viewportWidth = 1;
   let viewportHeight = 1;
   const selfTargetPoint = new THREE.Vector3();
+  const viewportSpan = () => Math.min(viewportWidth, viewportHeight);
 
   const buildAvatar = (
     key: string,
@@ -290,6 +394,7 @@ export function createCourtyardScene(
     group.userData.baseY = point.y;
     group.userData.phase = ((majlisIndex * 5 + seatIndex) * 1.7) % (Math.PI * 2);
     scene.add(group);
+    tintAvatar(group);
     avatars.set(key, {
       group,
       appearanceKey: `${avatarAppearanceKey(style, avatarState, quietMode)}|${majlisIndex}|${seatIndex}|${localMajlisIndex}|${isSelf}`,
@@ -360,7 +465,8 @@ export function createCourtyardScene(
       // slotIndex 0 is the local cluster; rotate counts the same way as seats.
       const clusterIndex = (localMajlisIndex + glow.clusterIndex) % MAJLIS_CLUSTER_SLOTS.length;
       const populated = counts[clusterIndex] ?? 0;
-      (glow.sprite.material as THREE.SpriteMaterial).opacity = populated > 0 ? 0.24 + Math.min(populated, 5) * 0.07 : 0.08;
+      glow.baseOpacity = populated > 0 ? 0.24 + Math.min(populated, 5) * 0.07 : 0.08;
+      (glow.sprite.material as THREE.SpriteMaterial).opacity = glow.baseOpacity;
     }
   };
 
@@ -379,7 +485,15 @@ export function createCourtyardScene(
 
     const x = (selfTargetPoint.x * 0.5 + 0.5) * viewportWidth;
     const y = (-selfTargetPoint.y * 0.5 + 0.5) * viewportHeight;
-    const radius = Math.max(30, Math.min(viewportWidth, viewportHeight) * 0.12);
+    const radius = Math.max(30, viewportSpan() * 0.12);
+    return { x, y, radius };
+  };
+
+  const getTeaTrayTarget = (): DiegeticHitTarget | null => {
+    teaTrayScreenPoint.copy(teaTrayPoint).project(stage.camera);
+    const x = (teaTrayScreenPoint.x * 0.5 + 0.5) * viewportWidth;
+    const y = (-teaTrayScreenPoint.y * 0.5 + 0.5) * viewportHeight;
+    const radius = Math.max(28, viewportSpan() * 0.075);
     return { x, y, radius };
   };
 
@@ -404,12 +518,21 @@ export function createCourtyardScene(
     );
   };
 
+  let lastRenderAt = Number.NEGATIVE_INFINITY;
+
   const animate = () => {
     if (!running) return;
     animationFrame = requestAnimationFrame(animate);
 
-    const elapsed = (performance.now() - startedAt) / 1000;
+    // Present at ~30 fps: the scene breathes slowly and mobile TBDR GPUs (and
+    // software WebGL test runners) keep their fill-rate budget for the plate.
+    const frameNow = performance.now();
+    if (frameNow - lastRenderAt < 32) return;
+    lastRenderAt = frameNow;
+
+    const elapsed = (frameNow - startedAt) / 1000;
     skyUniforms.uTime.value = elapsed;
+    skyUniforms.uFrame.value = Math.floor(elapsed * 60) % 1024;
     const size = renderer.getDrawingBufferSize(new THREE.Vector2());
     skyUniforms.uResolution.value.set(size.x, size.y);
 
@@ -423,7 +546,16 @@ export function createCourtyardScene(
     (warmth.material as THREE.SpriteMaterial).opacity = warmthLevel * 0.72;
     warmthLight.intensity = warmthLevel * 260;
 
+    ripples.update(elapsed);
+
+    // Passive co-presence glow breathes very slowly over populated Majlis.
+    for (const glow of clusterGlows) {
+      const breath = 0.92 + 0.08 * Math.sin(elapsed * 0.9 + glow.phase);
+      (glow.sprite.material as THREE.SpriteMaterial).opacity = glow.baseOpacity * breath;
+    }
+
     options.onSelfTarget?.(getSelfTarget());
+    options.onTeaTrayTarget?.(getTeaTrayTarget());
     stage.render();
   };
 
@@ -458,6 +590,7 @@ export function createCourtyardScene(
     },
     pulseWarmth() {
       warmthLevel = 1;
+      ripples.trigger((performance.now() - startedAt) / 1000);
     },
     setSelf(connectionId, majlisIndex) {
       selfConnectionId = connectionId;
@@ -473,14 +606,19 @@ export function createCourtyardScene(
       updateSelfAppearance(style, avatarState, quietMode);
     },
     getSelfTarget,
+    getTeaTrayTarget,
     markConnected() {
       warmthLevel = Math.max(warmthLevel, 0.35);
+    },
+    setAtmosphere(atmosphere) {
+      applyAtmosphere(atmosphere);
     },
     dispose() {
       running = false;
       cancelAnimationFrame(animationFrame);
       observer.disconnect();
       for (const key of [...avatars.keys()]) removeAvatar(key);
+      ripples.dispose();
       glowTexture.dispose();
       plateMaterial.dispose();
       skyMaterial.dispose();

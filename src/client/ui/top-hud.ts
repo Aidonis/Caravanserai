@@ -9,6 +9,8 @@ export interface TopHudOptions {
   onHiddenChange?(hidden: boolean): void;
   /** Tapping the place pill opens the Station sheet. */
   onPlaceClick?: () => void;
+  /** Corner entry into the always-available Atmosphere Preview. */
+  onAtmosphereClick?: () => void;
   onAccount?(): void;
   onModeSelect?(mode: ModeId): void;
 }
@@ -30,6 +32,7 @@ const EYE_OPEN = `<svg class="hud__icon" viewBox="0 0 24 24" fill="none" stroke=
 
 const MOON = `<svg class="hud__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.4A8.4 8.4 0 0 1 9.6 4a8.4 8.4 0 1 0 10.4 10.4Z"/><path d="M16.6 4.6v2.2M15.5 5.7h2.2" opacity=".7"/></svg>`;
 
+const SUN = `<svg class="hud__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.5 5.5l1.6 1.6M16.9 16.9l1.6 1.6M18.5 5.5l-1.6 1.6M7.1 16.9l-1.6 1.6"/></svg>`;
 const PERSON = `<svg class="hud__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8.2" r="3.4"/><path d="M5.4 19.4c1.2-3.4 3.7-5 6.6-5s5.4 1.6 6.6 5"/></svg>`;
 
 /**
@@ -124,6 +127,17 @@ export function createTopHud(container: HTMLElement, options: TopHudOptions = {}
   quietButton.setAttribute("aria-pressed", String(quietMode));
   quietButton.innerHTML = `${MOON}<span class="hud__label">${COPY.quietMode}</span>`;
 
+  const atmosphereButton = document.createElement("button");
+  atmosphereButton.type = "button";
+  atmosphereButton.className = "hud__button hud__button--atmosphere";
+  atmosphereButton.dataset.testid = "atmosphere-open";
+  atmosphereButton.setAttribute("aria-label", "Atmosphere Preview");
+  atmosphereButton.title = "Atmosphere Preview";
+  atmosphereButton.innerHTML = `${SUN}<span>Atmosphere</span>`;
+  if (options.onAtmosphereClick) {
+    atmosphereButton.addEventListener("click", options.onAtmosphereClick);
+  }
+
   const hideButton = document.createElement("button");
   hideButton.type = "button";
   hideButton.className = "hud__button";
@@ -132,6 +146,7 @@ export function createTopHud(container: HTMLElement, options: TopHudOptions = {}
   hideButton.innerHTML = `${EYE_OPEN}<span class="hud__label">${COPY.hideUi}</span>`;
 
   actions.appendChild(accountButton);
+  actions.appendChild(atmosphereButton);
   actions.appendChild(quietButton);
   actions.appendChild(hideButton);
   top.appendChild(left);
@@ -180,6 +195,7 @@ export function createTopHud(container: HTMLElement, options: TopHudOptions = {}
     hideButton.tabIndex = hidden ? -1 : 0;
     quietButton.tabIndex = hidden ? -1 : 0;
     accountButton.tabIndex = hidden ? -1 : 0;
+    atmosphereButton.tabIndex = hidden ? -1 : 0;
     stationMode.tabIndex = hidden ? -1 : 0;
     caravanMode.tabIndex = hidden ? -1 : 0;
     saveHideUi(hidden);
