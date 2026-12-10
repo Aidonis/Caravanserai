@@ -4,6 +4,7 @@ import { COPY } from "../shared/copy";
 import type { AvatarState, AvatarStyle, CourtyardJoin, VisitorSnapshot } from "../shared/types";
 import { createCourtyardScene } from "./scene/courtyard-scene";
 import { createDiegeticGlint, isDiegeticHit, type DiegeticHitTarget, type DiegeticGlint } from "./scene/diegetic-hit";
+import { createAuthClient, type AuthUser } from "./state/auth-client";
 import { QuietBuffer, type HospitalityEvent } from "./state/quiet-buffer";
 import {
   ensureAnonToken,
@@ -14,6 +15,7 @@ import {
   saveAvatarStyle,
 } from "./state/storage";
 import { connectCourtyard, type CourtyardConnection } from "./state/ws-client";
+import { createAuthSheet, type AuthSheet } from "./ui/auth-sheet";
 import { createAvatarSheet, type AvatarSheet } from "./ui/avatar-sheet";
 import { createBottomDock } from "./ui/bottom-dock";
 import { createTopHud, type TopHud } from "./ui/top-hud";
@@ -40,6 +42,7 @@ const hospitality = new QuietBuffer(() => quietMode);
 let lastSelfTarget: DiegeticHitTarget | null = null;
 let hud: TopHud | null = null;
 let sheet: AvatarSheet | null = null;
+let authSheet: AuthSheet | null = null;
 let glint: DiegeticGlint | null = null;
 let connection: CourtyardConnection | null = null;
 let overflowReroutes = 0;
@@ -131,6 +134,18 @@ function openAvatarSheet(): void {
   sheet?.open();
 }
 
+const authClient = createAuthClient();
+
+function applyAuth(next: AuthUser | null): void {
+  document.body.dataset.authState = next ? "signed-in" : "anonymous";
+  document.body.dataset.displayNameSet = String(next?.displayName != null);
+  hud?.setAuth(next !== null);
+  authSheet?.setAuth(next);
+}
+
+document.body.dataset.authState = "anonymous";
+document.body.dataset.displayNameSet = "false";
+
 hud = createTopHud(hudRoot, {
   quietMode,
   onQuietToggle(next) {
@@ -139,6 +154,13 @@ hud = createTopHud(hudRoot, {
   onHiddenChange(hidden) {
     document.body.dataset.hideUi = String(hidden);
     updateGlint();
+  },
+  onAccount() {
+    authSheet?.open();
+  },
+  // Ticket #34 owns full Caravan creation; for now both modes open the account sheet.
+  onModeSelect() {
+    authSheet?.open();
   },
 });
 
@@ -157,6 +179,18 @@ sheet = createAvatarSheet(sheetRoot, {
   },
   onOpenChange(open) {
     document.body.dataset.sheetOpen = String(open);
+    updateGlint();
+  },
+});
+
+authSheet = createAuthSheet(sheetRoot, {
+  client: authClient,
+  getAvatarStyle: () => avatarStyle,
+  onAuthChange(next) {
+    applyAuth(next);
+  },
+  onOpenChange(open) {
+    document.body.dataset.authOpen = String(open);
     updateGlint();
   },
 });
@@ -275,11 +309,17 @@ async function startRealtime(): Promise<void> {
 
 void startRealtime();
 
+void (async () => {
+  const restored = await authClient.me();
+  if (restored.ok) applyAuth(restored.value);
+})();
+
 window.addEventListener("pagehide", () => {
   connection?.close();
   scene.stop();
   glint?.destroy();
   dock.destroy();
   sheet?.destroy();
+  authSheet?.destroy();
   hud?.destroy();
 });
