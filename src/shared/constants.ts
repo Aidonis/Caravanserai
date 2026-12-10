@@ -107,6 +107,12 @@ export const AMEEN_QUEUE_CAP = 6;
 /** Simultaneous Say Ameen taps inside this window coalesce into one resonance. */
 export const AMEEN_COALESCE_MS = 120;
 
+/**
+ * One local key for the once-per-lantern Say Ameen ledger, shared by the
+ * generic ledger factory and the client storage map so the string exists once.
+ */
+export const AMEEN_GIVEN_STORAGE_KEY = "caravan:ameenGiven";
+
 /** Private Caravan size and invite rules (Spec #22 §7). */
 export const CARAVAN_MAX_MEMBERS = 8;
 export const CARAVAN_INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;

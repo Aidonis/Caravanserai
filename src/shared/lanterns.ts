@@ -2,6 +2,7 @@ import { LANTERN_PENDULUM_GENTLE } from "./constants";
 import { isIntentionId } from "./intentions";
 import { isValidAvatarStyle } from "./avatar";
 import type { LanternOnWall } from "./types";
+import { isRecord } from "./validation";
 
 export type { LanternOnWall } from "./types";
 
@@ -185,10 +186,6 @@ export function lanternWarmth(
   if (!Number.isFinite(litAt) || fadeMs <= 0) return 1;
   const elapsed = Math.max(0, now - litAt);
   return Math.max(0, Math.min(1, 1 - elapsed / fadeMs));
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
 }
 
 /** Strict, PII-free validation for the lantern payload broadcast on the wall. */

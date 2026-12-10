@@ -31,7 +31,6 @@ export const COPY = {
   ameenInvitation: "Make dua together",
   sayAmeen: "Say Ameen",
   intentionHeld: "Intention held ✦",
-  ameenResonance: "Ameen ripples through the Courtyard",
 } as const;
 
 /**

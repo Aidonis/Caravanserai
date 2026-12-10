@@ -10,6 +10,8 @@ export interface CaravanSheetsOptions {
   onEnterStation(): void;
   onStartOwn(): void;
   onOpenAuth(code: string): void;
+  /** Fired on open/close transitions so shared sheet chrome stays in sync. */
+  onOpenChange?(open: boolean): void;
 }
 
 export interface CaravanSheets {
@@ -119,6 +121,7 @@ export function createCaravanSheets(
     restoreFocus?.focus({ preventScroll: true });
     restoreFocus = null;
     document.body.dataset.caravanSheet = "closed";
+    options.onOpenChange?.(false);
   };
 
   const show = (): void => {
@@ -128,6 +131,7 @@ export function createCaravanSheets(
       layer.hidden = false;
       sheet.classList.add("is-open");
       document.body.dataset.caravanSheet = "open";
+      options.onOpenChange?.(true);
     }
     render();
   };

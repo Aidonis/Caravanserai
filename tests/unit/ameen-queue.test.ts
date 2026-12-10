@@ -9,6 +9,7 @@ import {
 } from "../../src/shared/constants";
 import {
   advanceAmeenPacing,
+  ameenWindowDurationMs,
   createAmeenGivenLedger,
   createAmeenPacingState,
   enqueueAmeenWindow,
@@ -157,5 +158,26 @@ describe("once-per-lantern Say Ameen tracking", () => {
     const ledger = createAmeenGivenLedger(null);
     expect(ledger.mark("lantern-a")).toBe(true);
     expect(ledger.has("lantern-a")).toBe(true);
+  });
+});
+
+describe("Ameen Window relative duration", () => {
+  it("measures the worker span, so a skewed device clock cannot resize the pause", () => {
+    const window = {
+      id: "ameen-1",
+      lanternId: "lantern-a",
+      intentionId: "peace" as const,
+      startedAt: 5_000,
+      expiresAt: 14_000,
+      resonanceTier: 0,
+    };
+
+    expect(ameenWindowDurationMs(window)).toBe(9_000);
+    // Moving the absolute timestamps together changes nothing: only the span
+    // the worker authored is measured, never the client's wall clock.
+    expect(ameenWindowDurationMs({ ...window, startedAt: -90_000, expiresAt: -81_000 })).toBe(9_000);
+    // A malformed or over-long span falls back to the tuned nine seconds.
+    expect(ameenWindowDurationMs({ ...window, startedAt: 100, expiresAt: 100 })).toBe(9_000);
+    expect(ameenWindowDurationMs({ ...window, startedAt: 0, expiresAt: 90_000 })).toBe(9_000);
   });
 });

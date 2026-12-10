@@ -1,6 +1,6 @@
 import { createAmeenGivenLedger, type AmeenGivenLedger } from "../../shared/ameen";
 import { generateAvatarStyle, isValidAvatarStyle } from "../../shared/avatar";
-import { AVATAR_STATE_IDS } from "../../shared/constants";
+import { AMEEN_GIVEN_STORAGE_KEY, AVATAR_STATE_IDS } from "../../shared/constants";
 import { PRAYER_ORDER, type HorizonPillMode, type PrayerTimes } from "../../shared/prayer-clock";
 import { isStationId, type StationId } from "../../shared/stations";
 import type { AvatarState, AvatarStyle } from "../../shared/types";
@@ -16,7 +16,7 @@ export const STORAGE_KEYS = {
   horizonPillMode: `${STORAGE_PREFIX}horizonPillMode`,
   horizonPillWithinMinutes: `${STORAGE_PREFIX}horizonPillWithinMinutes`,
   wheelLayout: `${STORAGE_PREFIX}wheelLayout`,
-  ameenGiven: `${STORAGE_PREFIX}ameenGiven`,
+  ameenGiven: AMEEN_GIVEN_STORAGE_KEY,
   prayerDayPrefix: `${STORAGE_PREFIX}prayerDay:`,
 } as const;
 

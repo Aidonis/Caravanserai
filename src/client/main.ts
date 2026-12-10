@@ -1,5 +1,6 @@
 import "./styles.css";
 
+import { ameenWindowDurationMs } from "../shared/ameen";
 import { AVATAR_PALETTES } from "../shared/constants";
 import { AVATAR_STATE_META } from "../shared/avatar";
 import {
@@ -118,7 +119,8 @@ let lastPointer: { x: number; y: number } | null = null;
 let lanternLitEvents = 0;
 let ameen: AmeenWindow | null = null;
 const ameenLedger = createAmeenLedger();
-let ameenResonances = 0;
+let activeAmeenWindow: AmeenWindowState | null = null;
+let activeAmeenReceivedAt = 0;
 
 // Any tap can be the origin of a lantern's ember flight, including the dock and
 // the wheel petals themselves.
@@ -279,12 +281,7 @@ let lastLocalTeaAt = Number.NEGATIVE_INFINITY;
 const TEA_ECHO_GUARD_MS = 600;
 
 function updateGlint(): void {
-  const show =
-    hud?.isHidden() === true &&
-    avatarSheet?.isOpen() !== true &&
-    authSheet?.isOpen() !== true &&
-    caravans?.isOpen() !== true &&
-    atmosphereSheet?.isOpen() !== true;
+  const show = hud?.isHidden() === true && !isAnySheetOpen();
   glint?.update(lastSelfTarget, show);
   lanternGlint?.update(chooseLanternGlintTarget(lanternTargets), show);
   teaGlint?.update(lastTeaTrayTarget, show);
@@ -294,19 +291,38 @@ function updateHospitalityDataset(): void {
   document.body.dataset.quietBuffered = String(hospitality.size());
 }
 
-/**
- * Keep the Ameen Window clear of open bottom sheets and the 8-icon wheel.
- * Sheets lift their bottom edge; the wheel gets the window stacked above it.
- */
-function syncAmeenLayout(): void {
-  const sheetOpen =
+/** Any bottom sheet (avatar, station, atmosphere, auth or Caravan) is up. */
+function isAnySheetOpen(): boolean {
+  return (
     avatarSheet?.isOpen() === true ||
     stationSheet?.isOpen() === true ||
     atmosphereSheet?.isOpen() === true ||
-    authSheet?.isOpen() === true;
+    authSheet?.isOpen() === true ||
+    caravans?.isOpen() === true
+  );
+}
+
+/**
+ * Single source of truth for sheet chrome. It writes `data-sheet-open` once for
+ * every sheet callback and keeps the Ameen Window clear of all open bottom
+ * sheets (Caravan sheets included) and of the 8-icon wheel. Sheets lift their
+ * bottom edge; the wheel gets the window stacked above it.
+ */
+function syncAmeenLayout(): void {
+  const sheetOpen = isAnySheetOpen();
   const wheelOpen = wheel?.isOpen() === true;
+  document.body.dataset.sheetOpen = String(sheetOpen);
+  document.body.dataset.wheelOpen = String(wheelOpen);
   document.body.classList.toggle("ameen-sheet-open", sheetOpen);
   document.body.classList.toggle("ameen-wheel-open", wheelOpen);
+}
+
+/**
+ * Remaining time from the worker-authored span minus locally elapsed monotonic
+ * time, so client/server clock skew cannot shorten or stretch the ~9 s window.
+ */
+function remainingAmeenMs(active: AmeenWindowState): number {
+  return Math.max(0, ameenWindowDurationMs(active) - (performance.now() - activeAmeenReceivedAt));
 }
 
 /**
@@ -315,16 +331,28 @@ function syncAmeenLayout(): void {
  */
 function applyAmeenWindow(next: AmeenWindowState | null): void {
   if (next === null) {
+    activeAmeenWindow = null;
     ameen?.dismiss();
     return;
   }
-  if (quietMode || ameenLedger.has(next.lanternId)) {
+
+  if (activeAmeenWindow?.id !== next.id) {
+    activeAmeenWindow = next;
+    activeAmeenReceivedAt = performance.now();
+  }
+
+  if (quietMode) {
     ameen?.dismiss();
     document.body.dataset.ameenSuppressed = "true";
     return;
   }
+
   document.body.dataset.ameenSuppressed = "false";
-  ameen?.show(next);
+  if (ameenLedger.has(next.lanternId)) {
+    ameen?.dismiss();
+    return;
+  }
+  ameen?.show(next, remainingAmeenMs(next));
 }
 
 function showHospitality(label: string): void {
@@ -430,6 +458,14 @@ function setQuietMode(next: boolean): void {
     updateHospitalityDataset();
   } else {
     releaseHospitality();
+    // Leave Quiet Mode cleanly: a window that arrived while quiet resurfaces
+    // with its true remaining span, one already elapsed stays calmly gone.
+    if (activeAmeenWindow && remainingAmeenMs(activeAmeenWindow) > 1_000) {
+      applyAmeenWindow(activeAmeenWindow);
+    } else {
+      activeAmeenWindow = null;
+      document.body.dataset.ameenSuppressed = "false";
+    }
   }
   updateGlint();
 }
@@ -633,8 +669,7 @@ stationSheet = createStationSheet(hudRoot, {
     document.body.dataset.horizonWithin = String(withinMinutes);
     refreshClockView();
   },
-  onOpenChange(open) {
-    document.body.dataset.sheetOpen = String(open || avatarSheet?.isOpen() === true);
+  onOpenChange() {
     syncAmeenLayout();
     updateGlint();
   },
@@ -653,8 +688,7 @@ avatarSheet = createAvatarSheet(sheetRoot, {
   onQuietChange(quiet) {
     setQuietMode(quiet);
   },
-  onOpenChange(open) {
-    document.body.dataset.sheetOpen = String(open);
+  onOpenChange() {
     syncAmeenLayout();
     updateGlint();
   },
@@ -664,8 +698,7 @@ wheel = createIntentionWheel(sheetRoot, {
   onLight(intentionId, targetHookIndex) {
     lightLantern(intentionId, targetHookIndex);
   },
-  onOpenChange(open) {
-    document.body.dataset.wheelOpen = String(open);
+  onOpenChange() {
     syncAmeenLayout();
     updateGlint();
   },
@@ -676,9 +709,6 @@ ameen = createAmeenWindow(ameenRoot, {
     // One visitor answers each lantern once; the local ledger survives reloads.
     if (!ameenLedger.mark(next.lanternId)) return;
     wsClient.send({ type: "say_ameen", windowId: next.id, lanternId: next.lanternId });
-  },
-  onVisibilityChange() {
-    syncAmeenLayout();
   },
 });
 
@@ -731,6 +761,10 @@ caravans = createCaravanSheets(sheetRoot, {
     pendingJoinCode = code;
     authSheet?.open();
   },
+  onOpenChange() {
+    syncAmeenLayout();
+    updateGlint();
+  },
 });
 
 const dock = createBottomDock(dockRoot, {
@@ -778,8 +812,7 @@ atmosphereSheet = createAtmosphereSheet(sheetRoot, {
   onAuto() {
     resetPreview();
   },
-  onOpenChange(open) {
-    document.body.dataset.sheetOpen = String(open || avatarSheet?.isOpen() === true);
+  onOpenChange() {
     syncAmeenLayout();
     updateGlint();
   },
@@ -799,6 +832,7 @@ document.body.dataset.avatarStyle = JSON.stringify(avatarStyle);
 document.body.dataset.quietMode = String(quietMode);
 document.body.dataset.quietBuffered = "0";
 document.body.dataset.sheetOpen = "false";
+document.body.dataset.wheelOpen = "false";
 document.body.dataset.hideUi = String(loadHideUi());
 document.body.dataset.lanternHookPoints = "[]";
 document.body.dataset.litLanterns = "0";
@@ -810,7 +844,6 @@ document.body.dataset.ameenHeld = "false";
 document.body.dataset.ameenWindowId = "";
 document.body.dataset.ameenLanternId = "";
 document.body.dataset.ameenResonanceTier = "0";
-document.body.dataset.ameenResonanceCount = "0";
 document.body.dataset.ameenSuppressed = "false";
 
 scene.start();
@@ -959,8 +992,6 @@ async function startRealtime(): Promise<void> {
         } else if (message.type === "ameen_window") {
           applyAmeenWindow(message.window);
         } else if (message.type === "ameen_resonance") {
-          ameenResonances += 1;
-          document.body.dataset.ameenResonanceCount = String(ameenResonances);
           if (quietMode) {
             document.body.dataset.ameenSuppressed = "true";
             return;

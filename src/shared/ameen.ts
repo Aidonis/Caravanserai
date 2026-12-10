@@ -1,10 +1,12 @@
 import {
   AMEEN_BREATHING_GAP_MS,
+  AMEEN_GIVEN_STORAGE_KEY,
   AMEEN_QUEUE_CAP,
   AMEEN_WINDOW_MS,
 } from "./constants";
 import { isIntentionId } from "./intentions";
 import type { AmeenWindowState, IntentionId } from "./types";
+import { isRecord } from "./validation";
 
 /** A lantern that has been lit while another Ameen Window is live. */
 export interface AmeenPendingIntention {
@@ -53,6 +55,24 @@ function openWindow(
   };
 }
 
+/** The earliest moment a queued intention may surface from the calm gap. */
+function ameenReadyAt(state: AmeenPacingState, now: number): number {
+  return state.lastWindowEndedAt === null
+    ? now
+    : state.lastWindowEndedAt + AMEEN_BREATHING_GAP_MS;
+}
+
+/** Open one window only when the breathing gap has fully elapsed. */
+function openIfReady(
+  state: AmeenPacingState,
+  pending: AmeenPendingIntention,
+  now: number,
+): AmeenPacingEvent | null {
+  if (now < ameenReadyAt(state, now)) return null;
+  state.window = openWindow(state, pending, now);
+  return { type: "opened", window: state.window };
+}
+
 /**
  * Advance the clock lazily: close an expired window, wait out the calm
  * breathing gap, then surface the next FIFO intention. Returns the events the
@@ -71,16 +91,11 @@ export function advanceAmeenPacing(
   }
 
   if (state.window === null && state.queue.length > 0) {
-    const readyAt =
-      state.lastWindowEndedAt === null
-        ? now
-        : state.lastWindowEndedAt + AMEEN_BREATHING_GAP_MS;
-    if (now >= readyAt) {
-      const next = state.queue.shift();
-      if (next) {
-        state.window = openWindow(state, next, now);
-        events.push({ type: "opened", window: state.window });
-      }
+    const next = state.queue[0];
+    const opened = next ? openIfReady(state, next, now) : null;
+    if (opened) {
+      state.queue.shift();
+      events.push(opened);
     }
   }
 
@@ -115,13 +130,9 @@ export function enqueueAmeenWindow(
     return events;
   }
 
-  const readyAt =
-    state.lastWindowEndedAt === null
-      ? now
-      : state.lastWindowEndedAt + AMEEN_BREATHING_GAP_MS;
-  if (now >= readyAt) {
-    state.window = openWindow(state, pending, now);
-    events.push({ type: "opened", window: state.window });
+  const opened = openIfReady(state, pending, now);
+  if (opened) {
+    events.push(opened);
     return events;
   }
 
@@ -150,7 +161,6 @@ export function resonanceTierForCount(count: number): number {
   return 4;
 }
 
-const AMEEN_GIVEN_KEY = "caravan:ameenGiven";
 const AMEEN_GIVEN_CAP = 200;
 
 /** Minimal storage shape shared by localStorage and the in-memory unit tests. */
@@ -172,7 +182,7 @@ export interface AmeenGivenLedger {
  */
 export function createAmeenGivenLedger(
   store: AmeenLedgerStore | null,
-  key = AMEEN_GIVEN_KEY,
+  key = AMEEN_GIVEN_STORAGE_KEY,
 ): AmeenGivenLedger {
   const read = (): string[] => {
     if (!store) return [];
@@ -212,8 +222,15 @@ export function createAmeenGivenLedger(
   };
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
+/**
+ * The worker-authored span of one Ameen Window. The client dims for this
+ * relative duration instead of `expiresAt - Date.now()`, so a device clock
+ * skewed against the server can neither shorten nor stretch the ~9 s pause.
+ */
+export function ameenWindowDurationMs(window: AmeenWindowState): number {
+  const span = window.expiresAt - window.startedAt;
+  if (!Number.isFinite(span) || span <= 0) return AMEEN_WINDOW_MS;
+  return Math.min(span, AMEEN_WINDOW_MS);
 }
 
 /** Strict wire validation for AmeenWindowState (zero per-player fields). */

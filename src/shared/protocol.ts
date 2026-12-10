@@ -3,6 +3,7 @@ import { isValidAvatarStyle } from "./avatar";
 import { AVATAR_STATE_IDS, PROTOCOL_VERSION } from "./constants";
 import { isIntentionId } from "./intentions";
 import { LANTERN_HOOK_COUNT, isLanternHooks, isLanternOnWall } from "./lanterns";
+import { isRecord } from "./validation";
 import type {
   AmeenWindowState,
   AvatarState,
@@ -153,10 +154,6 @@ export type ServerMessage =
   | LanternCooldownMessage
   | AmeenWindowMessage
   | AmeenResonanceMessage;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
 
 export function isAvatarState(value: unknown): value is AvatarState {
   return typeof value === "string" && (AVATAR_STATE_IDS as readonly string[]).includes(value);

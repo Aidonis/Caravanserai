@@ -1,3 +1,4 @@
+import { ameenWindowDurationMs } from "../../shared/ameen";
 import { AMEEN_HELD_DISMISS_MS } from "../../shared/constants";
 import { COPY } from "../../shared/copy";
 import { intentionById } from "../../shared/intentions";
@@ -6,15 +7,17 @@ import type { AmeenWindowState } from "../../shared/types";
 export interface AmeenWindowOptions {
   /** Fires once per lantern; the caller records local once-per-lantern memory. */
   onSayAmeen(window: AmeenWindowState): void;
-  onVisibilityChange?(visible: boolean): void;
 }
 
 export interface AmeenWindow {
-  show(window: AmeenWindowState): void;
+  /**
+   * `remainingMs` is measured from the worker-authored window span minus the
+   * local time already elapsed, never from `expiresAt - Date.now()`, so a
+   * skewed device clock cannot cut the pause short or stretch it.
+   */
+  show(window: AmeenWindowState, remainingMs?: number): void;
   updateResonance(resonanceTier: number): void;
   dismiss(): void;
-  isVisible(): boolean;
-  current(): AmeenWindowState | null;
   destroy(): void;
 }
 
@@ -84,7 +87,6 @@ export function createAmeenWindow(
     document.body.dataset.ameenWindowId = currentWindow?.id ?? "";
     document.body.dataset.ameenLanternId = currentWindow?.lanternId ?? "";
     document.body.dataset.ameenResonanceTier = String(currentWindow?.resonanceTier ?? 0);
-    options.onVisibilityChange?.(currentWindow !== null);
   };
 
   const clearTimers = (): void => {
@@ -109,7 +111,7 @@ export function createAmeenWindow(
     syncChrome();
   };
 
-  const show = (next: AmeenWindowState): void => {
+  const show = (next: AmeenWindowState, remainingMs?: number): void => {
     clearTimers();
     currentWindow = next;
     held = false;
@@ -122,7 +124,8 @@ export function createAmeenWindow(
     button.removeAttribute("aria-disabled");
 
     // Soft dim across the remaining window; there are never ticking numerals.
-    const remaining = Math.max(350, next.expiresAt - Date.now());
+    const span = remainingMs ?? ameenWindowDurationMs(next);
+    const remaining = Math.max(350, Math.round(span));
     root.style.setProperty("--ameen-dim-ms", `${remaining}ms`);
     root.classList.remove("is-dimming");
     void root.offsetWidth;
@@ -170,12 +173,6 @@ export function createAmeenWindow(
     dismiss() {
       if (currentWindow === null && root.hidden) return;
       hide();
-    },
-    isVisible() {
-      return currentWindow !== null;
-    },
-    current() {
-      return currentWindow;
     },
     destroy() {
       clearTimers();
