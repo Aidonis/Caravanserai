@@ -25,10 +25,20 @@ export interface WelcomeMessage {
   protocol: typeof PROTOCOL_VERSION;
   stationId: string;
   courtyardId: string;
-  presenceId: string;
+  connectionId: string;
   majlisIndex: number;
   seatIndex: number;
   snapshot: VisitorSnapshot[];
+}
+
+/**
+ * Sent just before a full Courtyard closes the socket, so the client can ask
+ * the Station for another Courtyard instead of retrying the same one.
+ */
+export interface OverflowMessage {
+  type: "overflow";
+  stationId: string;
+  courtyardId: string;
 }
 
 export interface SnapshotMessage {
@@ -38,10 +48,10 @@ export interface SnapshotMessage {
 
 export interface TeaSharedMessage {
   type: "tea_shared";
-  presenceId: string;
+  connectionId: string;
 }
 
-export type ServerMessage = WelcomeMessage | SnapshotMessage | TeaSharedMessage;
+export type ServerMessage = WelcomeMessage | SnapshotMessage | TeaSharedMessage | OverflowMessage;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -54,7 +64,7 @@ export function isAvatarState(value: unknown): value is AvatarState {
 export function isVisitorSnapshot(value: unknown): value is VisitorSnapshot {
   if (!isRecord(value)) return false;
   return (
-    typeof value.presenceId === "string" &&
+    typeof value.connectionId === "string" &&
     isValidAvatarStyle(value.avatarStyle) &&
     isAvatarState(value.avatarState) &&
     typeof value.majlisIndex === "number" &&
@@ -104,7 +114,7 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       parsed.protocol !== PROTOCOL_VERSION ||
       typeof parsed.stationId !== "string" ||
       typeof parsed.courtyardId !== "string" ||
-      typeof parsed.presenceId !== "string" ||
+      typeof parsed.connectionId !== "string" ||
       typeof parsed.majlisIndex !== "number" ||
       typeof parsed.seatIndex !== "number" ||
       !Array.isArray(parsed.snapshot) ||
@@ -118,8 +128,15 @@ export function parseServerMessage(raw: string): ServerMessage | null {
     if (!Array.isArray(parsed.snapshot) || !parsed.snapshot.every(isVisitorSnapshot)) return null;
     return parsed as unknown as SnapshotMessage;
   }
-  if (parsed.type === "tea_shared" && typeof parsed.presenceId === "string") {
-    return { type: "tea_shared", presenceId: parsed.presenceId };
+  if (parsed.type === "tea_shared" && typeof parsed.connectionId === "string") {
+    return { type: "tea_shared", connectionId: parsed.connectionId };
+  }
+  if (
+    parsed.type === "overflow" &&
+    typeof parsed.stationId === "string" &&
+    typeof parsed.courtyardId === "string"
+  ) {
+    return { type: "overflow", stationId: parsed.stationId, courtyardId: parsed.courtyardId };
   }
   return null;
 }

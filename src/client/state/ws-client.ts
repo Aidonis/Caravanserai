@@ -1,6 +1,6 @@
 import { PartySocket } from "partysocket";
 
-import { COURTYARD_WS_PARTY } from "../../shared/constants";
+import { COURTYARD_FULL_CLOSE_CODE, COURTYARD_WS_PARTY } from "../../shared/constants";
 import { parseServerMessage, type ClientMessage, type IdentifyMessage, type ServerMessage } from "../../shared/protocol";
 
 export type CourtyardConnectionState = "connecting" | "open" | "closed";
@@ -12,9 +12,12 @@ export interface CourtyardConnection {
 
 export interface ConnectCourtyardOptions {
   courtyardId: string;
+  stationId: string;
   identify: IdentifyMessage;
   onMessage(message: ServerMessage): void;
   onState(state: CourtyardConnectionState): void;
+  /** The Courtyard was full; ask the Station for another one. */
+  onOverflow(): void;
 }
 
 /** One socket, one Courtyard: partysocket reconnects quietly on its own. */
@@ -23,7 +26,18 @@ export function connectCourtyard(options: ConnectCourtyardOptions): CourtyardCon
     host: window.location.host,
     party: COURTYARD_WS_PARTY,
     room: options.courtyardId,
+    query: { station: options.stationId },
+    // A full Courtyard must not be retried; the Station will route elsewhere.
+    shouldReconnectOnClose: (event) => event.code !== COURTYARD_FULL_CLOSE_CODE,
   });
+
+  let handledOverflow = false;
+  const handleOverflow = () => {
+    if (handledOverflow) return;
+    handledOverflow = true;
+    socket.close(COURTYARD_FULL_CLOSE_CODE, "courtyard_full");
+    options.onOverflow();
+  };
 
   socket.addEventListener("open", () => {
     options.onState("open");
@@ -32,10 +46,21 @@ export function connectCourtyard(options: ConnectCourtyardOptions): CourtyardCon
 
   socket.addEventListener("message", (event) => {
     const message = parseServerMessage(String(event.data));
-    if (message) options.onMessage(message);
+    if (!message) return;
+    if (message.type === "overflow") {
+      handleOverflow();
+      return;
+    }
+    options.onMessage(message);
   });
 
-  socket.addEventListener("close", () => options.onState("closed"));
+  socket.addEventListener("close", (event) => {
+    if (event.code === COURTYARD_FULL_CLOSE_CODE) {
+      handleOverflow();
+      return;
+    }
+    options.onState("closed");
+  });
   socket.addEventListener("error", () => options.onState("closed"));
 
   return {

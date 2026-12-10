@@ -6,6 +6,13 @@ export const MAJLIS_SEATS_PER_CLUSTER = 5;
 export const COURTYARD_CAPACITY = COURTYARD_MAJLIS_COUNT * MAJLIS_SEATS_PER_CLUSTER;
 
 /**
+ * A full Courtyard refuses the connection instead of growing past its cap.
+ * The client recognises this close code and re-routes through the Station.
+ */
+export const COURTYARD_FULL_CLOSE_CODE = 4001;
+export const COURTYARD_FULL_CLOSE_REASON = "courtyard_full";
+
+/**
  * Seat angles around an open-front hexagon (y-up world space).
  * The camera-facing edge at -PI/2 is deliberately left empty so the tea tray and
  * every avatar stay unoccluded. Seat 0 sits on the back edge, centred on PI/2.
@@ -59,7 +66,6 @@ export const AVATAR_PALETTES = [
 ] as const;
 
 export const DEFAULT_STATION_ID = "global";
-export const DEFAULT_COURTYARD_ID = "courtyard-global";
 export const COURTYARD_WS_PARTY = "courtyard";
 
 export const PROTOCOL_VERSION = 1;

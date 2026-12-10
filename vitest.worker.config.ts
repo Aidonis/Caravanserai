@@ -10,5 +10,7 @@ export default defineConfig({
   test: {
     name: "worker",
     include: ["tests/worker/**/*.test.ts"],
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
   },
 });

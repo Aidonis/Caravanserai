@@ -1,18 +1,22 @@
-import { Server, type Connection } from "partyserver";
+import { Server, type Connection, type ConnectionContext } from "partyserver";
 
 import { generateAvatarStyle } from "../shared/avatar";
 import {
-  COURTYARD_MAJLIS_COUNT,
+  COURTYARD_CAPACITY,
+  COURTYARD_FULL_CLOSE_CODE,
+  COURTYARD_FULL_CLOSE_REASON,
   COURTYARD_WS_PARTY,
   DEFAULT_STATION_ID,
   MAJLIS_SEATS_PER_CLUSTER,
+  PROTOCOL_VERSION,
 } from "../shared/constants";
 import { parseClientMessage } from "../shared/protocol";
 import type { AvatarState, AvatarStyle, VisitorSnapshot } from "../shared/types";
 import type { Env } from "./env";
 
 interface CourtyardVisitor {
-  presenceId: string;
+  connectionId: string;
+  stationId: string;
   avatarStyle: AvatarStyle;
   avatarState: AvatarState;
   quietMode: boolean;
@@ -21,17 +25,28 @@ interface CourtyardVisitor {
 }
 
 function seatForIndex(seatIndex: number): { majlisIndex: number; seatIndex: number } | null {
-  if (seatIndex < 0 || seatIndex >= COURTYARD_MAJLIS_COUNT * MAJLIS_SEATS_PER_CLUSTER) return null;
+  if (seatIndex < 0 || seatIndex >= COURTYARD_CAPACITY) return null;
   return {
     majlisIndex: Math.floor(seatIndex / MAJLIS_SEATS_PER_CLUSTER),
     seatIndex: seatIndex % MAJLIS_SEATS_PER_CLUSTER,
   };
 }
 
+function stationIdFromRequest(request: Request): string {
+  try {
+    const station = new URL(request.url).searchParams.get("station");
+    return station && station.length > 0 ? station : DEFAULT_STATION_ID;
+  } catch {
+    return DEFAULT_STATION_ID;
+  }
+}
+
 /**
  * CourtyardDO is 100% ephemeral by design (Spec #22 §2): zero SQLite writes.
- * Ticket #23 fills seat 0 of Majlis 0 first and broadcasts anonymous silhouettes
- * only — never a displayName, userId, email or session token.
+ * It enforces the race-free cap of thirty visitors, seats each one in a
+ * discrete open-front Majlis slot, and reports its occupancy back to StationDO
+ * so empty Courtyards dissolve from the Station directory. Presence payloads
+ * are strictly nameless.
  */
 export class CourtyardDO extends Server<Env> {
   private readonly visitors = new Map<string, CourtyardVisitor>();
@@ -41,15 +56,27 @@ export class CourtyardDO extends Server<Env> {
     this.visitors.clear();
   }
 
-  onConnect(connection: Connection): void {
+  async onConnect(connection: Connection, ctx: ConnectionContext): Promise<void> {
+    const stationId = stationIdFromRequest(ctx.request);
+
     const seat = this.nextFreeSeat();
-    if (!seat) {
-      connection.close(4001, "Courtyard is full");
+    if (!seat || this.visitors.size >= COURTYARD_CAPACITY) {
+      // Structured overflow signal first, then the close code the client
+      // watches for so it can re-route through StationDO.
+      connection.send(
+        JSON.stringify({
+          type: "overflow" as const,
+          stationId,
+          courtyardId: this.name,
+        }),
+      );
+      connection.close(COURTYARD_FULL_CLOSE_CODE, COURTYARD_FULL_CLOSE_REASON);
       return;
     }
 
     const visitor: CourtyardVisitor = {
-      presenceId: crypto.randomUUID(),
+      connectionId: connection.id,
+      stationId,
       avatarStyle: generateAvatarStyle(),
       avatarState: "travelling",
       quietMode: false,
@@ -58,12 +85,16 @@ export class CourtyardDO extends Server<Env> {
     };
     this.visitors.set(connection.id, visitor);
 
+    // Publish occupancy before welcoming so the Station directory is current
+    // by the time the next visitor asks where to sit.
+    await this.reportOccupancy(stationId);
+
     const welcome = {
       type: "welcome" as const,
-      protocol: 1 as const,
-      stationId: DEFAULT_STATION_ID,
+      protocol: PROTOCOL_VERSION,
+      stationId,
       courtyardId: this.name,
-      presenceId: visitor.presenceId,
+      connectionId: visitor.connectionId,
       majlisIndex: visitor.majlisIndex,
       seatIndex: visitor.seatIndex,
       snapshot: this.snapshot(),
@@ -94,14 +125,33 @@ export class CourtyardDO extends Server<Env> {
         this.broadcastSnapshot();
         break;
       case "pass_tea":
-        this.broadcast(JSON.stringify({ type: "tea_shared", presenceId: visitor.presenceId }));
+        this.broadcast(JSON.stringify({ type: "tea_shared", connectionId: visitor.connectionId }));
         break;
     }
   }
 
-  onClose(connection: Connection): void {
+  async onClose(connection: Connection): Promise<void> {
+    const visitor = this.visitors.get(connection.id);
     this.visitors.delete(connection.id);
+    await this.reportOccupancy(visitor?.stationId ?? DEFAULT_STATION_ID);
     this.broadcastSnapshot();
+  }
+
+  private async reportOccupancy(stationId: string): Promise<void> {
+    try {
+      const stub = this.env.Station.get(this.env.Station.idFromName(stationId));
+      await stub.fetch("https://station/report", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          courtyardId: this.name,
+          occupancy: this.visitors.size,
+          capacity: COURTYARD_CAPACITY,
+        }),
+      });
+    } catch {
+      // The Courtyard stays available even if the directory is unreachable.
+    }
   }
 
   private nextFreeSeat(): { majlisIndex: number; seatIndex: number } | null {
@@ -109,7 +159,7 @@ export class CourtyardDO extends Server<Env> {
     for (const visitor of this.visitors.values()) {
       taken.add(`${visitor.majlisIndex}:${visitor.seatIndex}`);
     }
-    for (let index = 0; index < COURTYARD_MAJLIS_COUNT * MAJLIS_SEATS_PER_CLUSTER; index++) {
+    for (let index = 0; index < COURTYARD_CAPACITY; index++) {
       const seat = seatForIndex(index);
       if (seat && !taken.has(`${seat.majlisIndex}:${seat.seatIndex}`)) return seat;
     }
@@ -118,7 +168,7 @@ export class CourtyardDO extends Server<Env> {
 
   private snapshot(): VisitorSnapshot[] {
     return [...this.visitors.values()].map((visitor) => ({
-      presenceId: visitor.presenceId,
+      connectionId: visitor.connectionId,
       avatarStyle: visitor.avatarStyle,
       avatarState: visitor.avatarState,
       majlisIndex: visitor.majlisIndex,
@@ -132,5 +182,5 @@ export class CourtyardDO extends Server<Env> {
   }
 }
 
-/** The local walking-skeleton Courtyard room name (station-wide for now). */
+/** The local Courtyard party namespace. */
 export const COURTYARD_PARTY = COURTYARD_WS_PARTY;

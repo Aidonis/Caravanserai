@@ -1,6 +1,6 @@
 import * as THREE from "three";
 
-import { OPEN_FRONT_HEX_5_ANGLES } from "../../shared/constants";
+import { MAJLIS_CLUSTER_SLOTS, majlisSeatPoint } from "../../shared/courtyard-layout";
 import type { AvatarStyle, VisitorSnapshot } from "../../shared/types";
 import { createAvatarMesh, disposeAvatar } from "./avatar-mesh";
 import { createPlateMaterial } from "./plate-shader";
@@ -8,14 +8,17 @@ import { createStageRenderer, VIEW_HEIGHT, type StageRenderer } from "./renderer
 import { createSkyMaterial, type SkyUniforms } from "./sky-shader";
 
 const PLATE_URL = "/plates/station-asym.jpg";
-const MAJLIS_CENTER = { x: -3, y: -43 };
-const MAJLIS_RADIUS = 10;
-const AVATAR_SCALE = 4.2;
+const FOUNTAIN = { x: 0, y: -16 };
+const AVATAR_SCALE = 2.35;
 
 interface AvatarEntry {
   group: THREE.Group;
-  styleKey: string;
   appearanceKey: string;
+}
+
+interface ClusterGlow {
+  sprite: THREE.Sprite;
+  clusterIndex: number;
 }
 
 export interface CourtyardSceneOptions {
@@ -26,18 +29,10 @@ export interface CourtyardScene {
   start(): void;
   stop(): void;
   pulseWarmth(): void;
-  setSelfPresence(presenceId: string): void;
+  setSelf(connectionId: string, majlisIndex: number): void;
   applySnapshot(snapshot: VisitorSnapshot[]): void;
   markConnected(): void;
   dispose(): void;
-}
-
-function seatPoint(seatIndex: number): { x: number; y: number } {
-  const angle = OPEN_FRONT_HEX_5_ANGLES[seatIndex % OPEN_FRONT_HEX_5_ANGLES.length];
-  return {
-    x: MAJLIS_CENTER.x + Math.cos(angle) * MAJLIS_RADIUS,
-    y: MAJLIS_CENTER.y + Math.sin(angle) * MAJLIS_RADIUS * 0.55,
-  };
 }
 
 function makeGlowTexture(): THREE.CanvasTexture {
@@ -55,6 +50,91 @@ function makeGlowTexture(): THREE.CanvasTexture {
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   return texture;
+}
+
+/**
+ * A translucent woven hexagon with its camera-facing bottom edge left open.
+ * The painted plate stays visible underneath while the cluster still reads as
+ * a distinct open-front Majlis.
+ */
+function makeHexClusterMark(radius: number, color: number, hero: boolean): THREE.Group {
+  const group = new THREE.Group();
+
+  const fill = new THREE.Mesh(
+    new THREE.CircleGeometry(radius, 6),
+    new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: hero ? 0.2 : 0.12,
+      depthWrite: false,
+    }),
+  );
+  fill.scale.set(1, 0.52, 1);
+  fill.position.z = 0.02;
+  group.add(fill);
+
+  // Five of the six hexagon edges; the edge nearest the camera is omitted.
+  const points: number[] = [];
+  const vertices = Array.from({ length: 6 }, (_, index) => {
+    const angle = (index * Math.PI) / 3;
+    return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius * 0.52 };
+  });
+  for (let index = 0; index < vertices.length; index++) {
+    if (index === 4) continue;
+    const from = vertices[index];
+    const to = vertices[(index + 1) % vertices.length];
+    points.push(from.x, from.y, 0.06, to.x, to.y, 0.06);
+  }
+
+  const outline = new THREE.BufferGeometry();
+  outline.setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
+  group.add(
+    new THREE.LineSegments(
+      outline,
+      new THREE.LineBasicMaterial({
+        color: hero ? 0xf5c77e : 0x9c7f8f,
+        transparent: true,
+        opacity: hero ? 0.55 : 0.3,
+        depthWrite: false,
+      }),
+    ),
+  );
+
+  return group;
+}
+
+/** A small brass tea tray and dallah at the heart of every Majlis. */
+function buildTeaTray(): THREE.Group {
+  const group = new THREE.Group();
+
+  const top = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.35, 1.28, 0.24, 12),
+    new THREE.MeshStandardMaterial({
+      color: 0xb98b4f,
+      roughness: 0.35,
+      metalness: 0.7,
+      emissive: 0x3a2410,
+      emissiveIntensity: 0.5,
+    }),
+  );
+  top.rotation.x = Math.PI / 2;
+  top.scale.set(1, 1, 0.42);
+  group.add(top);
+
+  const dallah = new THREE.Mesh(
+    new THREE.ConeGeometry(0.42, 1.05, 8),
+    new THREE.MeshStandardMaterial({
+      color: 0xd2a25e,
+      roughness: 0.3,
+      metalness: 0.72,
+      emissive: 0x4a2c12,
+      emissiveIntensity: 0.7,
+    }),
+  );
+  dallah.position.set(-0.2, 0.62, 0.5);
+  group.add(dallah);
+
+  return group;
 }
 
 export function createCourtyardScene(
@@ -106,9 +186,8 @@ export function createCourtyardScene(
   scene.add(rim);
 
   const warmthLight = new THREE.PointLight(0xffb066, 0, 60, 1.6);
-  warmthLight.position.set(MAJLIS_CENTER.x, MAJLIS_CENTER.y + 6, 8);
+  warmthLight.position.set(FOUNTAIN.x, FOUNTAIN.y + 6, 8);
   scene.add(warmthLight);
-
 
   const glowTexture = makeGlowTexture();
   const floorGlow = new THREE.Sprite(
@@ -116,13 +195,13 @@ export function createCourtyardScene(
       map: glowTexture,
       color: 0xffbd78,
       transparent: true,
-      opacity: 0.26,
+      opacity: 0.22,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     }),
   );
-  floorGlow.scale.set(11, 4.2, 1);
-  floorGlow.position.set(MAJLIS_CENTER.x, MAJLIS_CENTER.y + 2.2, 1.2);
+  floorGlow.scale.set(34, 14, 1);
+  floorGlow.position.set(FOUNTAIN.x, FOUNTAIN.y + 2.2, 1.2);
   scene.add(floorGlow);
 
   const warmth = new THREE.Sprite(
@@ -136,28 +215,62 @@ export function createCourtyardScene(
     }),
   );
   warmth.scale.set(48, 32, 1);
-  warmth.position.set(MAJLIS_CENTER.x, MAJLIS_CENTER.y + 10, 4);
+  warmth.position.set(FOUNTAIN.x, FOUNTAIN.y + 10, 4);
   scene.add(warmth);
 
+  // All six open-front hex Majlis clusters are staged from the start; only the
+  // silhouettes are populated by presence snapshots.
+  const rugColors = [0x6d2f33, 0x2f3d5c, 0x2c5049, 0x6b4529, 0x4c3349, 0x5c3630];
+  const clusterGlows: ClusterGlow[] = [];
+
+  for (let slotIndex = 0; slotIndex < MAJLIS_CLUSTER_SLOTS.length; slotIndex++) {
+    const slot = MAJLIS_CLUSTER_SLOTS[slotIndex];
+    const cluster = new THREE.Group();
+    cluster.position.set(slot.x, slot.y, 0.6);
+    cluster.add(makeHexClusterMark(slot.radius, rugColors[slotIndex % rugColors.length], slotIndex === 0));
+
+    const tray = buildTeaTray();
+    tray.position.set(0, 0.55, 0.7);
+    tray.scale.setScalar(slot.scale * 0.92);
+    cluster.add(tray);
+
+    const glow = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: glowTexture,
+        color: 0xffc478,
+        transparent: true,
+        opacity: 0.1,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    );
+    glow.scale.set(slot.radius * 2.1, slot.radius * 1.2, 1);
+    glow.position.set(0, 1.4, 1.1);
+    cluster.add(glow);
+    clusterGlows.push({ sprite: glow, clusterIndex: slotIndex });
+
+    scene.add(cluster);
+  }
+
   const avatars = new Map<string, AvatarEntry>();
-  let selfPresenceId: string | null = null;
+  let selfConnectionId: string | null = null;
+  let localMajlisIndex = 0;
   let warmthLevel = 0;
   let animationFrame = 0;
   let running = false;
   let startedAt = 0;
 
-  const buildAvatar = (key: string, style: AvatarStyle, seatIndex: number, isSelf: boolean) => {
+  const buildAvatar = (key: string, style: AvatarStyle, majlisIndex: number, seatIndex: number, isSelf: boolean) => {
+    const point = majlisSeatPoint(majlisIndex, seatIndex, localMajlisIndex);
     const group = createAvatarMesh(style, isSelf);
-    const point = seatPoint(seatIndex);
-    group.position.set(point.x, point.y, 2 + seatIndex * 0.01);
-    group.scale.setScalar(AVATAR_SCALE);
+    group.position.set(point.x, point.y, point.z);
+    group.scale.setScalar(AVATAR_SCALE * point.scale);
     group.userData.baseY = point.y;
-    group.userData.phase = (seatIndex * 1.7) % (Math.PI * 2);
+    group.userData.phase = ((majlisIndex * 5 + seatIndex) * 1.7) % (Math.PI * 2);
     scene.add(group);
     avatars.set(key, {
       group,
-      styleKey: JSON.stringify(style),
-      appearanceKey: `${JSON.stringify(style)}|${seatIndex}|${isSelf}`,
+      appearanceKey: `${JSON.stringify(style)}|${majlisIndex}|${seatIndex}|${localMajlisIndex}|${isSelf}`,
     });
   };
 
@@ -170,29 +283,45 @@ export function createCourtyardScene(
   };
 
   // A provisional local silhouette appears before the socket welcome lands.
-  buildAvatar("local-pending", options.avatarStyle, 0, true);
+  buildAvatar("local-pending", options.avatarStyle, 0, 0, true);
 
   const applySnapshot = (snapshot: VisitorSnapshot[]) => {
-    const local = snapshot.find((visitor) => visitor.presenceId === selfPresenceId);
-    const visible = snapshot.filter((visitor) => visitor.majlisIndex === 0);
-    const keep = new Set<string>();
+    const self = snapshot.find((visitor) => visitor.connectionId === selfConnectionId);
+    if (self) {
+      localMajlisIndex = self.majlisIndex;
+    }
 
-    for (const visitor of visible) {
-      const isSelf = local ? visitor.presenceId === local.presenceId : visitor.seatIndex === 0;
-      const appearanceKey = `${JSON.stringify(visitor.avatarStyle)}|${visitor.seatIndex}|${isSelf}`;
-      keep.add(visitor.presenceId);
-      const existing = avatars.get(visitor.presenceId);
+    const keep = new Set<string>();
+    for (const visitor of snapshot) {
+      const isSelf = visitor.connectionId === selfConnectionId;
+      const appearanceKey = `${JSON.stringify(visitor.avatarStyle)}|${visitor.majlisIndex}|${visitor.seatIndex}|${localMajlisIndex}|${isSelf}`;
+      keep.add(visitor.connectionId);
+      const existing = avatars.get(visitor.connectionId);
       if (existing && existing.appearanceKey === appearanceKey) continue;
-      removeAvatar(visitor.presenceId);
-      buildAvatar(visitor.presenceId, visitor.avatarStyle, visitor.seatIndex, isSelf);
+      removeAvatar(visitor.connectionId);
+      buildAvatar(visitor.connectionId, visitor.avatarStyle, visitor.majlisIndex, visitor.seatIndex, isSelf);
     }
 
     for (const key of [...avatars.keys()]) {
-      if (key === "local-pending" && visible.length > 0) {
-        removeAvatar(key);
+      if (key === "local-pending") {
+        if (snapshot.length > 0) removeAvatar(key);
         continue;
       }
-      if (key !== "local-pending" && !keep.has(key)) removeAvatar(key);
+      if (!keep.has(key)) removeAvatar(key);
+    }
+
+    // Populated clusters gain a passive, wordless warmth glow.
+    const counts = new Array<number>(MAJLIS_CLUSTER_SLOTS.length).fill(0);
+    for (const visitor of snapshot) {
+      if (visitor.majlisIndex >= 0 && visitor.majlisIndex < counts.length) {
+        counts[visitor.majlisIndex] += 1;
+      }
+    }
+    for (const glow of clusterGlows) {
+      // slotIndex 0 is the local cluster; rotate counts the same way as seats.
+      const clusterIndex = (localMajlisIndex + glow.clusterIndex) % MAJLIS_CLUSTER_SLOTS.length;
+      const populated = counts[clusterIndex] ?? 0;
+      (glow.sprite.material as THREE.SpriteMaterial).opacity = populated > 0 ? 0.24 + Math.min(populated, 5) * 0.07 : 0.08;
     }
   };
 
@@ -208,7 +337,7 @@ export function createCourtyardScene(
     for (const entry of avatars.values()) {
       const baseY = Number(entry.group.userData.baseY ?? 0);
       const phase = Number(entry.group.userData.phase ?? 0);
-      entry.group.position.y = baseY + Math.sin(elapsed * 0.7 + phase) * 0.12;
+      entry.group.position.y = baseY + Math.sin(elapsed * 0.7 + phase) * 0.16;
     }
 
     warmthLevel = Math.max(0, warmthLevel - 0.012);
@@ -248,8 +377,9 @@ export function createCourtyardScene(
     pulseWarmth() {
       warmthLevel = 1;
     },
-    setSelfPresence(presenceId) {
-      selfPresenceId = presenceId;
+    setSelf(connectionId, majlisIndex) {
+      selfConnectionId = connectionId;
+      localMajlisIndex = majlisIndex;
     },
     applySnapshot(snapshot) {
       applySnapshot(snapshot);

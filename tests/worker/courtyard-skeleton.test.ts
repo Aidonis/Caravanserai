@@ -67,7 +67,10 @@ describe("Worker HTTP surface", () => {
     const body = parseJson(await response.text());
     expect(body.stationId).toBe("global");
     expect(body.courtyardId).toBeTypeOf("string");
-    expect(body.wsPath).toBe(`/parties/courtyard/${String(body.courtyardId)}`);
+    expect(body.capacity).toBe(30);
+    expect(body.wsPath).toBe(
+      `/parties/courtyard/${encodeURIComponent(String(body.courtyardId))}?station=global`,
+    );
   });
 });
 
@@ -79,7 +82,7 @@ describe("CourtyardDO walking skeleton", () => {
     expect(welcome.type).toBe("welcome");
     expect(welcome.majlisIndex).toBe(0);
     expect(welcome.seatIndex).toBe(0);
-    expect(welcome.presenceId).toMatch(/[\w-]+/);
+    expect(welcome.connectionId).toMatch(/[\w-]+/);
     expect(welcome.snapshot).toHaveLength(1);
     expect(welcome.snapshot[0].seatIndex).toBe(0);
     expect(welcome.snapshot[0].majlisIndex).toBe(0);
@@ -115,7 +118,7 @@ describe("CourtyardDO walking skeleton", () => {
     expect(payload).not.toMatch(/displayName|display_name|userId|user_id|email|@|sessionToken/i);
     for (const entry of welcome.snapshot) {
       expect(Object.keys(entry).sort()).toEqual(
-        ["avatarState", "avatarStyle", "majlisIndex", "presenceId", "quietMode", "seatIndex"].sort(),
+        ["avatarState", "avatarStyle", "connectionId", "majlisIndex", "quietMode", "seatIndex"].sort(),
       );
     }
 
