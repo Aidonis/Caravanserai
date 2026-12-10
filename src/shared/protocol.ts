@@ -1,8 +1,16 @@
+import { isAmeenWindowState } from "./ameen";
 import { isValidAvatarStyle } from "./avatar";
 import { AVATAR_STATE_IDS, PROTOCOL_VERSION } from "./constants";
 import { isIntentionId } from "./intentions";
 import { LANTERN_HOOK_COUNT, isLanternHooks, isLanternOnWall } from "./lanterns";
-import type { AvatarState, AvatarStyle, IntentionId, LanternOnWall, VisitorSnapshot } from "./types";
+import type {
+  AmeenWindowState,
+  AvatarState,
+  AvatarStyle,
+  IntentionId,
+  LanternOnWall,
+  VisitorSnapshot,
+} from "./types";
 
 export interface IdentifyMessage {
   type: "identify";
@@ -47,13 +55,21 @@ export interface LightLanternMessage {
   hookIndex?: number;
 }
 
+/** One-tap collective resonance during the live Ameen Window. */
+export interface SayAmeenMessage {
+  type: "say_ameen";
+  windowId: string;
+  lanternId: string;
+}
+
 export type ClientMessage =
   | IdentifyMessage
   | UpdateStateMessage
   | UpdateQuietMessage
   | UpdateStyleMessage
   | PassTeaMessage
-  | LightLanternMessage;
+  | LightLanternMessage
+  | SayAmeenMessage;
 
 export interface WelcomeMessage {
   type: "welcome";
@@ -66,6 +82,8 @@ export interface WelcomeMessage {
   snapshot: VisitorSnapshot[];
   /** The sixteen physical wall hooks, all dark until someone lights one. */
   lanterns: (LanternOnWall | null)[];
+  /** The live Ameen Window on join, so a late visitor joins the collective pause. */
+  ameenWindow: AmeenWindowState | null;
 }
 
 /**
@@ -104,13 +122,35 @@ export interface LanternCooldownMessage {
   message: string;
 }
 
+/**
+ * The live Ameen Window, or null when it closes. Never carries a per-player
+ * list, name, participant count or ticking numeric countdown.
+ */
+export interface AmeenWindowMessage {
+  type: "ameen_window";
+  window: AmeenWindowState | null;
+}
+
+/**
+ * One coalesced collective resonance. Only the shared warmth tier travels;
+ * sender identities and numeric participation stay private.
+ */
+export interface AmeenResonanceMessage {
+  type: "ameen_resonance";
+  windowId: string;
+  lanternId: string;
+  resonanceTier: number;
+}
+
 export type ServerMessage =
   | WelcomeMessage
   | SnapshotMessage
   | TeaRippleMessage
   | OverflowMessage
   | LanternsMessage
-  | LanternCooldownMessage;
+  | LanternCooldownMessage
+  | AmeenWindowMessage
+  | AmeenResonanceMessage;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -162,6 +202,23 @@ export function parseClientMessage(raw: string): ClientMessage | null {
   if (parsed.type === "pass_tea") {
     return { type: "pass_tea" };
   }
+  if (parsed.type === "say_ameen") {
+    if (
+      typeof parsed.windowId !== "string" ||
+      parsed.windowId.length === 0 ||
+      parsed.windowId.length > 128 ||
+      typeof parsed.lanternId !== "string" ||
+      parsed.lanternId.length === 0 ||
+      parsed.lanternId.length > 128
+    ) {
+      return null;
+    }
+    return {
+      type: "say_ameen",
+      windowId: parsed.windowId,
+      lanternId: parsed.lanternId,
+    };
+  }
   if (parsed.type === "light_lantern") {
     if (
       !isIntentionId(parsed.intentionId) ||
@@ -211,7 +268,8 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       typeof parsed.seatIndex !== "number" ||
       !Array.isArray(parsed.snapshot) ||
       !parsed.snapshot.every(isVisitorSnapshot) ||
-      !isLanternHooks(parsed.lanterns)
+      !isLanternHooks(parsed.lanterns) ||
+      (parsed.ameenWindow !== null && !isAmeenWindowState(parsed.ameenWindow))
     ) {
       return null;
     }
@@ -246,6 +304,30 @@ export function parseServerMessage(raw: string): ServerMessage | null {
   }
   if (parsed.type === "lantern_cooldown" && typeof parsed.message === "string" && parsed.message.length > 0) {
     return { type: "lantern_cooldown", message: parsed.message };
+  }
+  if (parsed.type === "ameen_window") {
+    if (parsed.window !== null && !isAmeenWindowState(parsed.window)) return null;
+    return { type: "ameen_window", window: parsed.window };
+  }
+  if (parsed.type === "ameen_resonance") {
+    if (
+      typeof parsed.windowId !== "string" ||
+      parsed.windowId.length === 0 ||
+      typeof parsed.lanternId !== "string" ||
+      parsed.lanternId.length === 0 ||
+      typeof parsed.resonanceTier !== "number" ||
+      !Number.isInteger(parsed.resonanceTier) ||
+      parsed.resonanceTier < 1 ||
+      parsed.resonanceTier > 4
+    ) {
+      return null;
+    }
+    return {
+      type: "ameen_resonance",
+      windowId: parsed.windowId,
+      lanternId: parsed.lanternId,
+      resonanceTier: parsed.resonanceTier,
+    };
   }
   return null;
 }

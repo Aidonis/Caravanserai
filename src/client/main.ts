@@ -18,6 +18,7 @@ import {
 } from "../shared/prayer-clock";
 import { resolveStationFromTimeZone, STATIONS, type Station, type StationId } from "../shared/stations";
 import type {
+  AmeenWindowState,
   AvatarState,
   AvatarStyle,
   CourtyardJoin,
@@ -36,6 +37,7 @@ import {
 } from "./state/session-preview";
 import { loadStationPrayerDay, resolveDisplayTimeZone } from "./state/station-clock";
 import {
+  createAmeenLedger,
   ensureAnonToken,
   loadAvatarState,
   loadAvatarStyle,
@@ -50,6 +52,7 @@ import {
   savePreferredStationId,
 } from "./state/storage";
 import { connectCourtyard, type CourtyardConnection } from "./state/ws-client";
+import { createAmeenWindow, type AmeenWindow } from "./ui/ameen-window";
 import { createAtmosphereSheet, type AtmosphereSheet } from "./ui/atmosphere-sheet";
 import { createAuthSheet, type AuthSheet } from "./ui/auth-sheet";
 import { createAvatarSheet, type AvatarSheet } from "./ui/avatar-sheet";
@@ -71,6 +74,7 @@ const canvas = requireElement<HTMLCanvasElement>('[data-testid="scene-canvas"]')
 const hudRoot = requireElement<HTMLElement>("#hud-root");
 const dockRoot = requireElement<HTMLElement>("#dock-root");
 const sheetRoot = requireElement<HTMLElement>("#sheet-root");
+const ameenRoot = requireElement<HTMLElement>("#ameen-root");
 const diegeticRoot = requireElement<HTMLElement>("#diegetic-root");
 const ripple = requireElement<HTMLElement>('[data-testid="warmth-ripple"]');
 
@@ -102,6 +106,9 @@ let currentPrayerWindow = "Iftar Glow";
 let pendingLanternSource: { x: number; y: number } | null = null;
 let lastPointer: { x: number; y: number } | null = null;
 let lanternLitEvents = 0;
+let ameen: AmeenWindow | null = null;
+const ameenLedger = createAmeenLedger();
+let ameenResonances = 0;
 
 // Any tap can be the origin of a lantern's ember flight, including the dock and
 // the wheel petals themselves.
@@ -264,6 +271,39 @@ function updateHospitalityDataset(): void {
   document.body.dataset.quietBuffered = String(hospitality.size());
 }
 
+/**
+ * Keep the Ameen Window clear of open bottom sheets and the 8-icon wheel.
+ * Sheets lift their bottom edge; the wheel gets the window stacked above it.
+ */
+function syncAmeenLayout(): void {
+  const sheetOpen =
+    avatarSheet?.isOpen() === true ||
+    stationSheet?.isOpen() === true ||
+    atmosphereSheet?.isOpen() === true ||
+    authSheet?.isOpen() === true;
+  const wheelOpen = wheel?.isOpen() === true;
+  document.body.classList.toggle("ameen-sheet-open", sheetOpen);
+  document.body.classList.toggle("ameen-wheel-open", wheelOpen);
+}
+
+/**
+ * Show the live collective pause, or hide it in Quiet Mode or for a lantern
+ * this visitor already answered. Suppression is silent and carries zero guilt.
+ */
+function applyAmeenWindow(next: AmeenWindowState | null): void {
+  if (next === null) {
+    ameen?.dismiss();
+    return;
+  }
+  if (quietMode || ameenLedger.has(next.lanternId)) {
+    ameen?.dismiss();
+    document.body.dataset.ameenSuppressed = "true";
+    return;
+  }
+  document.body.dataset.ameenSuppressed = "false";
+  ameen?.show(next);
+}
+
 function showHospitality(label: string): void {
   document.body.dataset.hospitality = label;
   toast.show(label);
@@ -341,6 +381,8 @@ function setQuietMode(next: boolean): void {
 
   if (quietMode) {
     toast.hide();
+    ameen?.dismiss();
+    document.body.dataset.ameenSuppressed = "true";
     updateHospitalityDataset();
   } else {
     releaseHospitality();
@@ -448,6 +490,11 @@ stationSheet = createStationSheet(hudRoot, {
     document.body.dataset.horizonWithin = String(withinMinutes);
     refreshClockView();
   },
+  onOpenChange(open) {
+    document.body.dataset.sheetOpen = String(open || avatarSheet?.isOpen() === true);
+    syncAmeenLayout();
+    updateGlint();
+  },
 });
 
 avatarSheet = createAvatarSheet(sheetRoot, {
@@ -465,6 +512,7 @@ avatarSheet = createAvatarSheet(sheetRoot, {
   },
   onOpenChange(open) {
     document.body.dataset.sheetOpen = String(open);
+    syncAmeenLayout();
     updateGlint();
   },
 });
@@ -475,7 +523,19 @@ wheel = createIntentionWheel(sheetRoot, {
   },
   onOpenChange(open) {
     document.body.dataset.wheelOpen = String(open);
+    syncAmeenLayout();
     updateGlint();
+  },
+});
+
+ameen = createAmeenWindow(ameenRoot, {
+  onSayAmeen(next) {
+    // One visitor answers each lantern once; the local ledger survives reloads.
+    if (!ameenLedger.mark(next.lanternId)) return;
+    connection?.send({ type: "say_ameen", windowId: next.id, lanternId: next.lanternId });
+  },
+  onVisibilityChange() {
+    syncAmeenLayout();
   },
 });
 
@@ -487,6 +547,7 @@ authSheet = createAuthSheet(sheetRoot, {
   },
   onOpenChange(open) {
     document.body.dataset.authOpen = String(open);
+    syncAmeenLayout();
     updateGlint();
   },
 });
@@ -538,6 +599,7 @@ atmosphereSheet = createAtmosphereSheet(sheetRoot, {
   },
   onOpenChange(open) {
     document.body.dataset.sheetOpen = String(open || avatarSheet?.isOpen() === true);
+    syncAmeenLayout();
     updateGlint();
   },
 });
@@ -562,6 +624,13 @@ document.body.dataset.litLanterns = "0";
 document.body.dataset.lanternLitEvents = "0";
 document.body.dataset.lastLitHook = "";
 document.body.dataset.warmthPulses = "0";
+document.body.dataset.ameenVisible = "false";
+document.body.dataset.ameenHeld = "false";
+document.body.dataset.ameenWindowId = "";
+document.body.dataset.ameenLanternId = "";
+document.body.dataset.ameenResonanceTier = "0";
+document.body.dataset.ameenResonanceCount = "0";
+document.body.dataset.ameenSuppressed = "false";
 
 scene.start();
 
@@ -690,6 +759,7 @@ async function startRealtime(): Promise<void> {
           scene.setSelf(message.connectionId, message.majlisIndex);
           applyPresence(message.snapshot);
           applyLanternSync(message.lanterns, null);
+          applyAmeenWindow(message.ameenWindow);
           scene.markConnected();
           document.body.dataset.courtyardState = "connected";
           document.body.dataset.connectionId = message.connectionId;
@@ -704,6 +774,17 @@ async function startRealtime(): Promise<void> {
         } else if (message.type === "lantern_cooldown") {
           pendingLanternSource = null;
           showCalmNotice(message.message);
+        } else if (message.type === "ameen_window") {
+          applyAmeenWindow(message.window);
+        } else if (message.type === "ameen_resonance") {
+          ameenResonances += 1;
+          document.body.dataset.ameenResonanceCount = String(ameenResonances);
+          if (quietMode) {
+            document.body.dataset.ameenSuppressed = "true";
+            return;
+          }
+          ameen?.updateResonance(message.resonanceTier);
+          scene.pulseAmeen(message.resonanceTier);
         } else if (message.type === "tea_ripple") {
           // Our own optimistic tap already rippled; only companions' pulses
           // need fresh feedback. Quiet Mode holds theirs silently.
@@ -772,6 +853,7 @@ window.addEventListener("pagehide", () => {
   lanternGlint?.destroy();
   teaGlint?.destroy();
   wheel?.destroy();
+  ameen?.destroy();
   calmNotice?.remove();
   toast.destroy();
   dock.destroy();

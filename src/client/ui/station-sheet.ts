@@ -13,6 +13,7 @@ export interface StationSheetOptions {
   getState(): StationSheetState;
   onSelectStation(stationId: StationId | null): void;
   onHorizonModeChange(mode: HorizonPillMode, withinMinutes: number): void;
+  onOpenChange?(open: boolean): void;
 }
 
 export interface StationSheet {
@@ -50,10 +51,12 @@ export function createStationSheet(container: HTMLElement, options: StationSheet
   let open = false;
 
   const close = (): void => {
+    if (!open) return;
     open = false;
     backdrop.hidden = true;
     sheet.hidden = true;
     document.body.classList.remove("sheet-open");
+    options.onOpenChange?.(false);
   };
 
   const render = (): void => {
@@ -183,6 +186,7 @@ export function createStationSheet(container: HTMLElement, options: StationSheet
     backdrop.hidden = false;
     sheet.hidden = false;
     document.body.classList.add("sheet-open");
+    options.onOpenChange?.(true);
     const closeButton = sheet.querySelector<HTMLButtonElement>("[data-testid='station-sheet-close']");
     closeButton?.focus();
   };

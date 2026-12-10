@@ -27,6 +27,11 @@ export const COPY = {
   lanternWallWarming: "The lantern wall is still warming",
   fountainWhisper: "The fountain whispers",
   modeSwitchLabel: "Where to be",
+  ameenLanternLit: "A lantern is lit",
+  ameenInvitation: "Make dua together",
+  sayAmeen: "Say Ameen",
+  intentionHeld: "Intention held ✦",
+  ameenResonance: "Ameen ripples through the Courtyard",
 } as const;
 
 /**

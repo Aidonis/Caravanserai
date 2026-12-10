@@ -91,6 +91,8 @@ export interface CourtyardScene {
   start(): void;
   stop(): void;
   pulseWarmth(): void;
+  /** A shared Say Ameen resonance swells Courtyard warmth by collective tier. */
+  pulseAmeen(resonanceTier: number): void;
   setSelf(connectionId: string, majlisIndex: number): void;
   applySnapshot(snapshot: VisitorSnapshot[]): void;
   /** Optimistically restyle/restate the local silhouette before the echo arrives. */
@@ -986,6 +988,11 @@ export function createCourtyardScene(
     },
     pulseWarmth() {
       warmthLevel = 1;
+      ripples.trigger((performance.now() - startedAt) / 1000);
+    },
+    pulseAmeen(resonanceTier) {
+      const tier = Math.max(1, Math.min(4, Math.round(resonanceTier)));
+      warmthLevel = Math.max(warmthLevel, 0.52 + tier * 0.12);
       ripples.trigger((performance.now() - startedAt) / 1000);
     },
     setSelf(connectionId, majlisIndex) {

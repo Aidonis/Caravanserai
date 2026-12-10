@@ -67,3 +67,17 @@ export interface CourtyardJoin {
   capacity: number;
   wsPath: string;
 }
+
+/**
+ * One collective resonance window opened by a newly lit Dua Lantern.
+ * resonanceTier is shared warmth scaling only: there is never a per-player
+ * list, name or numeric participation count on the wire.
+ */
+export interface AmeenWindowState {
+  id: string;
+  lanternId: string;
+  intentionId: IntentionId;
+  startedAt: number;
+  expiresAt: number;
+  resonanceTier: number;
+}
