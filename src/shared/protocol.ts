@@ -14,11 +14,35 @@ export interface SetStateMessage {
   avatarState: AvatarState;
 }
 
+/** One-tap Avatar State change from the sheet or diegetic tap. */
+export interface UpdateStateMessage {
+  type: "update_state";
+  avatarState: AvatarState;
+}
+
+/** Ephemeral Quiet Mode change; never persisted on the server. */
+export interface UpdateQuietMessage {
+  type: "update_quiet";
+  quietMode: boolean;
+}
+
+/** Live silhouette customization while the avatar stays seated. */
+export interface UpdateStyleMessage {
+  type: "update_style";
+  avatarStyle: AvatarStyle;
+}
+
 export interface PassTeaMessage {
   type: "pass_tea";
 }
 
-export type ClientMessage = IdentifyMessage | SetStateMessage | PassTeaMessage;
+export type ClientMessage =
+  | IdentifyMessage
+  | SetStateMessage
+  | UpdateStateMessage
+  | UpdateQuietMessage
+  | UpdateStyleMessage
+  | PassTeaMessage;
 
 export interface WelcomeMessage {
   type: "welcome";
@@ -93,6 +117,15 @@ export function parseClientMessage(raw: string): ClientMessage | null {
   }
   if (parsed.type === "set_state" && isAvatarState(parsed.avatarState)) {
     return { type: "set_state", avatarState: parsed.avatarState };
+  }
+  if (parsed.type === "update_state" && isAvatarState(parsed.avatarState)) {
+    return { type: "update_state", avatarState: parsed.avatarState };
+  }
+  if (parsed.type === "update_quiet" && typeof parsed.quietMode === "boolean") {
+    return { type: "update_quiet", quietMode: parsed.quietMode };
+  }
+  if (parsed.type === "update_style" && isValidAvatarStyle(parsed.avatarStyle)) {
+    return { type: "update_style", avatarStyle: parsed.avatarStyle };
   }
   if (parsed.type === "pass_tea") {
     return { type: "pass_tea" };

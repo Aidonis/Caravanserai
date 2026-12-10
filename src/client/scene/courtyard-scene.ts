@@ -1,8 +1,10 @@
 import * as THREE from "three";
 
+import { avatarAppearanceKey } from "../../shared/avatar";
 import { MAJLIS_CLUSTER_SLOTS, majlisSeatPoint } from "../../shared/courtyard-layout";
-import type { AvatarStyle, VisitorSnapshot } from "../../shared/types";
-import { createAvatarMesh, disposeAvatar } from "./avatar-mesh";
+import type { AvatarState, AvatarStyle, VisitorSnapshot } from "../../shared/types";
+import { AVATAR_NATURAL_HEIGHT, createAvatarMesh, disposeAvatar } from "./avatar-mesh";
+import type { DiegeticHitTarget } from "./diegetic-hit";
 import { createPlateMaterial } from "./plate-shader";
 import { createStageRenderer, VIEW_HEIGHT, type StageRenderer } from "./renderer";
 import { createSkyMaterial, type SkyUniforms } from "./sky-shader";
@@ -23,6 +25,10 @@ interface ClusterGlow {
 
 export interface CourtyardSceneOptions {
   avatarStyle: AvatarStyle;
+  avatarState: AvatarState;
+  quietMode: boolean;
+  /** Streams the projected foreground self-avatar for diegetic hit-testing. */
+  onSelfTarget?(target: DiegeticHitTarget | null): void;
 }
 
 export interface CourtyardScene {
@@ -31,6 +37,9 @@ export interface CourtyardScene {
   pulseWarmth(): void;
   setSelf(connectionId: string, majlisIndex: number): void;
   applySnapshot(snapshot: VisitorSnapshot[]): void;
+  /** Optimistically restyle/restate the local silhouette before the echo arrives. */
+  updateSelfAppearance(style: AvatarStyle, avatarState: AvatarState, quietMode: boolean): void;
+  getSelfTarget(): DiegeticHitTarget | null;
   markConnected(): void;
   dispose(): void;
 }
@@ -255,14 +264,26 @@ export function createCourtyardScene(
   const avatars = new Map<string, AvatarEntry>();
   let selfConnectionId: string | null = null;
   let localMajlisIndex = 0;
+  let selfSeatIndex = 0;
   let warmthLevel = 0;
   let animationFrame = 0;
   let running = false;
   let startedAt = 0;
+  let viewportWidth = 1;
+  let viewportHeight = 1;
+  const selfTargetPoint = new THREE.Vector3();
 
-  const buildAvatar = (key: string, style: AvatarStyle, majlisIndex: number, seatIndex: number, isSelf: boolean) => {
+  const buildAvatar = (
+    key: string,
+    style: AvatarStyle,
+    avatarState: AvatarState,
+    quietMode: boolean,
+    majlisIndex: number,
+    seatIndex: number,
+    isSelf: boolean,
+  ) => {
     const point = majlisSeatPoint(majlisIndex, seatIndex, localMajlisIndex);
-    const group = createAvatarMesh(style, isSelf);
+    const group = createAvatarMesh(style, isSelf, { avatarState, quietMode });
     group.position.set(point.x, point.y, point.z);
     group.scale.setScalar(AVATAR_SCALE * point.scale);
     group.userData.baseY = point.y;
@@ -270,7 +291,7 @@ export function createCourtyardScene(
     scene.add(group);
     avatars.set(key, {
       group,
-      appearanceKey: `${JSON.stringify(style)}|${majlisIndex}|${seatIndex}|${localMajlisIndex}|${isSelf}`,
+      appearanceKey: `${avatarAppearanceKey(style, avatarState, quietMode)}|${majlisIndex}|${seatIndex}|${localMajlisIndex}|${isSelf}`,
     });
   };
 
@@ -283,23 +304,40 @@ export function createCourtyardScene(
   };
 
   // A provisional local silhouette appears before the socket welcome lands.
-  buildAvatar("local-pending", options.avatarStyle, 0, 0, true);
+  buildAvatar(
+    "local-pending",
+    options.avatarStyle,
+    options.avatarState,
+    options.quietMode,
+    0,
+    0,
+    true,
+  );
 
   const applySnapshot = (snapshot: VisitorSnapshot[]) => {
     const self = snapshot.find((visitor) => visitor.connectionId === selfConnectionId);
     if (self) {
       localMajlisIndex = self.majlisIndex;
+      selfSeatIndex = self.seatIndex;
     }
 
     const keep = new Set<string>();
     for (const visitor of snapshot) {
       const isSelf = visitor.connectionId === selfConnectionId;
-      const appearanceKey = `${JSON.stringify(visitor.avatarStyle)}|${visitor.majlisIndex}|${visitor.seatIndex}|${localMajlisIndex}|${isSelf}`;
+      const appearanceKey = `${avatarAppearanceKey(visitor.avatarStyle, visitor.avatarState, visitor.quietMode)}|${visitor.majlisIndex}|${visitor.seatIndex}|${localMajlisIndex}|${isSelf}`;
       keep.add(visitor.connectionId);
       const existing = avatars.get(visitor.connectionId);
       if (existing && existing.appearanceKey === appearanceKey) continue;
       removeAvatar(visitor.connectionId);
-      buildAvatar(visitor.connectionId, visitor.avatarStyle, visitor.majlisIndex, visitor.seatIndex, isSelf);
+      buildAvatar(
+        visitor.connectionId,
+        visitor.avatarStyle,
+        visitor.avatarState,
+        visitor.quietMode,
+        visitor.majlisIndex,
+        visitor.seatIndex,
+        isSelf,
+      );
     }
 
     for (const key of [...avatars.keys()]) {
@@ -325,6 +363,46 @@ export function createCourtyardScene(
     }
   };
 
+  const getSelfTarget = (): DiegeticHitTarget | null => {
+    const entry = selfConnectionId ? avatars.get(selfConnectionId) : avatars.get("local-pending");
+    if (!entry) return null;
+
+    // The canvas is a fixed full-viewport stage, so cached dimensions plus the
+    // known silhouette height avoid per-frame layout reads and Box3 allocations.
+    selfTargetPoint.set(
+      entry.group.position.x,
+      entry.group.position.y + (AVATAR_NATURAL_HEIGHT * entry.group.scale.y) / 2,
+      entry.group.position.z,
+    );
+    selfTargetPoint.project(stage.camera);
+
+    const x = (selfTargetPoint.x * 0.5 + 0.5) * viewportWidth;
+    const y = (-selfTargetPoint.y * 0.5 + 0.5) * viewportHeight;
+    const radius = Math.max(30, Math.min(viewportWidth, viewportHeight) * 0.12);
+    return { x, y, radius };
+  };
+
+  const updateSelfAppearance = (
+    style: AvatarStyle,
+    avatarState: AvatarState,
+    quietMode: boolean,
+  ) => {
+    const key = selfConnectionId ?? "local-pending";
+    const existing = avatars.get(key);
+    if (!existing) return;
+    const pending = key === "local-pending";
+    removeAvatar(key);
+    buildAvatar(
+      key,
+      style,
+      avatarState,
+      quietMode,
+      pending ? 0 : localMajlisIndex,
+      pending ? 0 : selfSeatIndex,
+      true,
+    );
+  };
+
   const animate = () => {
     if (!running) return;
     animationFrame = requestAnimationFrame(animate);
@@ -344,6 +422,7 @@ export function createCourtyardScene(
     (warmth.material as THREE.SpriteMaterial).opacity = warmthLevel * 0.72;
     warmthLight.intensity = warmthLevel * 260;
 
+    options.onSelfTarget?.(getSelfTarget());
     stage.render();
   };
 
@@ -356,6 +435,8 @@ export function createCourtyardScene(
 
   const resize = () => {
     stage.resize();
+    viewportWidth = Math.max(1, canvas.clientWidth || window.innerWidth);
+    viewportHeight = Math.max(1, canvas.clientHeight || window.innerHeight);
     updatePanelMask();
   };
 
@@ -384,6 +465,10 @@ export function createCourtyardScene(
     applySnapshot(snapshot) {
       applySnapshot(snapshot);
     },
+    updateSelfAppearance(style, avatarState, quietMode) {
+      updateSelfAppearance(style, avatarState, quietMode);
+    },
+    getSelfTarget,
     markConnected() {
       warmthLevel = Math.max(warmthLevel, 0.35);
     },
