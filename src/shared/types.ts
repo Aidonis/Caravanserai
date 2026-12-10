@@ -3,6 +3,9 @@
  * Everything here is safe to send across the wire: no names, emails or user ids.
  */
 
+/** The two local On the Road ambience choices (never persisted in CaravanDO). */
+export type BiomeId = "dunes" | "oasis";
+
 export type AvatarState =
   | "travelling"
   | "resting"

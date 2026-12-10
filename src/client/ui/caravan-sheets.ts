@@ -1,5 +1,6 @@
+import { CARAVAN_BIOME_LIST } from "../../shared/caravan-layout";
 import { CARAVAN_COPY } from "../../shared/copy";
-import type { CaravanSnapshot } from "../../shared/types";
+import type { BiomeId, CaravanSnapshot } from "../../shared/types";
 import type { CaravanClient, InvitePreview, JoinOutcome } from "../state/caravan-client";
 import { qrSvg } from "../state/qr-svg";
 
@@ -10,6 +11,9 @@ export interface CaravanSheetsOptions {
   onEnterStation(): void;
   onStartOwn(): void;
   onOpenAuth(code: string): void;
+  /** Local-only scenery choice, never persisted in the Caravan Durable Object. */
+  getBiomeId?(): BiomeId;
+  onBiomeChange?(biomeId: BiomeId): void;
 }
 
 export interface CaravanSheets {
@@ -299,6 +303,36 @@ export function createCaravanSheets(
     });
     appendAll(linkRow, linkInput, copy);
 
+    const scenery = document.createElement("div");
+    scenery.className = "caravan-scenery";
+    const sceneryLabel = document.createElement("span");
+    sceneryLabel.className = "caravan-scenery__label";
+    sceneryLabel.textContent = "Scenery";
+    const sceneryChoices = document.createElement("div");
+    sceneryChoices.className = "caravan-scenery__choices";
+    const biomeButtons: HTMLButtonElement[] = [];
+    const currentBiome = options.getBiomeId?.() ?? "dunes";
+    for (const biome of CARAVAN_BIOME_LIST) {
+      const choice = document.createElement("button");
+      choice.type = "button";
+      choice.className = "caravan-biome";
+      choice.dataset.testid = `caravan-biome-${biome.id}`;
+      choice.textContent = biome.name;
+      choice.setAttribute("aria-pressed", String(biome.id === currentBiome));
+      choice.classList.toggle("is-active", biome.id === currentBiome);
+      choice.addEventListener("click", () => {
+        options.onBiomeChange?.(biome.id);
+        for (const button of biomeButtons) {
+          const active = button.dataset.testid === `caravan-biome-${biome.id}`;
+          button.setAttribute("aria-pressed", String(active));
+          button.classList.toggle("is-active", active);
+        }
+      });
+      biomeButtons.push(choice);
+      sceneryChoices.appendChild(choice);
+    }
+    appendAll(scenery, sceneryLabel, sceneryChoices);
+
     const qr = document.createElement("div");
     qr.className = "caravan-qr";
     qr.dataset.testid = "caravan-invite-qr";
@@ -306,7 +340,7 @@ export function createCaravanSheets(
 
     const renew = hint(CARAVAN_COPY.inviteRenewNote);
 
-    appendAll(fragment, linkRow, qr, renew);
+    appendAll(fragment, linkRow, scenery, qr, renew);
     sheet.replaceChildren(fragment);
     linkInput.focus();
     linkInput.select();

@@ -10,6 +10,9 @@ export interface PlateUniforms {
   uReady: { value: number };
   uCutY: { value: number };
   uCutFeather: { value: number };
+  /** Optional alpha-cutout skyline in plate UV space (bottom-origin). */
+  uSkyline: { value: THREE.Vector2[] };
+  uSkylineCount: { value: number };
   uShadowTint: { value: THREE.Color };
   uWarmTint: { value: THREE.Color };
   uOpacity: { value: number };
@@ -36,6 +39,9 @@ const fragmentShader = /* glsl */ `
   uniform float uReady;
   uniform float uCutY;
   uniform float uCutFeather;
+  #define SKYLINE_MAX 16
+  uniform vec2 uSkyline[SKYLINE_MAX];
+  uniform int uSkylineCount;
   uniform vec3 uShadowTint;
   uniform vec3 uWarmTint;
   uniform float uOpacity;
@@ -55,8 +61,24 @@ const fragmentShader = /* glsl */ `
     graded += uWarmTint * smoothstep(0.34, 0.92, luma) * (0.035 + 0.05 * uGlowStrength);
 
     // Alpha cutout: the painted sky is removed so the live GLSL3 sky shows
-    // through, with a hairline feather for clean antialiasing.
-    float cut = 1.0 - smoothstep(uCutY - uCutFeather, uCutY + uCutFeather, vUv.y);
+    // through, with a hairline feather for clean antialiasing. When a skyline
+    // profile is supplied (On the Road), the cut follows the painted dunes or
+    // palms instead of a flat horizon line.
+    float cutBoundary = uCutY;
+    if (uSkylineCount > 1) {
+      cutBoundary = uSkyline[0].y;
+      for (int i = 0; i < SKYLINE_MAX - 1; i++) {
+        if (i + 1 >= uSkylineCount) break;
+        vec2 a = uSkyline[i];
+        vec2 b = uSkyline[i + 1];
+        if (vUv.x >= a.x && vUv.x <= b.x) {
+          float t = (vUv.x - a.x) / max(b.x - a.x, 0.0001);
+          cutBoundary = mix(a.y, b.y, t);
+          break;
+        }
+      }
+    }
+    float cut = 1.0 - smoothstep(cutBoundary - uCutFeather, cutBoundary + uCutFeather, vUv.y);
     float alpha = cut * uReady * uOpacity * step(0.001, texel.a);
 
     fragColor = vec4(graded, alpha);
@@ -71,6 +93,10 @@ export function createPlateMaterial(options: PlateMaterialOptions): THREE.Shader
     uReady: { value: 0 },
     uCutY: { value: options.cutY },
     uCutFeather: { value: options.cutFeather },
+    uSkyline: {
+      value: Array.from({ length: 16 }, () => new THREE.Vector2(0, 0)),
+    },
+    uSkylineCount: { value: 0 },
     uShadowTint: { value: new THREE.Color(0x120e1c) },
     uWarmTint: { value: new THREE.Color(0xffb066) },
     uOpacity: { value: 1 },
