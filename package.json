@@ -1,0 +1,40 @@
+{
+  "name": "caravan",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Project: Caravan — zero-guilt Ramadan co-presence (BuildGood vertical slice)",
+  "scripts": {
+    "dev": "concurrently -k -s first -n worker,vite -c yellow,cyan \"wrangler dev --port 8787 --ip 127.0.0.1\" \"vite\"",
+    "predev": "node scripts/prepare-dev.mjs",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "db:migrate": "wrangler d1 migrations apply caravan-db --local",
+    "test": "npm run test:unit && npm run test:worker",
+    "test:unit": "vitest run -c vitest.unit.config.ts",
+    "test:worker": "vitest run -c vitest.worker.config.ts",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "partyserver": "^0.5.10",
+    "partysocket": "^1.3.0",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "^0.23.0",
+    "@cloudflare/workers-types": "^5.20261208.1",
+    "@playwright/test": "^1.65.2",
+    "@types/node": "^26.6.11",
+    "@types/three": "^0.187.0",
+    "concurrently": "^10.1.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8",
+    "vitest": "^4.1.12",
+    "wrangler": "4.124.0"
+  },
+  "allowScripts": {
+    "esbuild@0.28.1": true,
+    "workerd@1.20260815.1": true
+  }
+}

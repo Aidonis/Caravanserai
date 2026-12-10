@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#08070e" />
+    <meta name="color-scheme" content="dark" />
+    <title>Project: Caravan</title>
+  </head>
+  <body>
+    <main class="stage">
+      <canvas
+        id="scene-canvas"
+        class="stage__canvas"
+        data-testid="scene-canvas"
+        role="img"
+        aria-label="A candlelit Courtyard at twilight"
+      ></canvas>
+
+      <div class="stage__warmth" data-testid="warmth-ripple" aria-hidden="true"></div>
+      <div class="stage__grain" aria-hidden="true"></div>
+      <div id="hud-root"></div>
+    </main>
+
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
