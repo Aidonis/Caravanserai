@@ -12,6 +12,7 @@ import {
   lanternWarmth,
   nudgeLanternPendulum,
   stepLanternPendulum,
+  type LanternHookKind,
   type LanternHookLayout,
   type LanternOnWall,
   type LanternPendulumState,
@@ -71,7 +72,7 @@ export interface LanternTarget {
   y: number;
   radius: number;
   lit: boolean;
-  kind: "archway" | "garland" | "alcove";
+  kind: LanternHookKind;
 }
 
 export interface CourtyardSceneOptions {
@@ -102,7 +103,6 @@ export interface CourtyardScene {
     sourcePoint?: { x: number; y: number } | null,
   ): void;
   nudgeLantern(hookIndex: number): void;
-  getLanternTargets(): LanternTarget[];
   /** The nearest hanging cage under a screen point, or null. */
   lanternTargetAt(clientX: number, clientY: number): number | null;
   getTeaTrayTarget(): DiegeticHitTarget | null;
@@ -278,6 +278,14 @@ export function createCourtyardScene(
   plate.renderOrder = -50;
   scene.add(plate);
 
+  // The procedural sky shades the colonnade columns only outside the painted
+  // plate. Recompute that half-panel whenever the plate's true aspect or the
+  // viewport width changes.
+  const updatePanelMask = (): void => {
+    skyUniforms.uPanelHalf.value =
+      plate.scale.x >= stage.viewWidth ? 2 : plate.scale.x / 2 / stage.viewWidth;
+  };
+
   const textureLoader = new THREE.TextureLoader();
   textureLoader.load(
     PLATE_URL,
@@ -286,6 +294,9 @@ export function createCourtyardScene(
       texture.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
       plateMaterial.uniforms.uMap.value = texture;
       plateMaterial.uniforms.uReady.value = 1;
+      const aspect = texture.image.width / texture.image.height;
+      plate.scale.set(VIEW_HEIGHT * aspect, VIEW_HEIGHT, 1);
+      updatePanelMask();
     },
     undefined,
     () => {
@@ -831,8 +842,6 @@ export function createCourtyardScene(
     nudgeLanternPendulum(node.pendulum, direction as 1 | -1);
   };
 
-  const getLanternTargets = (): LanternTarget[] => cachedLanternTargets;
-
   const lanternTargetAt = (clientX: number, clientY: number): number | null => {
     let bestIndex: number | null = null;
     let bestDistance = Number.POSITIVE_INFINITY;
@@ -956,6 +965,7 @@ export function createCourtyardScene(
     stage.resize();
     viewportWidth = Math.max(1, canvas.clientWidth || window.innerWidth);
     viewportHeight = Math.max(1, canvas.clientHeight || window.innerHeight);
+    updatePanelMask();
   };
 
   const observer = new ResizeObserver(resize);
@@ -991,7 +1001,6 @@ export function createCourtyardScene(
     getSelfTarget,
     applyLanterns,
     nudgeLantern,
-    getLanternTargets,
     lanternTargetAt,
     getTeaTrayTarget,
     markConnected() {

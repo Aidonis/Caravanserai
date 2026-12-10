@@ -5,12 +5,12 @@ import {
   COURTYARD_CAPACITY,
   LANTERN_BOARD_CAP,
   LANTERN_COOLDOWN_MS,
-  LANTERN_HOOK_COUNT,
   LANTERN_ROLLING_TTL_MS,
 } from "../shared/constants";
 import { COPY } from "../shared/copy";
 import { isIntentionId } from "../shared/intentions";
 import {
+  LANTERN_HOOK_COUNT,
   emptyLanternHooks,
   selectLanternHook,
   type LanternOnWall,
@@ -70,12 +70,26 @@ async function readJson(request: Request): Promise<unknown> {
 }
 
 /**
+ * StationDO serves the Worker and CourtyardDO only. Those callers reach it
+ * through a Durable Object stub with an internal URL; public clients can only
+ * arrive through partyserver's `/parties/station/<name>` route. Reject that
+ * route here as defence in depth so internal lantern/clock endpoints are never
+ * exposed to the open internet.
+ */
+function isInternalStationRequest(request: Request): boolean {
+  return !new URL(request.url).pathname.startsWith("/parties/");
+}
+
+/**
  * The edge Clock is injectable through the internal x-caravan-now header so the
  * worker seam can verify fifteen-minute cooldowns and day-long fading without
- * waiting. Only CourtyardDO (never a public route) calls these endpoints.
+ * waiting. The override is honoured only for internal requests, which public
+ * clients cannot forge because their party route is rejected above.
  */
 function requestNow(request: Request): number {
-  const header = request.headers.get("x-caravan-now");
+  const header = isInternalStationRequest(request)
+    ? request.headers.get("x-caravan-now")
+    : null;
   if (header !== null) {
     const parsed = Number(header);
     if (Number.isFinite(parsed)) return Math.trunc(parsed);
@@ -124,6 +138,10 @@ export class StationDO extends Server<Env> {
   }
 
   async onRequest(request: Request): Promise<Response> {
+    if (!isInternalStationRequest(request)) {
+      return jsonResponse({ ok: false, error: "not_found" }, 404);
+    }
+
     const url = new URL(request.url);
 
     if (url.pathname === "/allocate") {

@@ -884,14 +884,11 @@ button.place-pill:active {
 }
 
 @media (max-width: 520px) {
+  /* Wrap onto a second line instead of hiding labels on a 390px phone; every
+     action stays reachable by one thumb without losing place context. */
   .hud__top {
-    gap: 5px;
-  }
-  /* Icon-only HUD actions and a compact place pill keep Hide UI reachable by
-     one thumb on a 390px phone instead of overflowing off-screen. */
-  .place-pill__sub,
-  .hud__button span {
-    display: none;
+    flex-wrap: wrap;
+    gap: 6px 8px;
   }
   .place-pill {
     padding: 9px 11px;
@@ -905,6 +902,16 @@ button.place-pill:active {
   .horizon-pill {
     padding: 7px 9px;
     font-size: 10.5px;
+  }
+}
+
+@media (max-width: 360px) {
+  .hud__top {
+    gap: 5px;
+  }
+  .place-pill__sub,
+  .hud__button span {
+    display: none;
   }
 }
 

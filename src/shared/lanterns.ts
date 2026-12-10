@@ -1,4 +1,4 @@
-import { LANTERN_HOOK_COUNT, LANTERN_PENDULUM_GENTLE } from "./constants";
+import { LANTERN_PENDULUM_GENTLE } from "./constants";
 import { isIntentionId } from "./intentions";
 import { isValidAvatarStyle } from "./avatar";
 import type { LanternOnWall } from "./types";
@@ -47,6 +47,9 @@ export const LANTERN_HOOK_LAYOUT: readonly LanternHookLayout[] = [
   { hookIndex: 14, nx: 0.108, ny: 0.505, chain: 0.034, scale: 1.06, kind: "alcove" },
   { hookIndex: 15, nx: 0.247, ny: 0.462, chain: 0.032, scale: 1.0, kind: "alcove" },
 ] as const;
+
+/** Sixteen physical hanging Dua Lantern hooks derived from their layout. */
+export const LANTERN_HOOK_COUNT = LANTERN_HOOK_LAYOUT.length;
 
 /** World-space anchor for one hook on the fixed 9:16 painted plate. */
 export function lanternHookWorldPoint(

@@ -1,7 +1,7 @@
 import { isValidAvatarStyle } from "./avatar";
 import { AVATAR_STATE_IDS, PROTOCOL_VERSION } from "./constants";
 import { isIntentionId } from "./intentions";
-import { isLanternHooks, isLanternOnWall } from "./lanterns";
+import { LANTERN_HOOK_COUNT, isLanternHooks, isLanternOnWall } from "./lanterns";
 import type { AvatarState, AvatarStyle, IntentionId, LanternOnWall, VisitorSnapshot } from "./types";
 
 export interface IdentifyMessage {
@@ -185,7 +185,7 @@ export function parseClientMessage(raw: string): ClientMessage | null {
         (typeof parsed.hookIndex !== "number" ||
           !Number.isInteger(parsed.hookIndex) ||
           parsed.hookIndex < 0 ||
-          parsed.hookIndex > 15))
+          parsed.hookIndex >= LANTERN_HOOK_COUNT))
     ) {
       return null;
     }
@@ -247,7 +247,7 @@ export function parseServerMessage(raw: string): ServerMessage | null {
         (typeof parsed.litHookIndex !== "number" ||
           !Number.isInteger(parsed.litHookIndex) ||
           parsed.litHookIndex < 0 ||
-          parsed.litHookIndex > 15))
+          parsed.litHookIndex >= LANTERN_HOOK_COUNT))
     ) {
       return null;
     }

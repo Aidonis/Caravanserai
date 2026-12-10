@@ -76,6 +76,13 @@ export function createWorker(deps: WorkerDependencies = {}) {
         }
       }
 
+      // StationDO is internal-only: the Worker and CourtyardDO reach it through
+      // a Durable Object stub. Never route public clients to its lantern or
+      // clock endpoints.
+      if (url.pathname === "/parties/station" || url.pathname.startsWith("/parties/station/")) {
+        return jsonResponse({ ok: false, error: "not_found" }, 404);
+      }
+
       const partyResponse = await routePartykitRequest(request, env);
       if (partyResponse) return partyResponse;
 

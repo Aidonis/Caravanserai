@@ -27,7 +27,6 @@ export interface IntentionWheel {
   open(targetHookIndex?: number | null): void;
   close(): void;
   isOpen(): boolean;
-  getTargetHook(): number | null;
   destroy(): void;
 }
 
@@ -312,9 +311,6 @@ export function createIntentionWheel(
     close,
     isOpen() {
       return open;
-    },
-    getTargetHook() {
-      return targetHookIndex;
     },
     destroy() {
       close();

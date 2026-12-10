@@ -1,12 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  LANTERN_COOLDOWN_MS,
-  LANTERN_HOOK_COUNT,
-  LANTERN_PENDULUM_GENTLE,
-} from "../../src/shared/constants";
+import { LANTERN_COOLDOWN_MS, LANTERN_PENDULUM_GENTLE } from "../../src/shared/constants";
 import { INTENTIONS, INTENTION_IDS, intentionById } from "../../src/shared/intentions";
 import {
+  LANTERN_HOOK_COUNT,
   LANTERN_HOOK_LAYOUT,
   createLanternPendulum,
   emptyLanternHooks,

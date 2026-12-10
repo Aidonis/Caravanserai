@@ -1,4 +1,4 @@
-import type { AvatarState, IntentionId } from "./types";
+import type { AvatarState } from "./types";
 
 /** Six open-front hexagonal Majlis clusters of five seats each (Spec #22 §4). */
 export const COURTYARD_MAJLIS_COUNT = 6;
@@ -40,17 +40,6 @@ export const AVATAR_STATE_IDS: readonly AvatarState[] = [
   "working",
 ];
 
-export const INTENTION_IDS: readonly IntentionId[] = [
-  "healing",
-  "guidance",
-  "peace",
-  "family",
-  "hardship",
-  "gratitude",
-  "knowledge",
-  "quiet",
-];
-
 /** Exclusive upper bounds for each AvatarStyle facet. */
 export const AVATAR_STYLE_RANGES = {
   headwearId: 7,
@@ -75,9 +64,6 @@ export const DEFAULT_STATION_ID = "global";
 export const COURTYARD_WS_PARTY = "courtyard";
 
 export const PROTOCOL_VERSION = 1;
-
-/** Sixteen physical hanging Dua Lantern hooks around the Courtyard wall. */
-export const LANTERN_HOOK_COUNT = 16;
 
 /** One anonymous visitor may light one lantern every fifteen quiet minutes. */
 export const LANTERN_COOLDOWN_MS = 15 * 60 * 1000;

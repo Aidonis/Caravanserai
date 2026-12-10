@@ -9,6 +9,7 @@ import {
   resolveAtmospherePreview,
 } from "../shared/atmosphere";
 import { COPY } from "../shared/copy";
+import { oldestLitHook } from "../shared/lanterns";
 import {
   describePrayerWindow,
   formatDateKey,
@@ -96,7 +97,8 @@ let teaGlint: DiegeticGlint | null = null;
 let connection: CourtyardConnection | null = null;
 let overflowReroutes = 0;
 let lanternTargets: LanternTarget[] = [];
-let currentPrayerWindow = "Isha";
+let lanternHooks: (LanternOnWall | null)[] = [];
+let currentPrayerWindow = "Iftar Glow";
 let pendingLanternSource: { x: number; y: number } | null = null;
 let lastPointer: { x: number; y: number } | null = null;
 let lanternLitEvents = 0;
@@ -125,13 +127,17 @@ let clockLoadToken = 0;
 let realtimeToken = 0;
 
 function chooseLanternGlintTarget(targets: LanternTarget[]): LanternTarget | null {
+  // Prefer an unlit cage so the glint always advertises a fresh lantern.
   const unlit = targets.filter((target) => !target.lit);
-  return (
-    unlit.find((target) => target.kind === "alcove") ??
-    unlit[0] ??
-    targets[targets.length - 1] ??
-    null
-  );
+  if (unlit.length > 0) {
+    return unlit.find((target) => target.kind === "alcove") ?? unlit[0] ?? null;
+  }
+
+  // Every cage is lit: point at the oldest lantern, the exact hook the Station
+  // will gently replace, instead of an arbitrary cage.
+  const oldestHookIndex = oldestLitHook(lanternHooks);
+  if (oldestHookIndex === null) return targets[0] ?? null;
+  return targets.find((target) => target.hookIndex === oldestHookIndex) ?? null;
 }
 
 function showCalmNotice(message: string): void {
@@ -171,6 +177,7 @@ function lightLantern(intentionId: IntentionId, targetHook: number | null): void
 }
 
 function applyLanternSync(hooks: (LanternOnWall | null)[], litHookIndex: number | null): void {
+  lanternHooks = hooks;
   scene.applyLanterns(hooks, litHookIndex, pendingLanternSource);
   pendingLanternSource = null;
   if (litHookIndex !== null) {
@@ -681,7 +688,7 @@ async function startRealtime(): Promise<void> {
           realtimeRetries = 0;
           scene.setSelf(message.connectionId, message.majlisIndex);
           applyPresence(message.snapshot);
-          scene.applyLanterns(message.lanterns, null);
+          applyLanternSync(message.lanterns, null);
           scene.markConnected();
           document.body.dataset.courtyardState = "connected";
           document.body.dataset.connectionId = message.connectionId;

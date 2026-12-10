@@ -5,9 +5,9 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   LANTERN_COOLDOWN_MS,
-  LANTERN_HOOK_COUNT,
   LANTERN_ROLLING_TTL_MS,
 } from "../../src/shared/constants";
+import { LANTERN_HOOK_COUNT } from "../../src/shared/lanterns";
 import type { LanternOnWall } from "../../src/shared/types";
 import type { ServerMessage, WelcomeMessage } from "../../src/shared/protocol";
 import type { Env } from "../../src/worker/env";
@@ -211,6 +211,31 @@ describe("StationDO Dua Lantern wall", () => {
     const faded = await getHooks(stationId, start + LANTERN_ROLLING_TTL_MS + 1);
     expect(faded.filter(Boolean)).toHaveLength(0);
   });
+
+  it("rejects public party traffic so internal lantern endpoints stay private", async () => {
+    const stationId = uniqueStation("lantern-private");
+    const partyUrl = `http://example.com/parties/station/${encodeURIComponent(stationId)}/lanterns`;
+
+    const publicRead = await SELF.fetch(partyUrl, { headers: clockHeaders(7_000_000) });
+    expect(publicRead.status).toBe(404);
+
+    const publicWrite = await SELF.fetch(partyUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...clockHeaders(7_000_000) },
+      body: JSON.stringify({
+        intentionId: "guidance",
+        avatarStyle: STYLE,
+        prayerWindow: "Iftar Glow",
+        anonToken: "untrusted-public-visitor",
+        hookIndex: 3,
+      }),
+    });
+    expect(publicWrite.status).toBe(404);
+
+    // No public request reached the Station wall or forged its clock.
+    const hooks = await getHooks(stationId, 7_000_001);
+    expect(hooks.filter(Boolean)).toHaveLength(0);
+  });
 });
 
 interface OpenCourtyard {
@@ -219,10 +244,10 @@ interface OpenCourtyard {
   close: () => void;
 }
 
-async function openCourtyard(stationId: string, room?: string): Promise<OpenCourtyard> {
-  const courtyardRoom = room ?? `lantern-room-${crypto.randomUUID()}`;
+async function openCourtyard(stationId: string, courtyardId?: string): Promise<OpenCourtyard> {
+  const resolvedCourtyardId = courtyardId ?? `lantern-courtyard-${crypto.randomUUID()}`;
   const response = await SELF.fetch(
-    `http://example.com/parties/courtyard/${encodeURIComponent(courtyardRoom)}?station=${encodeURIComponent(stationId)}`,
+    `http://example.com/parties/courtyard/${encodeURIComponent(resolvedCourtyardId)}?station=${encodeURIComponent(stationId)}`,
     { headers: { Upgrade: "websocket" } },
   );
   expect(response.status).toBe(101);

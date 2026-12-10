@@ -203,20 +203,26 @@ test.describe("Courtyard 16 hanging Dua Lanterns and 8-icon wheel", () => {
     await expect(page.getByTestId("intention-wheel")).toBeHidden();
 
     const hooks = await readHookPoints(page);
-    const unlit = hooks.find((hook) => !hook.lit && hook.y < 620);
-    if (unlit) {
-      await page.getByTestId("scene-canvas").click({ position: { x: unlit.x, y: unlit.y } });
-      await expect(page.getByTestId("intention-wheel")).toBeVisible();
-      await expect(body).toHaveAttribute("data-wheel-target-hook", String(unlit.hookIndex));
+    const glintHookIndex = Number(glintHook);
+    // Prefer an unlit cage that the glint does not already cover, so the tap
+    // proves raw canvas cage targeting; fall back to the glint's own cage when
+    // it is the only one left dark.
+    const unlit =
+      hooks.find((hook) => !hook.lit && hook.hookIndex !== glintHookIndex && hook.y < 620) ??
+      hooks.find((hook) => !hook.lit && hook.y < 620);
+    expect(unlit).toBeTruthy();
 
-      const eventsBefore = Number((await body.getAttribute("data-lantern-lit-events")) ?? 0);
-      await page.getByTestId("intention-petal-quiet").click();
-      await expect
-        .poll(async () => Number((await body.getAttribute("data-lantern-lit-events")) ?? 0), {
-          timeout: 10_000,
-        })
-        .toBe(eventsBefore + 1);
-      await expect(body).toHaveAttribute("data-last-lit-hook", String(unlit.hookIndex));
-    }
+    await page.mouse.click(unlit!.x, unlit!.y);
+    await expect(page.getByTestId("intention-wheel")).toBeVisible();
+    await expect(body).toHaveAttribute("data-wheel-target-hook", String(unlit!.hookIndex));
+
+    const eventsBefore = Number((await body.getAttribute("data-lantern-lit-events")) ?? 0);
+    await page.getByTestId("intention-petal-quiet").click();
+    await expect
+      .poll(async () => Number((await body.getAttribute("data-lantern-lit-events")) ?? 0), {
+        timeout: 10_000,
+      })
+      .toBe(eventsBefore + 1);
+    await expect(body).toHaveAttribute("data-last-lit-hook", String(unlit!.hookIndex));
   });
 });
