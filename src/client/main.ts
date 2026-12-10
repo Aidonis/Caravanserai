@@ -16,6 +16,7 @@ import {
 import { connectCourtyard, type CourtyardConnection } from "./state/ws-client";
 import { createAvatarSheet, type AvatarSheet } from "./ui/avatar-sheet";
 import { createBottomDock } from "./ui/bottom-dock";
+import { createHospitalityToast } from "./ui/toast";
 import { createTopHud, type TopHud } from "./ui/top-hud";
 
 function requireElement<T extends Element>(selector: string): T {
@@ -37,39 +38,57 @@ let quietMode = false;
 ensureAnonToken();
 
 const hospitality = new QuietBuffer(() => quietMode);
+const toast = createHospitalityToast(hudRoot);
 let lastSelfTarget: DiegeticHitTarget | null = null;
+let lastTeaTrayTarget: DiegeticHitTarget | null = null;
 let hud: TopHud | null = null;
 let sheet: AvatarSheet | null = null;
 let glint: DiegeticGlint | null = null;
+let teaGlint: DiegeticGlint | null = null;
 let connection: CourtyardConnection | null = null;
 let overflowReroutes = 0;
 let warmthPulses = 0;
+let lastLocalTeaAt = Number.NEGATIVE_INFINITY;
+
+/** Ignore our own server echo: the tap already rippled optimistically. */
+const TEA_ECHO_GUARD_MS = 600;
 
 function updateGlint(): void {
   const show = hud?.isHidden() === true && sheet?.isOpen() !== true;
   glint?.update(lastSelfTarget, show);
+  teaGlint?.update(lastTeaTrayTarget, show);
 }
 
 function updateHospitalityDataset(): void {
   document.body.dataset.quietBuffered = String(hospitality.size());
 }
 
-function pulseWarmth(): void {
+function showHospitality(label: string): void {
+  document.body.dataset.hospitality = label;
+  toast.show(label);
+}
+
+function pulseWarmth(label?: string): void {
   scene.pulseWarmth();
   warmthPulses += 1;
   document.body.dataset.warmthPulses = String(warmthPulses);
   ripple.classList.remove("is-active");
   void ripple.offsetWidth;
   ripple.classList.add("is-active");
+  if (label) showHospitality(label);
+}
+
+function passTea(): void {
+  // One tap, no target-picking: fire-and-forget to the Courtyard.
+  lastLocalTeaAt = performance.now();
+  connection?.send({ type: "pass_tea" });
+  pulseWarmth(COPY.teaShared);
 }
 
 function releaseHospitality(): void {
   const events = hospitality.release();
   events.forEach((event: HospitalityEvent, index) => {
-    window.setTimeout(() => {
-      document.body.dataset.hospitality = event.label;
-      pulseWarmth();
-    }, index * 450);
+    window.setTimeout(() => pulseWarmth(event.label), index * 450);
   });
   updateHospitalityDataset();
 }
@@ -120,6 +139,7 @@ function setQuietMode(next: boolean): void {
   connection?.send({ type: "update_quiet", quietMode: next });
 
   if (quietMode) {
+    toast.hide();
     updateHospitalityDataset();
   } else {
     releaseHospitality();
@@ -164,9 +184,15 @@ sheet = createAvatarSheet(sheetRoot, {
 const dock = createBottomDock(dockRoot, {
   state: avatarState,
   onAvatarState: openAvatarSheet,
+  onPassTea: passTea,
 });
 
 glint = createDiegeticGlint(diegeticRoot, openAvatarSheet);
+teaGlint = createDiegeticGlint(diegeticRoot, passTea, {
+  testId: "tea-tray-glint",
+  label: "Pass Tea & Dates",
+  className: "diegetic-glint--tea",
+});
 
 const scene = createCourtyardScene(canvas, {
   avatarStyle,
@@ -174,6 +200,10 @@ const scene = createCourtyardScene(canvas, {
   quietMode,
   onSelfTarget(target) {
     lastSelfTarget = target;
+    updateGlint();
+  },
+  onTeaTrayTarget(target) {
+    lastTeaTrayTarget = target;
     updateGlint();
   },
 });
@@ -184,12 +214,17 @@ document.body.dataset.quietMode = String(quietMode);
 document.body.dataset.quietBuffered = "0";
 document.body.dataset.sheetOpen = "false";
 document.body.dataset.hideUi = String(loadHideUi());
+document.body.dataset.warmthPulses = "0";
 
 scene.start();
 
 canvas.addEventListener("pointerdown", (event) => {
   if (isDiegeticHit(lastSelfTarget, event.clientX, event.clientY)) {
     openAvatarSheet();
+    return;
+  }
+  if (isDiegeticHit(lastTeaTrayTarget, event.clientX, event.clientY)) {
+    passTea();
     return;
   }
   pulseWarmth();
@@ -238,7 +273,10 @@ async function startRealtime(): Promise<void> {
           document.body.dataset.stationId = message.stationId;
         } else if (message.type === "snapshot") {
           applyPresence(message.snapshot);
-        } else if (message.type === "tea_shared") {
+        } else if (message.type === "tea_ripple") {
+          // Our own optimistic tap already rippled; only companions' pulses
+          // need fresh feedback. Quiet Mode holds theirs silently.
+          if (performance.now() - lastLocalTeaAt < TEA_ECHO_GUARD_MS) return;
           const event: HospitalityEvent = {
             id: crypto.randomUUID(),
             kind: "tea",
@@ -247,7 +285,7 @@ async function startRealtime(): Promise<void> {
           if (hospitality.receive(event)) {
             updateHospitalityDataset();
           } else {
-            pulseWarmth();
+            pulseWarmth(event.label);
           }
         }
       },
@@ -279,6 +317,8 @@ window.addEventListener("pagehide", () => {
   connection?.close();
   scene.stop();
   glint?.destroy();
+  teaGlint?.destroy();
+  toast.destroy();
   dock.destroy();
   sheet?.destroy();
   hud?.destroy();

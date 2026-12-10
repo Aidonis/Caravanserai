@@ -648,3 +648,55 @@ body.hud-hidden .bottom-dock {
     transition: none;
   }
 }
+
+/* ---------- Pass Tea & Dates tray glint + hospitality copy ---------- */
+
+.diegetic-glint--tea .diegetic-glint__ring {
+  border-color: rgba(255, 206, 138, 0.72);
+  box-shadow:
+    0 0 22px rgba(255, 176, 92, 0.4),
+    inset 0 0 18px rgba(255, 176, 92, 0.24);
+}
+
+.diegetic-glint--tea .diegetic-glint__core {
+  background: #ffd28a;
+  box-shadow: 0 0 16px rgba(255, 196, 110, 0.95);
+}
+
+.hospitality-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--safe-bottom) + 84px);
+  z-index: 22;
+  transform: translateX(-50%) translateY(6px);
+  padding: 9px 17px;
+  border-radius: 999px;
+  background: rgba(24, 18, 34, 0.82);
+  border: 1px solid rgba(255, 220, 160, 0.3);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: #ffe7c2;
+  font-size: 12.5px;
+  font-weight: 550;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 220ms ease, transform 220ms ease;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.38);
+}
+
+.hospitality-toast[hidden] {
+  display: none;
+}
+
+.hospitality-toast.is-visible {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hospitality-toast {
+    transition: none;
+  }
+}
