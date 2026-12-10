@@ -276,7 +276,7 @@ test.describe("Caravan Campsite", () => {
     // Kettle <-> simmering Welcome Kettle tripod opens the calm Pour Card.
     await page.getByTestId("kettle-glint").click();
     await expect(page.getByTestId("kettle-sheet")).toBeVisible();
-    await expect(page.getByTestId("kettle-status")).toContainText("gently warm");
+    await expect(page.getByTestId("kettle-status")).toContainText("waiting softly");
     expectNoNumericCounters(await body.innerText());
     await page.getByTestId("kettle-pour").click();
     await expect(page.getByTestId("kettle-sheet")).toBeHidden();
@@ -316,7 +316,7 @@ test.describe("Caravan Campsite", () => {
     await page.getByTestId("kettle-glint").click();
     await expect(page.getByTestId("kettle-sheet")).toBeVisible();
     await expect(body).toHaveAttribute("data-kettle-poured", "false");
-    await expect(page.getByTestId("kettle-status")).toContainText("gently warm");
+    await expect(page.getByTestId("kettle-status")).toContainText("waiting softly");
     expectNoNumericCounters(await body.innerText());
     await page.getByTestId("kettle-sheet-close").click();
     await expect(page.getByTestId("kettle-sheet")).toBeHidden();

@@ -3,6 +3,8 @@
  * elapsed time, and no numeric counters anywhere rendered.
  */
 export const COPY = {
+  /** Stored fallback when a Display Name has not been chosen yet. */
+  travellerFallback: "Traveller",
   placeCourtyard: "Courtyard",
   placeStation: "Station",
   stationMode: "Station",
@@ -39,7 +41,11 @@ export const COPY = {
   kettle: "Kettle",
   kettleTitle: "Welcome Kettle",
   kettleHint: "Tea shared in the Caravan gathers here.",
+  kettleIdle: "The kettle is waiting softly by the fire.",
   kettleWarm: "The kettle is gently warm",
+  kettleSteaming: "The kettle is steaming warmly",
+  kettleBrimming: "The kettle is brimming with warmth",
+  kettleHostsPrefix: "Warmth left by",
   pourCup: "Pour a cup",
   pouredCup: "A cup is poured",
   fountainWhisper: "The fountain whispers",

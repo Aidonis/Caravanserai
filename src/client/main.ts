@@ -18,6 +18,7 @@ import {
   type SceneMode,
 } from "../shared/caravan-layout";
 import { CARAVAN_COPY, COPY, caravanDepartureCopy } from "../shared/copy";
+import { idleWelcomeKettleState, type WelcomeKettleState } from "../shared/kettle";
 import { oldestLitHook } from "../shared/lanterns";
 import {
   describePrayerWindow,
@@ -87,6 +88,7 @@ import { createCaravanSheets, type CaravanSheets } from "./ui/caravan-sheets";
 import { createHorizonPill } from "./ui/horizon-pill";
 import { createIntentionWheel, type IntentionWheel } from "./ui/intention-wheel";
 import { createKettleSheet, type KettleSheet } from "./ui/kettle-sheet";
+import { createWelcomeKettlePill, type WelcomeKettlePill } from "./ui/welcome-kettle-pill";
 import { createLanternBoard, type LanternBoard } from "./ui/lantern-board";
 import { createLanternGlint, type LanternGlint } from "./ui/lantern-glint";
 import { createLanternInspect, type LanternInspect } from "./ui/lantern-inspect";
@@ -140,6 +142,9 @@ let caravanLanternGlint: LanternGlint | null = null;
 let kettleGlint: DiegeticGlint | null = null;
 let sceneSwitch: SceneSwitch | null = null;
 let kettleSheet: KettleSheet | null = null;
+let kettlePill: WelcomeKettlePill | null = null;
+let welcomeKettle: WelcomeKettleState = idleWelcomeKettleState();
+let kettleBloomEvents = 0;
 let hud: TopHud | null = null;
 let avatarSheet: AvatarSheet | null = null;
 let stationSheet: StationSheet | null = null;
@@ -436,7 +441,29 @@ let warmthPulses = 0;
 let lastLocalTeaAt = Number.NEGATIVE_INFINITY;
 
 /** Ignore our own server echo: the tap already rippled optimistically. */
-const TEA_ECHO_GUARD_MS = 600;
+const TEA_ECHO_GUARD_MS = 200;
+
+/**
+ * The upper-middle pill is a HUD layer: Hide UI hides it, while the diegetic
+ * kettle fixture and its glint stay reachable. The Pour Card is a sheet, so it
+ * never depends on the pill being on screen.
+ */
+function updateWelcomeKettlePillVisibility(): void {
+  const visible =
+    mode === "caravan" && welcomeKettle.tier !== "idle" && hud?.isHidden() !== true;
+  kettlePill?.setVisible(visible);
+  syncAmeenLayout();
+}
+
+/** One writer for the member's own qualitative warmth across pill, card and VFX. */
+function applyWelcomeKettle(next: WelcomeKettleState): void {
+  welcomeKettle = next;
+  document.body.dataset.kettleTier = next.tier;
+  kettlePill?.render(next);
+  kettleSheet?.setKettle(next);
+  roadScene?.setKettleTier(next.tier);
+  updateWelcomeKettlePillVisibility();
+}
 
 function updateGlint(): void {
   const show = hud?.isHidden() === true && !isAnySheetOpen();
@@ -594,6 +621,36 @@ function passTea(): void {
   lastLocalTeaAt = performance.now();
   wsClient.send({ type: "pass_tea" });
   pulseWarmth(COPY.teaShared);
+}
+
+/**
+ * A companion's Pass Tea & Dates. Our own optimistic tap already rippled; only
+ * companions' pulses need fresh feedback. Quiet Mode holds theirs silently.
+ */
+function receiveTeaRipple(): void {
+  if (performance.now() - lastLocalTeaAt < TEA_ECHO_GUARD_MS) return;
+  const event: HospitalityEvent = {
+    id: crypto.randomUUID(),
+    kind: "tea",
+    label: COPY.teaShared,
+  };
+  if (hospitality.receive(event)) {
+    updateHospitalityDataset();
+  } else {
+    pulseWarmth(event.label);
+  }
+}
+
+/** Pour this member's own waiting cup: clear it calmly and bloom the steam. */
+function pourKettle(): void {
+  if (wsClient.connectionCount() > 0) {
+    wsClient.send({ type: "pour_kettle" });
+  }
+  applyWelcomeKettle(idleWelcomeKettleState());
+  roadScene?.pulseKettleBloom();
+  kettleBloomEvents += 1;
+  document.body.dataset.kettleBlooms = String(kettleBloomEvents);
+  pulseWarmth(COPY.pouredCup);
 }
 
 function releaseHospitality(): void {
@@ -1023,6 +1080,9 @@ function applyModeChrome(next: ModeId): void {
   document.body.dataset.mode = next;
   applySceneChrome();
   dock.setMode(next);
+  // The Station never carries another room's waiting kettle. A later Caravan
+  // welcome restores only that member's own pending warmth.
+  if (next !== "caravan") applyWelcomeKettle(idleWelcomeKettleState());
   // Caravan never carries the Station Lantern Board or its inspect card.
   if (next === "caravan") {
     boardUi?.close();
@@ -1031,6 +1091,7 @@ function applyModeChrome(next: ModeId): void {
     kettleSheet?.close();
   }
   hud?.setMode(next);
+  updateWelcomeKettlePillVisibility();
   if (next === "caravan" && caravan) {
     hud?.setPlace(caravan.name, COPY.caravanMode);
   }
@@ -1098,6 +1159,7 @@ hud = createTopHud(hudRoot, {
     document.body.dataset.hideUi = String(hidden);
     updateGlint();
     updateCaravanLabels();
+    updateWelcomeKettlePillVisibility();
   },
   onPlaceClick() {
     if (mode === "caravan") {
@@ -1302,13 +1364,24 @@ sceneSwitch = createSceneSwitch(dockRoot, {
 
 kettleSheet = createKettleSheet(sheetRoot, {
   onPour() {
-    pulseWarmth(COPY.pouredCup);
+    pourKettle();
   },
-  onOpenChange() {
+  onOpenChange(open) {
+    kettlePill?.setExpanded(open);
     syncAmeenLayout();
     updateGlint();
   },
+  fallbackFocus() {
+    return dock.kettleButton();
+  },
 });
+
+kettlePill = createWelcomeKettlePill(hudRoot, {
+  onOpen() {
+    kettleSheet?.open();
+  },
+});
+kettlePill.render(welcomeKettle);
 
 const dock = createBottomDock(dockRoot, {
   state: avatarState,
@@ -1465,6 +1538,8 @@ document.body.dataset.inspectOpen = "false";
 document.body.dataset.inspectLanternId = "";
 document.body.dataset.rekindledEvents = "0";
 document.body.dataset.rekindledLanternId = "";
+document.body.dataset.kettleTier = "idle";
+document.body.dataset.kettleBlooms = "0";
 document.body.dataset.caravanLanternCount = "0";
 document.body.dataset.caravanLanternIds = "";
 document.body.dataset.caravanLanternPoints = "[]";
@@ -1699,19 +1774,7 @@ async function startRealtime(): Promise<void> {
         } else if (message.type === "ameen_window" || message.type === "ameen_resonance") {
           applyAmeenMessage(message, (tier) => stationScene.pulseAmeen(tier));
         } else if (message.type === "tea_ripple") {
-          // Our own optimistic tap already rippled; only companions' pulses
-          // need fresh feedback. Quiet Mode holds theirs silently.
-          if (performance.now() - lastLocalTeaAt < TEA_ECHO_GUARD_MS) return;
-          const event: HospitalityEvent = {
-            id: crypto.randomUUID(),
-            kind: "tea",
-            label: COPY.teaShared,
-          };
-          if (hospitality.receive(event)) {
-            updateHospitalityDataset();
-          } else {
-            pulseWarmth(event.label);
-          }
+          receiveTeaRipple();
         }
       },
       onState(state) {
@@ -1797,6 +1860,7 @@ function enterCaravan(next: CaravanSnapshot): void {
         roadScene?.applyCaravan(message.caravan, caravanSelfId);
         syncCaravanLanterns(message.caravan.lanterns);
         applyAmeenWindow(message.ameenWindow);
+        applyWelcomeKettle(message.welcomeKettle);
         document.body.dataset.caravanState = "connected";
       } else if (message.type === "caravan_snapshot") {
         setCaravanSnapshot(message.caravan);
@@ -1810,8 +1874,10 @@ function enterCaravan(next: CaravanSnapshot): void {
         applyRemoteRekindle(message.lanternId);
       } else if (message.type === "ameen_window" || message.type === "ameen_resonance") {
         applyAmeenMessage(message, (tier) => roadScene?.pulseAmeen(tier));
-      } else if (message.type === "caravan_tea_shared") {
-        pulseWarmth(COPY.teaShared);
+      } else if (message.type === "tea_ripple") {
+        receiveTeaRipple();
+      } else if (message.type === "welcome_kettle" || message.type === "kettle_poured") {
+        applyWelcomeKettle(message.kettle);
       } else if (message.type === "caravan_removed") {
         // Gently removed: keep the account, leave D1 membership to the Worker,
         // and return to the regional Station with calm copy.
