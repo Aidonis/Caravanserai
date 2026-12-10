@@ -4,7 +4,7 @@ import { generateAvatarStyle, isValidAvatarStyle } from "../shared/avatar";
 import {
   CARAVAN_INVITE_TTL_MS,
   CARAVAN_MAX_MEMBERS,
-  CARAVAN_RENAME_MAX_LENGTH,
+  CARAVAN_NAME_MAX_LENGTH,
   CARAVAN_SUCCESSION_WINDOW_MS,
 } from "../shared/constants";
 import { caravanDepartureCopy } from "../shared/copy";
@@ -209,6 +209,9 @@ export class CaravanDO extends Server<Env> {
     }
     if (url.pathname === "/invite/rotate") {
       return this.handleRotateInvite(request);
+    }
+    if (url.pathname === "/invite/revoke") {
+      return this.handleRevokeInvite(request);
     }
     if (url.pathname === "/handoff") {
       return this.handleOfferHandoff(request);
@@ -419,6 +422,8 @@ export class CaravanDO extends Server<Env> {
     if (!userId) return jsonResponse({ ok: false, error: "invalid_user" }, 400);
 
     const pending = this.readHandoff(caravan);
+    const leaving = this.findMember(userId);
+    if (leaving) this.scrubKettleSender(leaving.display_name);
     this.sql`DELETE FROM caravan_lanterns WHERE user_id = ${userId}`;
     this.sql`DELETE FROM welcome_kettle WHERE recipient_user_id = ${userId}`;
     this.sql`DELETE FROM members WHERE user_id = ${userId}`;
@@ -449,22 +454,18 @@ export class CaravanDO extends Server<Env> {
   }
 
   /**
-   * Rename the Caravan. Keeper-only; the name is trimmed and must be 1–32
+   * Rename the Caravan. Keeper-only; the name is trimmed and must be 1–40
    * characters so the place pill always reads cleanly on a 9:16 screen.
    */
   private async handleRename(request: Request): Promise<Response> {
     const body = (await readJson(request)) as RenameBody | null;
-    const userId = typeof body?.userId === "string" ? body.userId : "";
-    const caravan = this.readCaravan();
-    if (!caravan) return jsonResponse({ ok: false, error: "caravan_not_found" }, 404);
-    if (!userId) return jsonResponse({ ok: false, error: "invalid_user" }, 400);
-    if (caravan.keeper_user_id !== userId) {
-      return jsonResponse({ ok: false, error: "keeper_only" }, 403);
-    }
+    const gate = this.requireKeeper(body, this.readCaravan());
+    if (!gate.ok) return gate.response;
+    const { caravan } = gate;
 
     const name = typeof body?.name === "string" ? body.name.trim() : "";
     const length = [...name].length;
-    if (length < 1 || length > CARAVAN_RENAME_MAX_LENGTH) {
+    if (length < 1 || length > CARAVAN_NAME_MAX_LENGTH) {
       return jsonResponse({ ok: false, error: "invalid_name" }, 400);
     }
 
@@ -474,18 +475,24 @@ export class CaravanDO extends Server<Env> {
     return jsonResponse({ ok: true, caravan: this.snapshot(fresh) });
   }
 
-  /** Rotate or revoke the current invite link immediately. Keeper-only. */
+  /** Mint a fresh seven-day invite link, retiring the old one. Keeper-only. */
   private async handleRotateInvite(request: Request): Promise<Response> {
     const body = (await readJson(request)) as GovernanceBody | null;
-    const userId = typeof body?.userId === "string" ? body.userId : "";
-    const caravan = this.readCaravan();
-    if (!caravan) return jsonResponse({ ok: false, error: "caravan_not_found" }, 404);
-    if (!userId) return jsonResponse({ ok: false, error: "invalid_user" }, 400);
-    if (caravan.keeper_user_id !== userId) {
-      return jsonResponse({ ok: false, error: "keeper_only" }, 403);
-    }
+    const gate = this.requireKeeper(body, this.readCaravan());
+    if (!gate.ok) return gate.response;
 
-    const fresh = this.rotateInvite(caravan, requestNow(body));
+    const fresh = this.rotateInvite(gate.caravan, requestNow(body));
+    this.broadcastSnapshot(fresh);
+    return jsonResponse({ ok: true, caravan: this.snapshot(fresh) });
+  }
+
+  /** Close the invite link without minting a replacement. Keeper-only. */
+  private async handleRevokeInvite(request: Request): Promise<Response> {
+    const body = (await readJson(request)) as GovernanceBody | null;
+    const gate = this.requireKeeper(body, this.readCaravan());
+    if (!gate.ok) return gate.response;
+
+    const fresh = this.revokeInvite(gate.caravan);
     this.broadcastSnapshot(fresh);
     return jsonResponse({ ok: true, caravan: this.snapshot(fresh) });
   }
@@ -494,14 +501,11 @@ export class CaravanDO extends Server<Env> {
   private async handleOfferHandoff(request: Request): Promise<Response> {
     const body = (await readJson(request)) as HandoffBody | null;
     const now = requestNow(body);
-    const userId = typeof body?.userId === "string" ? body.userId : "";
+    const gate = this.requireKeeper(body, this.readCaravan());
+    if (!gate.ok) return gate.response;
+    const { caravan, userId } = gate;
     const targetUserId = typeof body?.targetUserId === "string" ? body.targetUserId : "";
-    const caravan = this.readCaravan();
-    if (!caravan) return jsonResponse({ ok: false, error: "caravan_not_found" }, 404);
-    if (!userId || !targetUserId) return jsonResponse({ ok: false, error: "invalid_target" }, 400);
-    if (caravan.keeper_user_id !== userId) {
-      return jsonResponse({ ok: false, error: "keeper_only" }, 403);
-    }
+    if (!targetUserId) return jsonResponse({ ok: false, error: "invalid_target" }, 400);
     if (targetUserId === userId) return jsonResponse({ ok: false, error: "invalid_target" }, 400);
     if (!this.findMember(targetUserId)) {
       return jsonResponse({ ok: false, error: "member_not_found" }, 404);
@@ -517,13 +521,9 @@ export class CaravanDO extends Server<Env> {
   /** Cancel the single pending Keeper handoff. Keeper-only. */
   private async handleCancelHandoff(request: Request): Promise<Response> {
     const body = (await readJson(request)) as GovernanceBody | null;
-    const userId = typeof body?.userId === "string" ? body.userId : "";
-    const caravan = this.readCaravan();
-    if (!caravan) return jsonResponse({ ok: false, error: "caravan_not_found" }, 404);
-    if (!userId) return jsonResponse({ ok: false, error: "invalid_user" }, 400);
-    if (caravan.keeper_user_id !== userId) {
-      return jsonResponse({ ok: false, error: "keeper_only" }, 403);
-    }
+    const gate = this.requireKeeper(body, this.readCaravan());
+    if (!gate.ok) return gate.response;
+    const { caravan } = gate;
 
     this.sql`UPDATE caravan SET pending_keeper_handoff = NULL WHERE caravan_id = ${caravan.caravan_id}`;
     const fresh = this.readCaravan()!;
@@ -574,20 +574,17 @@ export class CaravanDO extends Server<Env> {
   private async handleRemove(request: Request): Promise<Response> {
     const body = (await readJson(request)) as RemoveBody | null;
     const now = requestNow(body);
-    const userId = typeof body?.userId === "string" ? body.userId : "";
+    const gate = this.requireKeeper(body, this.readCaravan());
+    if (!gate.ok) return gate.response;
+    const { caravan, userId } = gate;
     const targetUserId = typeof body?.targetUserId === "string" ? body.targetUserId : "";
-    const caravan = this.readCaravan();
-    if (!caravan) return jsonResponse({ ok: false, error: "caravan_not_found" }, 404);
-    if (!userId || !targetUserId) return jsonResponse({ ok: false, error: "invalid_target" }, 400);
-    if (caravan.keeper_user_id !== userId) {
-      return jsonResponse({ ok: false, error: "keeper_only" }, 403);
-    }
+    if (!targetUserId) return jsonResponse({ ok: false, error: "invalid_target" }, 400);
     if (targetUserId === userId) return jsonResponse({ ok: false, error: "invalid_target" }, 400);
-    if (!this.findMember(targetUserId)) {
-      return jsonResponse({ ok: false, error: "member_not_found" }, 404);
-    }
+    const target = this.findMember(targetUserId);
+    if (!target) return jsonResponse({ ok: false, error: "member_not_found" }, 404);
 
     const pending = this.readHandoff(caravan);
+    this.scrubKettleSender(target.display_name);
     this.sql`DELETE FROM caravan_lanterns WHERE user_id = ${targetUserId}`;
     this.sql`DELETE FROM welcome_kettle WHERE recipient_user_id = ${targetUserId}`;
     this.sql`DELETE FROM members WHERE user_id = ${targetUserId}`;
@@ -601,10 +598,16 @@ export class CaravanDO extends Server<Env> {
       fresh = this.rotateInvite(fresh, now);
     }
 
-    this.notifyRemoved(targetUserId, fresh.name);
+    const notifiedRemoved = this.notifyRemoved(targetUserId, fresh.name);
     if (this.memberCount() === 0) {
       await this.dissolve();
-      return jsonResponse({ ok: true, dissolved: true, removedUserId: targetUserId });
+      return jsonResponse({
+        ok: true,
+        dissolved: true,
+        removedUserId: targetUserId,
+        caravanName: fresh.name,
+        notifiedRemoved,
+      });
     }
 
     this.broadcastSnapshot(fresh);
@@ -612,18 +615,25 @@ export class CaravanDO extends Server<Env> {
       ok: true,
       dissolved: false,
       removedUserId: targetUserId,
+      caravanName: fresh.name,
+      notifiedRemoved,
       caravan: this.snapshot(fresh),
     });
   }
 
-  /** Send one calm departure notice to every live socket of the removed member. */
-  private notifyRemoved(userId: string, caravanName: string): void {
+  /**
+   * Send one calm departure notice to every live socket of the removed
+   * member. Returns whether at least one socket received it, so the Worker
+   * only queues the one-shot D1 notice for a member who was away.
+   */
+  private notifyRemoved(userId: string, caravanName: string): boolean {
     const payload = JSON.stringify({
       type: "caravan_removed",
       caravanName,
       message: caravanDepartureCopy(caravanName),
     });
 
+    let notified = false;
     for (const [connectionId, entry] of [...this.presence]) {
       if (entry.userId !== userId) continue;
       this.presence.delete(connectionId);
@@ -631,11 +641,13 @@ export class CaravanDO extends Server<Env> {
       if (!connection) continue;
       try {
         connection.send(payload);
+        notified = true;
         connection.close(4006, "removed_from_caravan");
       } catch {
-        // The socket already closed; nothing else to do.
+        // The socket already closed; the Worker will queue a D1 notice instead.
       }
     }
+    return notified;
   }
 
   /**
@@ -659,6 +671,62 @@ export class CaravanDO extends Server<Env> {
                 SET invite_code = ${inviteCode}, invite_expires_at = ${inviteExpiresAt}
               WHERE caravan_id = ${caravan.caravan_id}`;
     return { ...caravan, invite_code: inviteCode, invite_expires_at: inviteExpiresAt };
+  }
+
+  /** Close the link explicitly; ensureInvite will not silently mint a new one. */
+  private revokeInvite(caravan: CaravanRow): CaravanRow {
+    this.sql`UPDATE caravan
+                SET invite_code = NULL, invite_expires_at = NULL
+              WHERE caravan_id = ${caravan.caravan_id}`;
+    return { ...caravan, invite_code: null, invite_expires_at: null };
+  }
+
+  /**
+   * Shared Keeper gate for every governance endpoint. Keeper identity is read
+   * from the stored caravan row, never from a client-supplied role claim.
+   */
+  private requireKeeper(
+    body: GovernanceBody | null,
+    caravan: CaravanRow | null,
+  ):
+    | { ok: true; caravan: CaravanRow; userId: string }
+    | { ok: false; response: Response } {
+    const userId = typeof body?.userId === "string" ? body.userId : "";
+    if (!caravan) {
+      return { ok: false, response: jsonResponse({ ok: false, error: "caravan_not_found" }, 404) };
+    }
+    if (!userId) {
+      return { ok: false, response: jsonResponse({ ok: false, error: "invalid_user" }, 400) };
+    }
+    if (caravan.keeper_user_id !== userId) {
+      return { ok: false, response: jsonResponse({ ok: false, error: "keeper_only" }, 403) };
+    }
+    return { ok: true, caravan, userId };
+  }
+
+  /**
+   * A departing member's Display Name must not linger in anyone's Welcome
+   * Kettle hosts list. Rows left with no hosts are dropped with the name.
+   */
+  private scrubKettleSender(displayName: string): void {
+    const rows = this.sql<{ recipient_user_id: string; senders_json: string }>`
+      SELECT recipient_user_id, senders_json FROM welcome_kettle`;
+    for (const row of rows) {
+      let senders: unknown;
+      try {
+        senders = JSON.parse(row.senders_json);
+      } catch {
+        continue;
+      }
+      if (!Array.isArray(senders)) continue;
+      const kept = senders.filter((sender) => sender !== displayName);
+      if (kept.length === senders.length) continue;
+      if (kept.length === 0) {
+        this.sql`DELETE FROM welcome_kettle WHERE recipient_user_id = ${row.recipient_user_id}`;
+      } else {
+        this.sql`UPDATE welcome_kettle SET senders_json = ${JSON.stringify(kept)} WHERE recipient_user_id = ${row.recipient_user_id}`;
+      }
+    }
   }
 
   private readHandoff(caravan: CaravanRow): PendingKeeperHandoff | null {
@@ -724,7 +792,10 @@ export class CaravanDO extends Server<Env> {
   }
 
   private ensureInvite(caravan: CaravanRow, now: number): CaravanRow {
-    if (caravan.invite_code && caravan.invite_expires_at !== null && caravan.invite_expires_at > now) {
+    // An explicitly revoked link stays closed until the Keeper asks for a new
+    // one; only a naturally expired code is refreshed lazily (#34 behaviour).
+    if (caravan.invite_code === null) return caravan;
+    if (caravan.invite_expires_at !== null && caravan.invite_expires_at > now) {
       return caravan;
     }
     const inviteCode = mintInviteCode(caravan.caravan_id);

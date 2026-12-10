@@ -354,6 +354,7 @@ function applySelfCaravanAppearance(): void {
     ),
   };
   renderCaravanPresence(caravan);
+  caravans?.refresh(caravan);
 }
 
 function setAvatarState(next: AvatarState): void {
@@ -551,7 +552,7 @@ function renderCaravanPresence(snapshot: CaravanSnapshot): void {
   invite.type = "button";
   invite.className = "caravan-presence__invite";
   invite.dataset.testid = "caravan-invite-open";
-  invite.textContent = "Invite companions";
+  invite.textContent = CARAVAN_COPY.inviteTitle;
   invite.addEventListener("click", () => void openInviteDrawer());
 
   children.push(invite);
@@ -563,10 +564,25 @@ function renderCaravanPresence(snapshot: CaravanSnapshot): void {
   document.body.dataset.caravanSelf = caravanSelfId ?? "";
 }
 
-function setCaravanSnapshot(next: CaravanSnapshot): void {
+/** Commit a snapshot that the drawer already rendered itself. */
+function commitCaravanSnapshot(next: CaravanSnapshot): void {
   caravan = next;
   if (mode === "caravan") hud?.setPlace(next.name, COPY.caravanMode);
   renderCaravanPresence(next);
+}
+
+/** Live snapshot: update the scene chrome and any open drawer together. */
+function setCaravanSnapshot(next: CaravanSnapshot): void {
+  commitCaravanSnapshot(next);
+  caravans?.refresh(next);
+}
+
+function handleCaravanDeparture(caravanName: string): void {
+  if (signedInUser) {
+    signedInUser = { ...signedInUser, caravanId: null };
+    authSheet?.setAuth(signedInUser);
+  }
+  showCaravanDeparture(caravanName);
 }
 
 function applyModeChrome(next: ModeId): void {
@@ -719,7 +735,7 @@ caravans = createCaravanSheets(sheetRoot, {
   getSelfUserId: () => caravanSelfId,
   onCaravanUpdated(next) {
     if (!caravan) return;
-    setCaravanSnapshot(next);
+    commitCaravanSnapshot(next);
   },
   onCaravanEntered(next) {
     pendingJoinCode = null;
@@ -1063,15 +1079,11 @@ function enterCaravan(next: CaravanSnapshot): void {
         // and return to the regional Station with calm copy.
         removedFromCaravan = true;
         removedCaravanName = message.caravanName;
-        if (signedInUser) {
-          signedInUser = { ...signedInUser, caravanId: null };
-          authSheet?.setAuth(signedInUser);
-        }
         caravans?.close();
         caravan = null;
         caravanSelfId = null;
         enterStation();
-        showCaravanDeparture(removedCaravanName);
+        handleCaravanDeparture(removedCaravanName);
       }
     },
     onState(state) {
@@ -1096,7 +1108,10 @@ function enterCaravan(next: CaravanSnapshot): void {
 async function openInviteDrawer(): Promise<void> {
   if (!caravan) return;
   const current = await caravanClient.current();
-  const fresh = current.ok && current.value ? current.value : caravan;
+  if (current.ok && current.value.removedCaravanName) {
+    handleCaravanDeparture(current.value.removedCaravanName);
+  }
+  const fresh = current.ok ? (current.value.caravan ?? caravan) : caravan;
   caravan = fresh;
   renderCaravanPresence(fresh);
   caravans?.openInvite(fresh);
@@ -1105,7 +1120,12 @@ async function openInviteDrawer(): Promise<void> {
 async function loadCurrentCaravan(retries = 2): Promise<CaravanSnapshot | null> {
   for (let attempt = 0; attempt <= retries; attempt++) {
     const current = await caravanClient.current();
-    if (current.ok) return current.value;
+    if (current.ok) {
+      if (current.value.removedCaravanName) {
+        handleCaravanDeparture(current.value.removedCaravanName);
+      }
+      return current.value.caravan;
+    }
     if (attempt === retries) break;
     await new Promise<void>((resolve) => window.setTimeout(resolve, 300 * (attempt + 1)));
   }
@@ -1162,7 +1182,9 @@ async function bootstrap(): Promise<void> {
     return;
   }
 
-  if (restored.ok && restored.value?.caravanId) {
+  // Always ask for the current Caravan so an away member who was gently
+  // removed receives the calm one-shot departure notice here.
+  if (restored.ok && restored.value) {
     const current = await loadCurrentCaravan();
     if (current) {
       enterCaravan(current);

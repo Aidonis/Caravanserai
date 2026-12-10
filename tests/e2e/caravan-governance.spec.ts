@@ -87,6 +87,10 @@ test.describe("Caravan Keeper governance, succession & gentle departure", () => 
     page,
     browser,
   }) => {
+    // Two live contexts plus a fresh sign-in on each; a cold Worker can push
+    // this over Playwright's default 60s cap on the mobile project.
+    test.setTimeout(120_000);
+
     const pageErrors: string[] = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
 
@@ -152,6 +156,22 @@ test.describe("Caravan Keeper governance, succession & gentle departure", () => 
       );
       expect(await stalePreview.json()).toEqual({ caravanName: "Moonlit Circle", status: "expired" });
 
+      // Revoking closes the link without minting a replacement; the drawer
+      // shows the closed state until "Create new link" is tapped.
+      const rotatedCode = rotatedLink.split("/join/")[1];
+      await page.getByTestId("caravan-revoke-invite").click();
+      await expect(page.getByTestId("caravan-invite-link")).toBeHidden();
+      await expect(page.getByTestId("caravan-rotate-invite")).toHaveText("Create new link");
+      const revokedPreview = await page.request.get(
+        `/api/invites/${encodeURIComponent(rotatedCode)}`,
+      );
+      expect(await revokedPreview.json()).toEqual({ caravanName: "Moonlit Circle", status: "expired" });
+
+      await page.getByTestId("caravan-rotate-invite").click();
+      await expect(page.getByTestId("caravan-invite-link")).toBeVisible();
+      const recreatedLink = await page.getByTestId("caravan-invite-link").inputValue();
+      expect(recreatedLink.split("/join/")[1]).not.toBe(rotatedCode);
+
       // Offer the Keeper role to Yusuf; the offer is cancellable and only
       // transfers when the recipient accepts.
       await page.getByTestId("caravan-offer-keeper").click();
@@ -170,10 +190,12 @@ test.describe("Caravan Keeper governance, succession & gentle departure", () => 
         timeout: 20_000,
       });
 
-      // The old Keeper no longer sees governance; the new Keeper does.
+      // The old Keeper's already-open drawer refreshes from the live snapshot
+      // and drops governance immediately, with no close/reopen stale 403 path.
+      await expect(page.getByTestId("caravan-governance")).toBeHidden({ timeout: 20_000 });
+
+      // The new Keeper sees governance; the old Keeper no longer does.
       await page.getByTestId("caravan-sheet-close").click();
-      await page.getByTestId("caravan-invite-open").click();
-      await expect(page.getByTestId("caravan-governance")).toBeHidden();
 
       await companionPage.getByTestId("caravan-invite-open").click();
       await expect(companionPage.getByTestId("caravan-governance")).toBeVisible();

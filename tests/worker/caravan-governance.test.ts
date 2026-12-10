@@ -4,6 +4,7 @@ import { SELF, env, runInDurableObject } from "cloudflare:test";
 import { vi } from "vitest";
 import { describe, expect, it } from "vitest";
 
+import { handleCaravanRequest } from "../../src/worker/caravans";
 import type { Clock, Env } from "../../src/worker/env";
 import { createWorker } from "../../src/worker/index";
 
@@ -165,7 +166,7 @@ async function nextCaravanMessage(open: OpenCaravanSocket): Promise<Record<strin
 }
 
 describe("Caravan Keeper governance", () => {
-  it("lets only the Keeper rename the Caravan within 1-32 trimmed characters", async () => {
+  it("lets only the Keeper rename the Caravan within 1-40 trimmed characters", async () => {
     const clock = fakeClock();
     const worker = createWorker({ clock });
     const keeper = await signIn(worker, "Keeper");
@@ -192,12 +193,33 @@ describe("Caravan Keeper governance", () => {
     );
     expect(blank.status).toBe(400);
 
-    const tooLong = "x".repeat(33);
+    const atLimit = "x".repeat(40);
+    const accepted = await worker.fetch(
+      request("/api/caravans/current/name", "PATCH", { name: atLimit }, keeper.cookie),
+      testEnv,
+    );
+    expect(accepted.status).toBe(200);
+    expect(((await accepted.json()) as { caravan: CaravanBody }).caravan.name).toBe(atLimit);
+
+    const tooLong = "x".repeat(41);
     const long = await worker.fetch(
       request("/api/caravans/current/name", "PATCH", { name: tooLong }, keeper.cookie),
       testEnv,
     );
     expect(long.status).toBe(400);
+
+    // The old duplicate /rename alias is gone; only /name routes the action.
+    const legacyRoute = await handleCaravanRequest(
+      request("/api/caravans/current/rename", "PATCH", { name: "Legacy Circle" }, keeper.cookie),
+      testEnv,
+      { clock },
+    );
+    expect(legacyRoute).toBeNull();
+
+    const keeperSocket = await openCaravanSocket(caravan.caravanId, keeper.cookie);
+    const liveWelcome = await nextCaravanMessage(keeperSocket);
+    expect(liveWelcome.type).toBe("caravan_welcome");
+    expect(JSON.stringify(liveWelcome)).not.toMatch(/lastSeenAt|last_seen_at/);
 
     const renamed = await worker.fetch(
       request("/api/caravans/current/name", "PATCH", { name: "  Moonlit Circle  " }, keeper.cookie),
@@ -208,9 +230,29 @@ describe("Caravan Keeper governance", () => {
     expect(renamedBody.caravan.name).toBe("Moonlit Circle");
     expect(JSON.stringify(renamedBody)).not.toMatch(/lastSeenAt|last_seen_at/);
 
+    const liveSnapshot = await nextCaravanMessage(keeperSocket);
+    expect(liveSnapshot.type).toBe("caravan_snapshot");
+    expect(JSON.stringify(liveSnapshot)).not.toMatch(/lastSeenAt|last_seen_at/);
+    keeperSocket.close();
+
     const companionView = await freshCaravan(worker, companion.cookie);
     expect(companionView.name).toBe("Moonlit Circle");
     expect(JSON.stringify(companionView)).not.toMatch(/lastSeenAt|last_seen_at/);
+  });
+
+  it("uses one 40-character name limit for creation", async () => {
+    const clock = fakeClock();
+    const worker = createWorker({ clock });
+    const creator = await signIn(worker, "Creator");
+
+    const tooLong = await worker.fetch(
+      request("/api/caravans", "POST", { name: "x".repeat(41) }, creator.cookie),
+      testEnv,
+    );
+    expect(tooLong.status).toBe(400);
+
+    const caravan = await createCaravan(worker, creator.cookie, "x".repeat(40));
+    expect(caravan.name).toHaveLength(40);
   });
 
   it("rotates the seven-day invite link immediately for the Keeper only", async () => {
@@ -249,6 +291,56 @@ describe("Caravan Keeper governance", () => {
       testEnv,
     );
     expect(await freshPreview.json()).toEqual({ caravanName: "Fresh Link", status: "open" });
+  });
+
+  it("revokes the invite link without minting a replacement until the Keeper asks for one", async () => {
+    const clock = fakeClock();
+    const worker = createWorker({ clock });
+    const keeper = await signIn(worker, "Keeper");
+    const companion = await signIn(worker, "Companion");
+    const caravan = await createCaravan(worker, keeper.cookie, "Closed Circle");
+    expect((await joinCaravan(worker, companion.cookie, caravan.inviteCode)).status).toBe(200);
+
+    const forbidden = await worker.fetch(
+      request("/api/caravans/current/invite/revoke", "POST", {}, companion.cookie),
+      testEnv,
+    );
+    expect(forbidden.status).toBe(403);
+
+    const revoked = await worker.fetch(
+      request("/api/caravans/current/invite/revoke", "POST", {}, keeper.cookie),
+      testEnv,
+    );
+    expect(revoked.status).toBe(200);
+    const revokedBody = (await revoked.json()) as { caravan: CaravanBody };
+    expect(revokedBody.caravan.inviteCode).toBe("");
+    expect(revokedBody.caravan.inviteExpiresAt).toBe(0);
+    expect(JSON.stringify(revokedBody)).not.toMatch(/lastSeenAt|last_seen_at/);
+
+    // Opening the Caravan again must not silently mint a replacement code.
+    const current = await freshCaravan(worker, keeper.cookie);
+    expect(current.inviteCode).toBe("");
+    expect(current.inviteExpiresAt).toBe(0);
+
+    const oldPreview = await worker.fetch(
+      new Request(`http://example.com/api/invites/${encodeURIComponent(caravan.inviteCode)}`),
+      testEnv,
+    );
+    expect(await oldPreview.json()).toEqual({ caravanName: "Closed Circle", status: "expired" });
+
+    const late = await signIn(worker, "Late Member");
+    const expiredJoin = await joinCaravan(worker, late.cookie, caravan.inviteCode);
+    expect(expiredJoin.status).toBe(410);
+
+    const recreated = await worker.fetch(
+      request("/api/caravans/current/invite/rotate", "POST", {}, keeper.cookie),
+      testEnv,
+    );
+    expect(recreated.status).toBe(200);
+    const recreatedBody = (await recreated.json()) as { caravan: CaravanBody };
+    expect(recreatedBody.caravan.inviteCode).not.toBe("");
+    expect(recreatedBody.caravan.inviteCode.startsWith(`${caravan.caravanId}.`)).toBe(true);
+    expect((await joinCaravan(worker, late.cookie, recreatedBody.caravan.inviteCode)).status).toBe(200);
   });
 
   it("offers, cancels, declines and accepts a single pending Keeper handoff", async () => {
@@ -373,6 +465,12 @@ describe("Caravan Keeper governance", () => {
         JSON.stringify(["Keeper"]),
         clock.now(),
       );
+      state.storage.sql.exec(
+        "INSERT INTO welcome_kettle (recipient_user_id, senders_json, updated_at) VALUES (?, ?, ?)",
+        keeper.user.userId,
+        JSON.stringify(["Companion", "Kind Soul"]),
+        clock.now(),
+      );
     });
 
     const forbidden = await worker.fetch(
@@ -423,20 +521,36 @@ describe("Caravan Keeper governance", () => {
     expect(String(departure.message)).not.toMatch(/kicked|banned/i);
     companionSocket.close();
 
-    const stored = await testEnv.DB.prepare("SELECT caravan_id FROM users WHERE user_id = ?")
+    const stored = await testEnv.DB.prepare(
+      "SELECT caravan_id, removed_caravan_name FROM users WHERE user_id = ?",
+    )
       .bind(companion.user.userId)
-      .first<{ caravan_id: string | null }>();
+      .first<{ caravan_id: string | null; removed_caravan_name: string | null }>();
     expect(stored!.caravan_id).toBeNull();
+    // The live socket already received the calm copy, so no queued notice.
+    expect(stored!.removed_caravan_name).toBeNull();
 
-    const counts = await runInDurableObject(stub, (_instance, state) => ({
+    const cleaned = await runInDurableObject(stub, (_instance, state) => ({
       lanterns: state.storage.sql
         .exec<{ count: number }>("SELECT COUNT(*) AS count FROM caravan_lanterns")
         .one().count,
-      kettle: state.storage.sql
-        .exec<{ count: number }>("SELECT COUNT(*) AS count FROM welcome_kettle")
+      removedKettle: state.storage.sql
+        .exec<{ count: number }>(
+          "SELECT COUNT(*) AS count FROM welcome_kettle WHERE recipient_user_id = ?",
+          companion.user.userId,
+        )
         .one().count,
+      keeperSenders: state.storage.sql
+        .exec<{ senders_json: string }>(
+          "SELECT senders_json FROM welcome_kettle WHERE recipient_user_id = ?",
+          keeper.user.userId,
+        )
+        .one().senders_json,
     }));
-    expect(counts).toEqual({ lanterns: 0, kettle: 0 });
+    expect(cleaned.lanterns).toBe(0);
+    expect(cleaned.removedKettle).toBe(0);
+    // The departing member's Display Name is scrubbed from other kettles.
+    expect(JSON.parse(cleaned.keeperSenders)).toEqual(["Kind Soul"]);
 
     const stalePreview = await worker.fetch(
       new Request(`http://example.com/api/invites/${encodeURIComponent(caravan.inviteCode)}`),
@@ -461,6 +575,72 @@ describe("Caravan Keeper governance", () => {
     expect(unrotated.status).toBe(200);
     const unrotatedBody = (await unrotated.json()) as { caravan: CaravanBody };
     expect(unrotatedBody.caravan.inviteCode).toBe(joined.inviteCode);
+  });
+
+  it("leaves an offline removed member a one-shot calm departure notice on their next current check", async () => {
+    const clock = fakeClock();
+    const worker = createWorker({ clock });
+    const keeper = await signIn(worker, "Keeper");
+    const away = await signIn(worker, "Away Companion");
+    const caravan = await createCaravan(worker, keeper.cookie, "Quiet Circle");
+    expect((await joinCaravan(worker, away.cookie, caravan.inviteCode)).status).toBe(200);
+
+    const removed = await worker.fetch(
+      request("/api/caravans/current/remove", "POST", { targetUserId: away.user.userId }, keeper.cookie),
+      testEnv,
+    );
+    expect(removed.status).toBe(200);
+    expect(((await removed.json()) as { notifiedRemoved: boolean }).notifiedRemoved).toBe(false);
+
+    const firstCheck = await worker.fetch(
+      request("/api/caravans/current", "GET", undefined, away.cookie),
+      testEnv,
+    );
+    expect(firstCheck.status).toBe(200);
+    expect(await firstCheck.json()).toEqual({
+      caravan: null,
+      removedCaravanName: "Quiet Circle",
+    });
+
+    // The notice is one-shot: the next check is quiet again.
+    const secondCheck = await worker.fetch(
+      request("/api/caravans/current", "GET", undefined, away.cookie),
+      testEnv,
+    );
+    expect(await secondCheck.json()).toEqual({ caravan: null });
+  });
+
+  it("scrubs a departing member's Display Name from the Welcome Kettle when they leave", async () => {
+    const clock = fakeClock();
+    const worker = createWorker({ clock });
+    const keeperA = await signIn(worker, "Keeper A");
+    const keeperB = await signIn(worker, "Keeper B");
+    const traveller = await signIn(worker, "Traveller");
+    const caravanA = await createCaravan(worker, keeperA.cookie, "Old Circle");
+    const caravanB = await createCaravan(worker, keeperB.cookie, "New Circle");
+    expect((await joinCaravan(worker, traveller.cookie, caravanA.inviteCode)).status).toBe(200);
+
+    const stub = testEnv.Caravan.get(testEnv.Caravan.idFromName(caravanA.caravanId));
+    await runInDurableObject(stub, (_instance, state) => {
+      state.storage.sql.exec(
+        "INSERT INTO welcome_kettle (recipient_user_id, senders_json, updated_at) VALUES (?, ?, ?)",
+        keeperA.user.userId,
+        JSON.stringify(["Traveller", "Kind Soul"]),
+        clock.now(),
+      );
+    });
+
+    expect((await joinCaravan(worker, traveller.cookie, caravanB.inviteCode, true)).status).toBe(200);
+
+    const senders = await runInDurableObject(stub, (_instance, state) =>
+      state.storage.sql
+        .exec<{ senders_json: string }>(
+          "SELECT senders_json FROM welcome_kettle WHERE recipient_user_id = ?",
+          keeperA.user.userId,
+        )
+        .one().senders_json,
+    );
+    expect(JSON.parse(senders)).toEqual(["Kind Soul"]);
   });
 
   it("auto-promotes the earliest recently-seen member and clears any pending handoff when the Keeper leaves", async () => {
