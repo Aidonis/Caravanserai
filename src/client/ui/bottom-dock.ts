@@ -5,6 +5,8 @@ import type { AvatarState } from "../../shared/types";
 export interface BottomDockOptions {
   state: AvatarState;
   onAvatarState(): void;
+  /** Opens the lower-middle intention wheel for a dock-chosen wall hook. */
+  onLight?(): void;
 }
 
 export interface BottomDock {
@@ -12,10 +14,12 @@ export interface BottomDock {
   destroy(): void;
 }
 
+const LANTERN_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6"/><path d="M10 3v2h4V3"/><path d="M8 8l2-3h4l2 3"/><path d="M6 9h12l-1.2 9H7.2L6 9Z"/><path d="M12 11v5"/></svg>`;
+
 /**
- * The thumb-zone action dock. The Avatar State button is the single shared
- * entry point for both the HUD and the diegetic avatar/cushion tap; later
- * hospitality actions can extend this dock without touching either path.
+ * The thumb-zone action dock. Every action maps 1:1 to an in-world fixture:
+ * Avatar State to the player's own silhouette, Light to the hanging Lantern
+ * wall. Later hospitality actions can keep extending this dock.
  */
 export function createBottomDock(container: HTMLElement, options: BottomDockOptions): BottomDock {
   const dock = document.createElement("div");
@@ -46,6 +50,35 @@ export function createBottomDock(container: HTMLElement, options: BottomDockOpti
   stateButton.appendChild(labelWrap);
   stateButton.addEventListener("click", options.onAvatarState);
   dock.appendChild(stateButton);
+
+  const lightButton = document.createElement("button");
+  lightButton.type = "button";
+  lightButton.className = "dock-button";
+  lightButton.dataset.testid = "dock-light";
+  lightButton.setAttribute("aria-haspopup", "dialog");
+  lightButton.setAttribute("aria-label", COPY.lightLanternTitle);
+
+  const lightGlyph = document.createElement("span");
+  lightGlyph.className = "dock-button__glyph dock-button__glyph--lantern";
+  lightGlyph.innerHTML = LANTERN_ICON;
+  lightGlyph.setAttribute("aria-hidden", "true");
+
+  const lightCopy = document.createElement("span");
+  lightCopy.className = "dock-button__copy";
+  const lightEyebrow = document.createElement("span");
+  lightEyebrow.className = "dock-button__eyebrow";
+  lightEyebrow.textContent = COPY.lightLanternTitle;
+  const lightLabel = document.createElement("span");
+  lightLabel.className = "dock-button__label";
+  lightLabel.textContent = COPY.lightLantern;
+  lightCopy.appendChild(lightEyebrow);
+  lightCopy.appendChild(lightLabel);
+
+  lightButton.appendChild(lightGlyph);
+  lightButton.appendChild(lightCopy);
+  lightButton.addEventListener("click", () => options.onLight?.());
+  dock.appendChild(lightButton);
+
   container.appendChild(dock);
 
   function setState(state: AvatarState): void {

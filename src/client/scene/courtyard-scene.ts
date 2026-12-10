@@ -1,7 +1,20 @@
 import * as THREE from "three";
 
 import { avatarAppearanceKey } from "../../shared/avatar";
+import { LANTERN_EMBER_FADE_MS, LANTERN_PENDULUM_GENTLE } from "../../shared/constants";
 import { MAJLIS_CLUSTER_SLOTS, majlisSeatPoint } from "../../shared/courtyard-layout";
+import { intentionById } from "../../shared/intentions";
+import {
+  LANTERN_HOOK_LAYOUT,
+  createLanternPendulum,
+  lanternHookWorldPoint,
+  lanternWarmth,
+  nudgeLanternPendulum,
+  stepLanternPendulum,
+  type LanternHookLayout,
+  type LanternOnWall,
+  type LanternPendulumState,
+} from "../../shared/lanterns";
 import type { AvatarState, AvatarStyle, VisitorSnapshot } from "../../shared/types";
 import { AVATAR_NATURAL_HEIGHT, createAvatarMesh, disposeAvatar } from "./avatar-mesh";
 import type { DiegeticHitTarget } from "./diegetic-hit";
@@ -12,6 +25,10 @@ import { createSkyMaterial, type SkyUniforms } from "./sky-shader";
 const PLATE_URL = "/plates/station-asym.jpg";
 const FOUNTAIN = { x: 0, y: -16 };
 const AVATAR_SCALE = 2.35;
+const PLATE_ASPECT = 9 / 16;
+const CAGE_HEIGHT = 3.05;
+const CAGE_RADIUS = 1.55;
+const GLASS_OFFSET = 1.7;
 
 interface AvatarEntry {
   group: THREE.Group;
@@ -23,12 +40,44 @@ interface ClusterGlow {
   clusterIndex: number;
 }
 
+interface LanternNode {
+  hook: LanternHookLayout;
+  pivot: THREE.Group;
+  glassMaterial: THREE.MeshStandardMaterial;
+  glow: THREE.Sprite;
+  glowMaterial: THREE.SpriteMaterial;
+  pendulum: LanternPendulumState;
+  chainLength: number;
+  lit: LanternOnWall | null;
+  tint: THREE.Color;
+}
+
+interface EmberArc {
+  sprite: THREE.Sprite;
+  from: THREE.Vector3;
+  control: THREE.Vector3;
+  to: THREE.Vector3;
+  startedAt: number;
+  duration: number;
+}
+
+export interface LanternTarget {
+  hookIndex: number;
+  x: number;
+  y: number;
+  radius: number;
+  lit: boolean;
+  kind: "archway" | "garland" | "alcove";
+}
+
 export interface CourtyardSceneOptions {
   avatarStyle: AvatarStyle;
   avatarState: AvatarState;
   quietMode: boolean;
   /** Streams the projected foreground self-avatar for diegetic hit-testing. */
   onSelfTarget?(target: DiegeticHitTarget | null): void;
+  /** Streams the sixteen projected hanging cages for hit-testing and glints. */
+  onLanternTargets?(targets: LanternTarget[]): void;
 }
 
 export interface CourtyardScene {
@@ -40,6 +89,16 @@ export interface CourtyardScene {
   /** Optimistically restyle/restate the local silhouette before the echo arrives. */
   updateSelfAppearance(style: AvatarStyle, avatarState: AvatarState, quietMode: boolean): void;
   getSelfTarget(): DiegeticHitTarget | null;
+  /** Sync the sixteen wall hooks and animate a newly lit hook's ember arc. */
+  applyLanterns(
+    hooks: (LanternOnWall | null)[],
+    litHookIndex?: number | null,
+    sourcePoint?: { x: number; y: number } | null,
+  ): void;
+  nudgeLantern(hookIndex: number): void;
+  getLanternTargets(): LanternTarget[];
+  /** The nearest hanging cage under a screen point, or null. */
+  lanternTargetAt(clientX: number, clientY: number): number | null;
   markConnected(): void;
   dispose(): void;
 }
@@ -59,6 +118,49 @@ function makeGlowTexture(): THREE.CanvasTexture {
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   return texture;
+}
+
+/**
+ * A single combined line geometry for the wrought-iron cage: six upright bars,
+ * a top and bottom hexagonal ring, and soft diagonal braces. One draw call.
+ */
+function makeCageGeometry(): THREE.BufferGeometry {
+  const points: number[] = [];
+  const ring = (y: number): void => {
+    for (let index = 0; index < 6; index++) {
+      const a0 = (index * Math.PI) / 3;
+      const a1 = ((index + 1) * Math.PI) / 3;
+      points.push(
+        Math.cos(a0) * CAGE_RADIUS,
+        y,
+        Math.sin(a0) * CAGE_RADIUS,
+        Math.cos(a1) * CAGE_RADIUS,
+        y,
+        Math.sin(a1) * CAGE_RADIUS,
+      );
+    }
+  };
+  ring(CAGE_HEIGHT / 2);
+  ring(-CAGE_HEIGHT / 2);
+  for (let index = 0; index < 6; index++) {
+    const angle = (index * Math.PI) / 3;
+    const x = Math.cos(angle) * CAGE_RADIUS;
+    const z = Math.sin(angle) * CAGE_RADIUS;
+    points.push(x, -CAGE_HEIGHT / 2, z, x, CAGE_HEIGHT / 2, z);
+    // A subtle inward brace makes the silhouette read as a real cage.
+    const braceAngle = ((index + 0.5) * Math.PI) / 3;
+    points.push(
+      x,
+      CAGE_HEIGHT / 2,
+      z,
+      Math.cos(braceAngle) * CAGE_RADIUS * 0.72,
+      CAGE_HEIGHT * 0.1,
+      Math.sin(braceAngle) * CAGE_RADIUS * 0.72,
+    );
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
+  return geometry;
 }
 
 /**
@@ -162,7 +264,7 @@ export function createCourtyardScene(
 
   const plateMaterial = createPlateMaterial({ cutY: 0.795, cutFeather: 0.012 });
   const plate = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), plateMaterial);
-  plate.scale.set(VIEW_HEIGHT * 0.5625, VIEW_HEIGHT, 1);
+  plate.scale.set(VIEW_HEIGHT * PLATE_ASPECT, VIEW_HEIGHT, 1);
   plate.position.set(0, 0, -6);
   plate.renderOrder = -50;
   scene.add(plate);
@@ -173,11 +275,8 @@ export function createCourtyardScene(
     (texture) => {
       texture.colorSpace = THREE.SRGBColorSpace;
       texture.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
-      const aspect = texture.image.width / texture.image.height;
-      plate.scale.set(VIEW_HEIGHT * aspect, VIEW_HEIGHT, 1);
       plateMaterial.uniforms.uMap.value = texture;
       plateMaterial.uniforms.uReady.value = 1;
-      updatePanelMask();
     },
     undefined,
     () => {
@@ -227,6 +326,180 @@ export function createCourtyardScene(
   warmth.position.set(FOUNTAIN.x, FOUNTAIN.y + 10, 4);
   scene.add(warmth);
 
+  // ---------- The sixteen physical hanging Dua Lanterns ----------
+  const ironMaterial = new THREE.MeshStandardMaterial({
+    color: 0x1b1613,
+    roughness: 0.74,
+    metalness: 0.58,
+  });
+  const cageMaterial = new THREE.LineBasicMaterial({
+    // A faint warm iron sheen keeps all sixteen dark cages legible against the
+    // deep colonnade shadows without ever reading as lit.
+    color: 0x4a382a,
+    transparent: true,
+    opacity: 0.96,
+  });
+  const cageGeometry = makeCageGeometry();
+  const lanternNodes: LanternNode[] = [];
+
+  for (const hook of LANTERN_HOOK_LAYOUT) {
+    const anchor = lanternHookWorldPoint(hook, VIEW_HEIGHT, PLATE_ASPECT);
+    const pivot = new THREE.Group();
+    pivot.position.set(anchor.x, anchor.y, anchor.z);
+    pivot.scale.setScalar(hook.scale);
+
+    const chainLength = hook.chain * VIEW_HEIGHT;
+    const chain = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.07, 0.07, chainLength, 5),
+      ironMaterial,
+    );
+    chain.position.y = -chainLength / 2;
+    pivot.add(chain);
+
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(1.12, 0.92, 6), ironMaterial);
+    cap.position.y = -chainLength - 0.35;
+    pivot.add(cap);
+
+    const cage = new THREE.LineSegments(cageGeometry, cageMaterial);
+    cage.position.y = -chainLength - 0.35 - CAGE_HEIGHT / 2;
+    pivot.add(cage);
+
+    const glassMaterial = new THREE.MeshStandardMaterial({
+      color: 0x1c1713,
+      emissive: 0x24170e,
+      emissiveIntensity: 0.18,
+      roughness: 0.42,
+      metalness: 0.15,
+      transparent: true,
+      opacity: 0.92,
+    });
+    const glass = new THREE.Mesh(
+      new THREE.CylinderGeometry(CAGE_RADIUS * 0.78, CAGE_RADIUS * 0.68, CAGE_HEIGHT * 0.88, 6),
+      glassMaterial,
+    );
+    glass.position.y = -chainLength - 0.35 - CAGE_HEIGHT / 2;
+    pivot.add(glass);
+
+    const base = new THREE.Mesh(new THREE.ConeGeometry(0.96, 0.7, 6), ironMaterial);
+    base.position.y = -chainLength - 0.35 - CAGE_HEIGHT - 0.15;
+    pivot.add(base);
+
+    const finial = new THREE.Mesh(new THREE.SphereGeometry(0.17, 6, 5), ironMaterial);
+    finial.position.y = -chainLength;
+    pivot.add(finial);
+
+    const glowMaterial = new THREE.SpriteMaterial({
+      map: glowTexture,
+      color: 0xffc478,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const glow = new THREE.Sprite(glowMaterial);
+    glow.position.y = -chainLength - 0.35 - CAGE_HEIGHT / 2;
+    glow.scale.set(9, 9, 1);
+    pivot.add(glow);
+
+    scene.add(pivot);
+    lanternNodes.push({
+      hook,
+      pivot,
+      glassMaterial,
+      glow,
+      glowMaterial,
+      pendulum: createLanternPendulum({ angle: 0, angVel: 0 }),
+      chainLength,
+      lit: null,
+      tint: new THREE.Color(0xffc478),
+    });
+  }
+
+  // A catenary cord through the six garland anchors, so they read as garlands.
+  const garlandPoints = LANTERN_HOOK_LAYOUT.filter((hook) => hook.kind === "garland").map((hook) => {
+    const anchor = lanternHookWorldPoint(hook, VIEW_HEIGHT, PLATE_ASPECT);
+    return new THREE.Vector3(anchor.x, anchor.y + 0.4, anchor.z - 0.05);
+  });
+  if (garlandPoints.length >= 2) {
+    const cordGeometry = new THREE.BufferGeometry().setFromPoints(garlandPoints);
+    scene.add(
+      new THREE.Line(
+        cordGeometry,
+        new THREE.LineBasicMaterial({ color: 0x2a201a, transparent: true, opacity: 0.8 }),
+      ),
+    );
+  }
+
+  const emberArcs: EmberArc[] = [];
+  const lanternWorldPoint = new THREE.Vector3();
+  const lanternScreenPoint = new THREE.Vector3();
+  const zAxis = new THREE.Vector3(0, 0, 1);
+  let cachedLanternTargets: LanternTarget[] = [];
+
+  const screenToWorld = (x: number, y: number): THREE.Vector3 => {
+    const ndcX = (x / Math.max(1, viewportWidth)) * 2 - 1;
+    const ndcY = -(y / Math.max(1, viewportHeight)) * 2 + 1;
+    return new THREE.Vector3((ndcX * stage.viewWidth) / 2, (ndcY * stage.viewHeight) / 2, 4);
+  };
+
+  const spawnEmberArc = (
+    hookIndex: number,
+    source: { x: number; y: number } | null | undefined,
+  ): void => {
+    const node = lanternNodes[hookIndex];
+    if (!node) return;
+
+    lanternWorldPoint.set(0, -(node.chainLength + 0.35 + GLASS_OFFSET), 0);
+    lanternWorldPoint.applyAxisAngle(zAxis, node.pendulum.angle);
+    lanternWorldPoint.add(node.pivot.position);
+
+    const from = source ? screenToWorld(source.x, source.y) : new THREE.Vector3(0, -30, 4);
+    const control = from.clone().lerp(lanternWorldPoint, 0.5);
+    control.y += 14;
+
+    const sprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: glowTexture,
+        color: node.tint,
+        transparent: true,
+        opacity: 0.95,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    );
+    sprite.scale.set(3.4, 3.4, 1);
+    sprite.position.copy(from);
+    scene.add(sprite);
+    emberArcs.push({
+      sprite,
+      from,
+      control,
+      to: lanternWorldPoint.clone(),
+      startedAt: performance.now(),
+      duration: 520,
+    });
+  };
+
+  const updateEmberArcs = (now: number): void => {
+    for (let index = emberArcs.length - 1; index >= 0; index--) {
+      const arc = emberArcs[index];
+      const t = Math.min(1, Math.max(0, (now - arc.startedAt) / arc.duration));
+      const inverse = 1 - t;
+      arc.sprite.position
+        .copy(arc.from)
+        .multiplyScalar(inverse * inverse)
+        .addScaledVector(arc.control, 2 * inverse * t)
+        .addScaledVector(arc.to, t * t);
+      (arc.sprite.material as THREE.SpriteMaterial).opacity = 0.95 * (1 - t * t);
+      arc.sprite.scale.setScalar(3.4 - t * 1.6);
+      if (t >= 1) {
+        scene.remove(arc.sprite);
+        (arc.sprite.material as THREE.SpriteMaterial).dispose();
+        emberArcs.splice(index, 1);
+      }
+    }
+  };
+
   // All six open-front hex Majlis clusters are staged from the start; only the
   // silhouettes are populated by presence snapshots.
   const rugColors = [0x6d2f33, 0x2f3d5c, 0x2c5049, 0x6b4529, 0x4c3349, 0x5c3630];
@@ -269,6 +542,7 @@ export function createCourtyardScene(
   let animationFrame = 0;
   let running = false;
   let startedAt = 0;
+  let lastFrameAt = 0;
   let viewportWidth = 1;
   let viewportHeight = 1;
   const selfTargetPoint = new THREE.Vector3();
@@ -359,7 +633,8 @@ export function createCourtyardScene(
       // slotIndex 0 is the local cluster; rotate counts the same way as seats.
       const clusterIndex = (localMajlisIndex + glow.clusterIndex) % MAJLIS_CLUSTER_SLOTS.length;
       const populated = counts[clusterIndex] ?? 0;
-      (glow.sprite.material as THREE.SpriteMaterial).opacity = populated > 0 ? 0.24 + Math.min(populated, 5) * 0.07 : 0.08;
+      (glow.sprite.material as THREE.SpriteMaterial).opacity =
+        populated > 0 ? 0.24 + Math.min(populated, 5) * 0.07 : 0.08;
     }
   };
 
@@ -403,11 +678,110 @@ export function createCourtyardScene(
     );
   };
 
+  const applyLanterns = (
+    hooks: (LanternOnWall | null)[],
+    litHookIndex: number | null = null,
+    sourcePoint: { x: number; y: number } | null = null,
+  ): void => {
+    for (let index = 0; index < lanternNodes.length; index++) {
+      const node = lanternNodes[index];
+      const next = (hooks[index] as LanternOnWall | null | undefined) ?? null;
+      const changed = node.lit?.id !== next?.id;
+      node.lit = next;
+
+      if (next) {
+        const meta = intentionById(next.intentionId);
+        node.tint.set(meta.tint);
+        node.glassMaterial.color.set(meta.tint);
+        node.glassMaterial.emissive.set(meta.tint);
+        node.glowMaterial.color.set(meta.tint);
+        if (changed && litHookIndex === index) {
+          node.pendulum.angle = 0.04;
+          node.pendulum.angVel = LANTERN_PENDULUM_GENTLE.hangImpulse;
+          spawnEmberArc(index, sourcePoint);
+        }
+      } else {
+        node.tint.setHex(0xffc478);
+        node.glassMaterial.color.setHex(0x1c1713);
+        node.glassMaterial.emissive.setHex(0x24170e);
+        node.glassMaterial.emissiveIntensity = 0.18;
+        node.glowMaterial.color.setHex(0xffc478);
+        node.glowMaterial.opacity = 0;
+      }
+    }
+  };
+
+  const nudgeLantern = (hookIndex: number): void => {
+    const node = lanternNodes[hookIndex];
+    if (!node || !node.lit) return;
+    const direction = node.pendulum.angle >= 0 ? -1 : 1;
+    nudgeLanternPendulum(node.pendulum, direction as 1 | -1);
+  };
+
+  const getLanternTargets = (): LanternTarget[] => cachedLanternTargets;
+
+  const lanternTargetAt = (clientX: number, clientY: number): number | null => {
+    let bestIndex: number | null = null;
+    let bestDistance = Number.POSITIVE_INFINITY;
+    for (const target of cachedLanternTargets) {
+      const distance = Math.hypot(clientX - target.x, clientY - target.y);
+      if (distance <= target.radius && distance < bestDistance) {
+        bestDistance = distance;
+        bestIndex = target.hookIndex;
+      }
+    }
+    return bestIndex;
+  };
+
+  const updateLanternTargets = (): void => {
+    const radius = Math.max(20, Math.min(viewportWidth, viewportHeight) * 0.042);
+    let changed = cachedLanternTargets.length !== lanternNodes.length;
+
+    const nextTargets = lanternNodes.map((node) => {
+      lanternWorldPoint.set(0, -(node.chainLength + 0.35 + GLASS_OFFSET), 0);
+      lanternWorldPoint.applyAxisAngle(zAxis, node.pendulum.angle);
+      lanternWorldPoint.add(node.pivot.position);
+      lanternScreenPoint.copy(lanternWorldPoint).project(stage.camera);
+      return {
+        hookIndex: node.hook.hookIndex,
+        x: (lanternScreenPoint.x * 0.5 + 0.5) * viewportWidth,
+        y: (-lanternScreenPoint.y * 0.5 + 0.5) * viewportHeight,
+        radius,
+        lit: node.lit !== null,
+        kind: node.hook.kind,
+      } satisfies LanternTarget;
+    });
+
+    if (!changed) {
+      for (let index = 0; index < nextTargets.length; index++) {
+        const previous = cachedLanternTargets[index];
+        const next = nextTargets[index];
+        if (
+          Math.abs(previous.x - next.x) > 0.5 ||
+          Math.abs(previous.y - next.y) > 0.5 ||
+          previous.lit !== next.lit
+        ) {
+          changed = true;
+          break;
+        }
+      }
+    }
+
+    if (changed) {
+      cachedLanternTargets = nextTargets;
+      options.onLanternTargets?.(nextTargets);
+    }
+  };
+
   const animate = () => {
     if (!running) return;
     animationFrame = requestAnimationFrame(animate);
 
-    const elapsed = (performance.now() - startedAt) / 1000;
+    const now = performance.now();
+    const elapsed = (now - startedAt) / 1000;
+    const dt = Math.min(0.06, Math.max(0, (now - lastFrameAt) / 1000));
+    lastFrameAt = now;
+
     skyUniforms.uTime.value = elapsed;
     const size = renderer.getDrawingBufferSize(new THREE.Vector2());
     skyUniforms.uResolution.value.set(size.x, size.y);
@@ -418,26 +792,40 @@ export function createCourtyardScene(
       entry.group.position.y = baseY + Math.sin(elapsed * 0.7 + phase) * 0.16;
     }
 
+    const wallNow = Date.now();
+    for (const node of lanternNodes) {
+      stepLanternPendulum(node.pendulum, dt, elapsed);
+      node.pivot.rotation.z = node.pendulum.angle;
+
+      const warmth = node.lit
+        ? lanternWarmth(node.lit.litAt, wallNow, LANTERN_EMBER_FADE_MS)
+        : 0;
+      if (node.lit) {
+        node.glassMaterial.emissiveIntensity = 0.65 + 2.55 * warmth;
+        node.glowMaterial.opacity = 0.16 + 0.5 * warmth;
+        const glowScale = 8.5 + 4 * warmth;
+        node.glow.scale.set(glowScale, glowScale, 1);
+      } else {
+        node.glassMaterial.emissiveIntensity = 0.18;
+        node.glowMaterial.opacity = 0;
+      }
+    }
+
+    updateEmberArcs(now);
+
     warmthLevel = Math.max(0, warmthLevel - 0.012);
     (warmth.material as THREE.SpriteMaterial).opacity = warmthLevel * 0.72;
     warmthLight.intensity = warmthLevel * 260;
 
+    updateLanternTargets();
     options.onSelfTarget?.(getSelfTarget());
     stage.render();
-  };
-
-  const updatePanelMask = () => {
-    // The painted panel covers the full width on 9:16 mobile; only wide
-    // viewports reveal the dim room to either side of it.
-    skyUniforms.uPanelHalf.value =
-      plate.scale.x >= stage.viewWidth ? 2 : plate.scale.x / 2 / stage.viewWidth;
   };
 
   const resize = () => {
     stage.resize();
     viewportWidth = Math.max(1, canvas.clientWidth || window.innerWidth);
     viewportHeight = Math.max(1, canvas.clientHeight || window.innerHeight);
-    updatePanelMask();
   };
 
   const observer = new ResizeObserver(resize);
@@ -449,6 +837,7 @@ export function createCourtyardScene(
       if (running) return;
       running = true;
       startedAt = performance.now();
+      lastFrameAt = startedAt;
       animate();
     },
     stop() {
@@ -469,6 +858,10 @@ export function createCourtyardScene(
       updateSelfAppearance(style, avatarState, quietMode);
     },
     getSelfTarget,
+    applyLanterns,
+    nudgeLantern,
+    getLanternTargets,
+    lanternTargetAt,
     markConnected() {
       warmthLevel = Math.max(warmthLevel, 0.35);
     },
@@ -477,6 +870,18 @@ export function createCourtyardScene(
       cancelAnimationFrame(animationFrame);
       observer.disconnect();
       for (const key of [...avatars.keys()]) removeAvatar(key);
+      for (const arc of emberArcs) {
+        scene.remove(arc.sprite);
+        (arc.sprite.material as THREE.SpriteMaterial).dispose();
+      }
+      emberArcs.length = 0;
+      for (const node of lanternNodes) {
+        node.glassMaterial.dispose();
+        node.glowMaterial.dispose();
+      }
+      cageGeometry.dispose();
+      cageMaterial.dispose();
+      ironMaterial.dispose();
       glowTexture.dispose();
       plateMaterial.dispose();
       skyMaterial.dispose();

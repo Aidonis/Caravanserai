@@ -1,6 +1,8 @@
 import { isValidAvatarStyle } from "./avatar";
-import { AVATAR_STATE_IDS, INTENTION_IDS, PROTOCOL_VERSION } from "./constants";
-import type { AvatarState, AvatarStyle, VisitorSnapshot } from "./types";
+import { AVATAR_STATE_IDS, PROTOCOL_VERSION } from "./constants";
+import { isIntentionId } from "./intentions";
+import { isLanternHooks, isLanternOnWall } from "./lanterns";
+import type { AvatarState, AvatarStyle, IntentionId, LanternOnWall, VisitorSnapshot } from "./types";
 
 export interface IdentifyMessage {
   type: "identify";
@@ -36,13 +38,28 @@ export interface PassTeaMessage {
   type: "pass_tea";
 }
 
+/**
+ * Light one of the sixteen Courtyard wall hooks. The anonymous token keys the
+ * fifteen-minute cooldown in StationDO and is never broadcast.
+ */
+export interface LightLanternMessage {
+  type: "light_lantern";
+  intentionId: IntentionId;
+  avatarStyle: AvatarStyle;
+  prayerWindow: string;
+  anonToken: string;
+  /** Present when a specific unlit cage was tapped; omitted for dock Light. */
+  hookIndex?: number;
+}
+
 export type ClientMessage =
   | IdentifyMessage
   | SetStateMessage
   | UpdateStateMessage
   | UpdateQuietMessage
   | UpdateStyleMessage
-  | PassTeaMessage;
+  | PassTeaMessage
+  | LightLanternMessage;
 
 export interface WelcomeMessage {
   type: "welcome";
@@ -53,6 +70,8 @@ export interface WelcomeMessage {
   majlisIndex: number;
   seatIndex: number;
   snapshot: VisitorSnapshot[];
+  /** The sixteen physical wall hooks, all dark until someone lights one. */
+  lanterns: (LanternOnWall | null)[];
 }
 
 /**
@@ -75,7 +94,26 @@ export interface TeaSharedMessage {
   connectionId: string;
 }
 
-export type ServerMessage = WelcomeMessage | SnapshotMessage | TeaSharedMessage | OverflowMessage;
+/** A lantern update arrives one-by-one during bursts, never as a batch. */
+export interface LanternsMessage {
+  type: "lanterns";
+  hooks: (LanternOnWall | null)[];
+  litHookIndex: number | null;
+}
+
+/** Calm zero-guilt cooldown acknowledgement, sent only to the visitor. */
+export interface LanternCooldownMessage {
+  type: "lantern_cooldown";
+  message: string;
+}
+
+export type ServerMessage =
+  | WelcomeMessage
+  | SnapshotMessage
+  | TeaSharedMessage
+  | OverflowMessage
+  | LanternsMessage
+  | LanternCooldownMessage;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -130,6 +168,33 @@ export function parseClientMessage(raw: string): ClientMessage | null {
   if (parsed.type === "pass_tea") {
     return { type: "pass_tea" };
   }
+  if (parsed.type === "light_lantern") {
+    if (
+      !isIntentionId(parsed.intentionId) ||
+      !isValidAvatarStyle(parsed.avatarStyle) ||
+      typeof parsed.prayerWindow !== "string" ||
+      parsed.prayerWindow.length === 0 ||
+      parsed.prayerWindow.length > 64 ||
+      typeof parsed.anonToken !== "string" ||
+      parsed.anonToken.length === 0 ||
+      parsed.anonToken.length > 128 ||
+      (parsed.hookIndex !== undefined &&
+        (typeof parsed.hookIndex !== "number" ||
+          !Number.isInteger(parsed.hookIndex) ||
+          parsed.hookIndex < 0 ||
+          parsed.hookIndex > 15))
+    ) {
+      return null;
+    }
+    return {
+      type: "light_lantern",
+      intentionId: parsed.intentionId,
+      avatarStyle: parsed.avatarStyle,
+      prayerWindow: parsed.prayerWindow,
+      anonToken: parsed.anonToken,
+      ...(parsed.hookIndex === undefined ? {} : { hookIndex: parsed.hookIndex }),
+    };
+  }
   return null;
 }
 
@@ -151,7 +216,8 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       typeof parsed.majlisIndex !== "number" ||
       typeof parsed.seatIndex !== "number" ||
       !Array.isArray(parsed.snapshot) ||
-      !parsed.snapshot.every(isVisitorSnapshot)
+      !parsed.snapshot.every(isVisitorSnapshot) ||
+      !isLanternHooks(parsed.lanterns)
     ) {
       return null;
     }
@@ -171,10 +237,24 @@ export function parseServerMessage(raw: string): ServerMessage | null {
   ) {
     return { type: "overflow", stationId: parsed.stationId, courtyardId: parsed.courtyardId };
   }
+  if (parsed.type === "lanterns") {
+    if (
+      !isLanternHooks(parsed.hooks) ||
+      (parsed.litHookIndex !== null &&
+        (typeof parsed.litHookIndex !== "number" ||
+          !Number.isInteger(parsed.litHookIndex) ||
+          parsed.litHookIndex < 0 ||
+          parsed.litHookIndex > 15))
+    ) {
+      return null;
+    }
+    return { type: "lanterns", hooks: parsed.hooks, litHookIndex: parsed.litHookIndex };
+  }
+  if (parsed.type === "lantern_cooldown" && typeof parsed.message === "string" && parsed.message.length > 0) {
+    return { type: "lantern_cooldown", message: parsed.message };
+  }
   return null;
 }
 
-/** True when an intention id belongs to the eight curated dua themes. */
-export function isIntentionId(value: unknown): boolean {
-  return typeof value === "string" && (INTENTION_IDS as readonly string[]).includes(value);
-}
+export { isIntentionId } from "./intentions";
+export { isLanternOnWall };

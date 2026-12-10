@@ -3,8 +3,15 @@ import "./styles.css";
 import { COPY } from "../shared/copy";
 import { describePrayerWindow, formatDateKey, type PrayerTimes } from "../shared/prayer-clock";
 import { resolveStationFromTimeZone, STATIONS, type Station, type StationId } from "../shared/stations";
-import type { AvatarState, AvatarStyle, CourtyardJoin, VisitorSnapshot } from "../shared/types";
-import { createCourtyardScene } from "./scene/courtyard-scene";
+import type {
+  AvatarState,
+  AvatarStyle,
+  CourtyardJoin,
+  IntentionId,
+  LanternOnWall,
+  VisitorSnapshot,
+} from "../shared/types";
+import { createCourtyardScene, type LanternTarget } from "./scene/courtyard-scene";
 import { createDiegeticGlint, isDiegeticHit, type DiegeticHitTarget, type DiegeticGlint } from "./scene/diegetic-hit";
 import { QuietBuffer, type HospitalityEvent } from "./state/quiet-buffer";
 import { loadStationPrayerDay, resolveDisplayTimeZone } from "./state/station-clock";
@@ -26,6 +33,8 @@ import { connectCourtyard, type CourtyardConnection } from "./state/ws-client";
 import { createAvatarSheet, type AvatarSheet } from "./ui/avatar-sheet";
 import { createBottomDock } from "./ui/bottom-dock";
 import { createHorizonPill } from "./ui/horizon-pill";
+import { createIntentionWheel, type IntentionWheel } from "./ui/intention-wheel";
+import { createLanternGlint, type LanternGlint } from "./ui/lantern-glint";
 import { createStationSheet, type StationSheet } from "./ui/station-sheet";
 import { createTopHud, type TopHud } from "./ui/top-hud";
 
@@ -45,7 +54,7 @@ const ripple = requireElement<HTMLElement>('[data-testid="warmth-ripple"]');
 let avatarStyle = loadAvatarStyle();
 let avatarState = loadAvatarState();
 let quietMode = false;
-ensureAnonToken();
+const anonToken = ensureAnonToken();
 
 const hospitality = new QuietBuffer(() => quietMode);
 let lastSelfTarget: DiegeticHitTarget | null = null;
@@ -53,8 +62,27 @@ let hud: TopHud | null = null;
 let avatarSheet: AvatarSheet | null = null;
 let stationSheet: StationSheet | null = null;
 let glint: DiegeticGlint | null = null;
+let lanternGlint: LanternGlint | null = null;
+let wheel: IntentionWheel | null = null;
+let calmNotice: HTMLElement | null = null;
+let noticeTimer: number | null = null;
 let connection: CourtyardConnection | null = null;
 let overflowReroutes = 0;
+let lanternTargets: LanternTarget[] = [];
+let currentPrayerWindow = "Isha";
+let pendingLanternSource: { x: number; y: number } | null = null;
+let lastPointer: { x: number; y: number } | null = null;
+let lanternLitEvents = 0;
+
+// Any tap can be the origin of a lantern's ember flight, including the dock and
+// the wheel petals themselves.
+document.addEventListener(
+  "pointerdown",
+  (event) => {
+    lastPointer = { x: event.clientX, y: event.clientY };
+  },
+  { capture: true, passive: true },
+);
 
 const browserTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const autoResolution = resolveStationFromTimeZone(browserTimeZone);
@@ -67,6 +95,62 @@ let prayerTimes: PrayerTimes | null = null;
 let prayerDateKey: string | null = null;
 let clockLoadToken = 0;
 let realtimeToken = 0;
+
+function chooseLanternGlintTarget(targets: LanternTarget[]): LanternTarget | null {
+  const unlit = targets.filter((target) => !target.lit);
+  return (
+    unlit.find((target) => target.kind === "alcove") ??
+    unlit[0] ??
+    targets[targets.length - 1] ??
+    null
+  );
+}
+
+function showCalmNotice(message: string): void {
+  if (!calmNotice) {
+    calmNotice = document.createElement("div");
+    calmNotice.className = "calm-notice";
+    calmNotice.dataset.testid = "calm-notice";
+    calmNotice.setAttribute("role", "status");
+    calmNotice.setAttribute("aria-live", "polite");
+    calmNotice.hidden = true;
+    sheetRoot.appendChild(calmNotice);
+  }
+  calmNotice.textContent = message;
+  calmNotice.hidden = false;
+  if (noticeTimer !== null) window.clearTimeout(noticeTimer);
+  noticeTimer = window.setTimeout(() => {
+    if (calmNotice) calmNotice.hidden = true;
+    noticeTimer = null;
+  }, 4_200);
+}
+
+function lightLantern(intentionId: IntentionId, targetHook: number | null): void {
+  pendingLanternSource = lastPointer;
+  if (!connection) {
+    pendingLanternSource = null;
+    showCalmNotice(COPY.lanternWallWarming);
+    return;
+  }
+  connection.send({
+    type: "light_lantern",
+    intentionId,
+    avatarStyle,
+    prayerWindow: currentPrayerWindow,
+    anonToken,
+    ...(targetHook === null ? {} : { hookIndex: targetHook }),
+  });
+}
+
+function applyLanternSync(hooks: (LanternOnWall | null)[], litHookIndex: number | null): void {
+  scene.applyLanterns(hooks, litHookIndex, pendingLanternSource);
+  pendingLanternSource = null;
+  if (litHookIndex !== null) {
+    lanternLitEvents += 1;
+    document.body.dataset.lanternLitEvents = String(lanternLitEvents);
+    document.body.dataset.lastLitHook = String(litHookIndex);
+  }
+}
 
 function currentStation(): Station {
   return preferredStationId ? STATIONS[preferredStationId] : autoResolution.station;
@@ -85,6 +169,7 @@ let warmthPulses = 0;
 function updateGlint(): void {
   const show = hud?.isHidden() === true && avatarSheet?.isOpen() !== true;
   glint?.update(lastSelfTarget, show);
+  lanternGlint?.update(chooseLanternGlintTarget(lanternTargets), show);
 }
 
 function updateHospitalityDataset(): void {
@@ -176,6 +261,21 @@ const scene = createCourtyardScene(canvas, {
     lastSelfTarget = target;
     updateGlint();
   },
+  onLanternTargets(targets) {
+    lanternTargets = targets;
+    document.body.dataset.lanternHookPoints = JSON.stringify(
+      targets.map((target) => ({
+        hookIndex: target.hookIndex,
+        x: Math.round(target.x * 10) / 10,
+        y: Math.round(target.y * 10) / 10,
+        radius: Math.round(target.radius * 10) / 10,
+        lit: target.lit,
+        kind: target.kind,
+      })),
+    );
+    document.body.dataset.litLanterns = String(targets.filter((target) => target.lit).length);
+    updateGlint();
+  },
 });
 
 hud = createTopHud(hudRoot, {
@@ -243,12 +343,27 @@ avatarSheet = createAvatarSheet(sheetRoot, {
   },
 });
 
+wheel = createIntentionWheel(sheetRoot, {
+  onLight(intentionId, targetHookIndex) {
+    lightLantern(intentionId, targetHookIndex);
+  },
+  onOpenChange(open) {
+    document.body.dataset.wheelOpen = String(open);
+    updateGlint();
+  },
+});
+
 const dock = createBottomDock(dockRoot, {
   state: avatarState,
   onAvatarState: openAvatarSheet,
+  onLight() {
+    wheel?.open(null);
+  },
 });
 
 glint = createDiegeticGlint(diegeticRoot, openAvatarSheet);
+lanternGlint = createLanternGlint(diegeticRoot, (hookIndex) => wheel?.open(hookIndex));
+updateGlint();
 
 document.body.dataset.avatarState = avatarState;
 document.body.dataset.avatarStyle = JSON.stringify(avatarStyle);
@@ -256,10 +371,22 @@ document.body.dataset.quietMode = String(quietMode);
 document.body.dataset.quietBuffered = "0";
 document.body.dataset.sheetOpen = "false";
 document.body.dataset.hideUi = String(loadHideUi());
+document.body.dataset.lanternHookPoints = "[]";
+document.body.dataset.litLanterns = "0";
+document.body.dataset.lanternLitEvents = "0";
+document.body.dataset.lastLitHook = "";
 
 scene.start();
 
 canvas.addEventListener("pointerdown", (event) => {
+  const lanternIndex = scene.lanternTargetAt(event.clientX, event.clientY);
+  if (lanternIndex !== null) {
+    const target = lanternTargets.find((candidate) => candidate.hookIndex === lanternIndex);
+    if (target?.lit) scene.nudgeLantern(lanternIndex);
+    else wheel?.open(lanternIndex);
+    return;
+  }
+
   if (isDiegeticHit(lastSelfTarget, event.clientX, event.clientY)) {
     openAvatarSheet();
     return;
@@ -290,7 +417,8 @@ function refreshClockView(): void {
   if (!state) return;
   document.body.dataset.lunarIllumination = state.lunar.illumination.toFixed(3);
   document.body.dataset.lunarWaxing = String(state.lunar.waxing);
-  document.body.dataset.prayerWindow = describePrayerWindow(state);
+  currentPrayerWindow = describePrayerWindow(state);
+  document.body.dataset.prayerWindow = currentPrayerWindow;
   document.body.dataset.diurnalPhase = state.phase;
   document.body.dataset.glowWindow = state.glow ?? "none";
 }
@@ -366,6 +494,7 @@ async function startRealtime(): Promise<void> {
           overflowReroutes = 0;
           scene.setSelf(message.connectionId, message.majlisIndex);
           applyPresence(message.snapshot);
+          scene.applyLanterns(message.lanterns, null);
           scene.markConnected();
           document.body.dataset.courtyardState = "connected";
           document.body.dataset.connectionId = message.connectionId;
@@ -375,6 +504,11 @@ async function startRealtime(): Promise<void> {
           document.body.dataset.stationId = message.stationId;
         } else if (message.type === "snapshot") {
           applyPresence(message.snapshot);
+        } else if (message.type === "lanterns") {
+          applyLanternSync(message.hooks, message.litHookIndex);
+        } else if (message.type === "lantern_cooldown") {
+          pendingLanternSource = null;
+          showCalmNotice(message.message);
         } else if (message.type === "tea_shared") {
           const event: HospitalityEvent = {
             id: crypto.randomUUID(),
@@ -416,9 +550,13 @@ void startRealtime();
 
 window.addEventListener("pagehide", () => {
   window.clearInterval(clockTicker);
+  if (noticeTimer !== null) window.clearTimeout(noticeTimer);
   connection?.close();
   scene.stop();
   glint?.destroy();
+  lanternGlint?.destroy();
+  wheel?.destroy();
+  calmNotice?.remove();
   dock.destroy();
   avatarSheet?.destroy();
   stationSheet?.destroy();
