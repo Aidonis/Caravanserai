@@ -1,4 +1,6 @@
 import { generateAvatarStyle, isValidAvatarStyle } from "../../shared/avatar";
+import { PRAYER_ORDER, type HorizonPillMode, type PrayerTimes } from "../../shared/prayer-clock";
+import { isStationId, type StationId } from "../../shared/stations";
 import type { AvatarStyle } from "../../shared/types";
 
 const STORAGE_PREFIX = "caravan:";
@@ -7,7 +9,13 @@ export const STORAGE_KEYS = {
   avatarStyle: `${STORAGE_PREFIX}avatarStyle`,
   hideUi: `${STORAGE_PREFIX}hideUi`,
   anonToken: `${STORAGE_PREFIX}anonToken`,
+  preferredStationId: `${STORAGE_PREFIX}preferredStationId`,
+  horizonPillMode: `${STORAGE_PREFIX}horizonPillMode`,
+  horizonPillWithinMinutes: `${STORAGE_PREFIX}horizonPillWithinMinutes`,
+  prayerDayPrefix: `${STORAGE_PREFIX}prayerDay:`,
 } as const;
+
+export const DEFAULT_HORIZON_PILL_WITHIN_MINUTES = 30;
 
 function getStorage(): Storage | null {
   try {
@@ -65,4 +73,81 @@ export function ensureAnonToken(): string {
   const token = crypto.randomUUID();
   writeJson(STORAGE_KEYS.anonToken, token);
   return token;
+}
+
+/** null means "auto-detect from the browser IANA zone". */
+export function loadPreferredStationId(): StationId | null {
+  const stored: unknown = readJson<unknown>(STORAGE_KEYS.preferredStationId, null);
+  return isStationId(stored) ? stored : null;
+}
+
+export function savePreferredStationId(stationId: StationId | null): void {
+  writeJson(STORAGE_KEYS.preferredStationId, isStationId(stationId) ? stationId : null);
+}
+
+export function loadHorizonPillMode(): HorizonPillMode {
+  const stored: unknown = readJson<unknown>(STORAGE_KEYS.horizonPillMode, "always");
+  return stored === "within-minutes" ? "within-minutes" : "always";
+}
+
+export function saveHorizonPillMode(mode: HorizonPillMode): void {
+  writeJson(STORAGE_KEYS.horizonPillMode, mode === "within-minutes" ? "within-minutes" : "always");
+}
+
+export function loadHorizonPillWithinMinutes(): number {
+  const stored: unknown = readJson<unknown>(
+    STORAGE_KEYS.horizonPillWithinMinutes,
+    DEFAULT_HORIZON_PILL_WITHIN_MINUTES,
+  );
+  if (typeof stored !== "number" || !Number.isFinite(stored)) {
+    return DEFAULT_HORIZON_PILL_WITHIN_MINUTES;
+  }
+  return Math.min(180, Math.max(1, Math.round(stored)));
+}
+
+export function saveHorizonPillWithinMinutes(minutes: number): void {
+  const safe = Math.min(180, Math.max(1, Math.round(minutes)));
+  writeJson(STORAGE_KEYS.horizonPillWithinMinutes, safe);
+}
+
+export interface CachedPrayerDay {
+  stationId: StationId;
+  dateKey: string;
+  times: PrayerTimes;
+  source: "aladhan" | "fallback";
+  fetchedAt: number;
+}
+
+function isPrayerTimes(value: unknown): value is PrayerTimes {
+  if (typeof value !== "object" || value === null) return false;
+  const times = value as Record<string, unknown>;
+  return PRAYER_ORDER.every((name) => typeof times[name] === "number" && Number.isFinite(times[name]));
+}
+
+function isCachedPrayerDay(value: unknown): value is CachedPrayerDay {
+  if (typeof value !== "object" || value === null) return false;
+  const entry = value as Record<string, unknown>;
+  return (
+    isStationId(entry.stationId) &&
+    typeof entry.dateKey === "string" &&
+    isPrayerTimes(entry.times) &&
+    (entry.source === "aladhan" || entry.source === "fallback") &&
+    typeof entry.fetchedAt === "number"
+  );
+}
+
+export function prayerDayCacheKey(stationId: StationId, dateKey: string): string {
+  return `${STORAGE_KEYS.prayerDayPrefix}${stationId}:${dateKey}`;
+}
+
+/** Daily localStorage cache keyed by station + DD-MM-YYYY (Spec #22 §3). */
+export function readPrayerDayCache(stationId: StationId, dateKey: string): CachedPrayerDay | null {
+  const stored: unknown = readJson<unknown>(prayerDayCacheKey(stationId, dateKey), null);
+  if (!isCachedPrayerDay(stored)) return null;
+  if (stored.stationId !== stationId || stored.dateKey !== dateKey) return null;
+  return stored;
+}
+
+export function writePrayerDayCache(entry: CachedPrayerDay): void {
+  writeJson(prayerDayCacheKey(entry.stationId, entry.dateKey), entry);
 }

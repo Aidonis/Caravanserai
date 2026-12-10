@@ -1,8 +1,15 @@
 import { COPY } from "../../shared/copy";
 import { loadHideUi, saveHideUi } from "../state/storage";
 
+export interface TopHudOptions {
+  /** Tapping the place pill opens the Station sheet. */
+  onPlaceClick?: () => void;
+}
+
 export interface TopHud {
   setPlace(label: string, sublabel: string): void;
+  /** Mount a slim companion pill immediately after the place pill. */
+  mountBesidePlace(element: HTMLElement): void;
   setHidden(hidden: boolean): void;
   isHidden(): boolean;
   destroy(): void;
@@ -11,10 +18,11 @@ export interface TopHud {
 const EYE_OPEN = `<svg class="hud__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.2 12s3.6-6.4 9.8-6.4S21.8 12 21.8 12 18.2 18.4 12 18.4 2.2 12 2.2 12Z"/><circle cx="12" cy="12" r="2.6"/></svg>`;
 
 /**
- * Variant A slim translucent floating HUD: one place identity pill and one
- * Hide UI control. Hiding collapses every overlay but leaves the canvas live.
+ * Variant A slim translucent floating HUD: one place identity pill, an optional
+ * companion pill and one Hide UI control. Hiding collapses every overlay but
+ * leaves the canvas live.
  */
-export function createTopHud(container: HTMLElement): TopHud {
+export function createTopHud(container: HTMLElement, options: TopHudOptions = {}): TopHud {
   const hud = document.createElement("div");
   hud.className = "hud";
   hud.dataset.testid = "hud";
@@ -22,9 +30,11 @@ export function createTopHud(container: HTMLElement): TopHud {
   const top = document.createElement("div");
   top.className = "hud__top";
 
-  const place = document.createElement("div");
+  const place = document.createElement("button");
+  place.type = "button";
   place.className = "place-pill";
   place.dataset.testid = "place-pill";
+  place.setAttribute("aria-label", `${COPY.placeCourtyard} · ${COPY.placeStation}`);
 
   const dot = document.createElement("span");
   dot.className = "place-pill__dot";
@@ -41,6 +51,7 @@ export function createTopHud(container: HTMLElement): TopHud {
   place.appendChild(dot);
   place.appendChild(name);
   place.appendChild(sub);
+  if (options.onPlaceClick) place.addEventListener("click", options.onPlaceClick);
 
   const hideButton = document.createElement("button");
   hideButton.type = "button";
@@ -83,6 +94,9 @@ export function createTopHud(container: HTMLElement): TopHud {
     setPlace(label, sublabel) {
       name.textContent = label;
       sub.textContent = sublabel;
+    },
+    mountBesidePlace(element) {
+      top.insertBefore(element, hideButton);
     },
     setHidden(next) {
       apply(next);
