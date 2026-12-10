@@ -54,3 +54,18 @@ export function createDemoEmailProvider(clock: Clock): DemoEmailProvider {
     },
   };
 }
+
+/**
+ * The single swap point for transactional email. Demo mode never leaves the
+ * machine; production deploys replace this branch with Resend/Brevo. Tests
+ * inject a provider directly, which bypasses this factory entirely.
+ */
+export function createEmailProvider(env: Env, clock: Clock): EmailProvider {
+  if (env.AUTH_EMAIL_MODE === "demo") return createDemoEmailProvider(clock);
+
+  return {
+    async sendCode() {
+      throw new Error("AUTH_EMAIL_PROVIDER_UNCONFIGURED");
+    },
+  };
+}

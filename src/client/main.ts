@@ -19,6 +19,7 @@ import { resolveStationFromTimeZone, STATIONS, type Station, type StationId } fr
 import type { AvatarState, AvatarStyle, CourtyardJoin, VisitorSnapshot } from "../shared/types";
 import { createCourtyardScene } from "./scene/courtyard-scene";
 import { createDiegeticGlint, isDiegeticHit, type DiegeticHitTarget, type DiegeticGlint } from "./scene/diegetic-hit";
+import { createAuthClient, type AuthUser } from "./state/auth-client";
 import { QuietBuffer, type HospitalityEvent } from "./state/quiet-buffer";
 import {
   getSessionPreview,
@@ -42,6 +43,7 @@ import {
 } from "./state/storage";
 import { connectCourtyard, type CourtyardConnection } from "./state/ws-client";
 import { createAtmosphereSheet, type AtmosphereSheet } from "./ui/atmosphere-sheet";
+import { createAuthSheet, type AuthSheet } from "./ui/auth-sheet";
 import { createAvatarSheet, type AvatarSheet } from "./ui/avatar-sheet";
 import { createBottomDock } from "./ui/bottom-dock";
 import { createHorizonPill } from "./ui/horizon-pill";
@@ -72,9 +74,11 @@ let hud: TopHud | null = null;
 let avatarSheet: AvatarSheet | null = null;
 let stationSheet: StationSheet | null = null;
 let atmosphereSheet: AtmosphereSheet | null = null;
+let authSheet: AuthSheet | null = null;
 let glint: DiegeticGlint | null = null;
 let connection: CourtyardConnection | null = null;
 let overflowReroutes = 0;
+let realtimeRetries = 0;
 
 const browserTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const autoResolution = resolveStationFromTimeZone(browserTimeZone);
@@ -150,7 +154,8 @@ function resetPreview(): void {
 let warmthPulses = 0;
 
 function updateGlint(): void {
-  const show = hud?.isHidden() === true && avatarSheet?.isOpen() !== true;
+  const show =
+    hud?.isHidden() === true && avatarSheet?.isOpen() !== true && authSheet?.isOpen() !== true;
   glint?.update(lastSelfTarget, show);
 }
 
@@ -245,6 +250,18 @@ const scene = createCourtyardScene(canvas, {
   },
 });
 
+const authClient = createAuthClient();
+
+function applyAuth(next: AuthUser | null): void {
+  document.body.dataset.authState = next ? "signed-in" : "anonymous";
+  document.body.dataset.displayNameSet = String(next?.displayName != null);
+  hud?.setAuth(next !== null);
+  authSheet?.setAuth(next);
+}
+
+document.body.dataset.authState = "anonymous";
+document.body.dataset.displayNameSet = "false";
+
 hud = createTopHud(hudRoot, {
   quietMode,
   onQuietToggle(next) {
@@ -259,6 +276,13 @@ hud = createTopHud(hudRoot, {
   },
   onAtmosphereClick() {
     atmosphereSheet?.toggle();
+  },
+  onAccount() {
+    authSheet?.open();
+  },
+  // Ticket #34 owns full Caravan creation; for now both modes open the account sheet.
+  onModeSelect() {
+    authSheet?.open();
   },
 });
 
@@ -309,6 +333,18 @@ avatarSheet = createAvatarSheet(sheetRoot, {
   },
   onOpenChange(open) {
     document.body.dataset.sheetOpen = String(open);
+    updateGlint();
+  },
+});
+
+authSheet = createAuthSheet(sheetRoot, {
+  client: authClient,
+  getAvatarStyle: () => avatarStyle,
+  onAuthChange(next) {
+    applyAuth(next);
+  },
+  onOpenChange(open) {
+    document.body.dataset.authOpen = String(open);
     updateGlint();
   },
 });
@@ -435,6 +471,7 @@ function selectStation(stationId: StationId | null): void {
   savePreferredStationId(stationId);
   prayerTimes = null;
   prayerDateKey = null;
+  realtimeRetries = 0;
   horizonPill.setTimes(null);
   applyStationChrome();
   void loadClock();
@@ -477,6 +514,7 @@ async function startRealtime(): Promise<void> {
       onMessage(message) {
         if (message.type === "welcome") {
           overflowReroutes = 0;
+          realtimeRetries = 0;
           scene.setSelf(message.connectionId, message.majlisIndex);
           applyPresence(message.snapshot);
           scene.markConnected();
@@ -518,8 +556,19 @@ async function startRealtime(): Promise<void> {
       },
     });
   } catch {
-    // The Courtyard still renders its painted twilight without the live socket.
-    if (token === realtimeToken) document.body.dataset.courtyardState = "local";
+    // The Courtyard still renders its painted twilight, then quietly retries a
+    // few times so a cold Worker or a transient network blip self-heals.
+    if (token !== realtimeToken) return;
+    document.body.dataset.courtyardState = "local";
+    if (realtimeRetries >= 6) return;
+    const delay = Math.min(8_000, 500 * 2 ** realtimeRetries);
+    realtimeRetries += 1;
+    window.setTimeout(() => {
+      if (token === realtimeToken && connection === null) {
+        document.body.dataset.courtyardState = "retrying";
+        void startRealtime();
+      }
+    }, delay);
   }
 }
 
@@ -527,6 +576,11 @@ applyStationChrome();
 applyAtmosphereView();
 void loadClock();
 void startRealtime();
+
+void (async () => {
+  const restored = await authClient.me();
+  if (restored.ok) applyAuth(restored.value);
+})();
 
 window.addEventListener("pagehide", () => {
   window.clearInterval(clockTicker);
@@ -537,6 +591,7 @@ window.addEventListener("pagehide", () => {
   avatarSheet?.destroy();
   stationSheet?.destroy();
   atmosphereSheet?.destroy();
+  authSheet?.destroy();
   horizonPill.destroy();
   hud?.destroy();
 });

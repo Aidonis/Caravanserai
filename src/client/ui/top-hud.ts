@@ -1,5 +1,7 @@
-import { COPY } from "../../shared/copy";
+import { AUTH_COPY, COPY } from "../../shared/copy";
 import { loadHideUi, saveHideUi } from "../state/storage";
+
+export type ModeId = "station" | "caravan";
 
 export interface TopHudOptions {
   quietMode?: boolean;
@@ -9,6 +11,8 @@ export interface TopHudOptions {
   onPlaceClick?: () => void;
   /** Corner entry into the always-available Atmosphere Preview. */
   onAtmosphereClick?: () => void;
+  onAccount?(): void;
+  onModeSelect?(mode: ModeId): void;
 }
 
 export interface TopHud {
@@ -19,6 +23,8 @@ export interface TopHud {
   isHidden(): boolean;
   setQuiet(quietMode: boolean): void;
   isQuiet(): boolean;
+  setAuth(signedIn: boolean): void;
+  setMode(mode: ModeId): void;
   destroy(): void;
 }
 
@@ -27,12 +33,14 @@ const EYE_OPEN = `<svg class="hud__icon" viewBox="0 0 24 24" fill="none" stroke=
 const MOON = `<svg class="hud__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.4A8.4 8.4 0 0 1 9.6 4a8.4 8.4 0 1 0 10.4 10.4Z"/><path d="M16.6 4.6v2.2M15.5 5.7h2.2" opacity=".7"/></svg>`;
 
 const SUN = `<svg class="hud__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.5 5.5l1.6 1.6M16.9 16.9l1.6 1.6M18.5 5.5l-1.6 1.6M7.1 16.9l-1.6 1.6"/></svg>`;
+const PERSON = `<svg class="hud__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8.2" r="3.4"/><path d="M5.4 19.4c1.2-3.4 3.7-5 6.6-5s5.4 1.6 6.6 5"/></svg>`;
 
 /**
- * Variant A slim translucent floating HUD: one place identity pill, an optional
- * companion pill (the Horizon Pill), the secondary Quiet Mode toggle and the
- * Hide UI control. Hiding collapses every overlay but leaves the canvas live and
- * every action diegetically reachable.
+ * Variant A slim translucent floating HUD: the place pill (also the Station
+ * selector) with the [Caravan | Station] switcher, an optional companion pill
+ * (the Horizon Pill), the account entry, the secondary Quiet Mode toggle and
+ * the Hide UI control. Hiding collapses every overlay but leaves the canvas
+ * live and every action diegetically reachable.
  */
 export function createTopHud(container: HTMLElement, options: TopHudOptions = {}): TopHud {
   const hud = document.createElement("div");
@@ -65,10 +73,45 @@ export function createTopHud(container: HTMLElement, options: TopHudOptions = {}
   place.appendChild(sub);
   if (options.onPlaceClick) place.addEventListener("click", options.onPlaceClick);
 
+  const modeSwitcher = document.createElement("div");
+  modeSwitcher.className = "mode-switcher";
+  modeSwitcher.dataset.testid = "mode-switcher";
+  modeSwitcher.setAttribute("role", "group");
+  modeSwitcher.setAttribute("aria-label", COPY.modeSwitchLabel);
+
+  const stationMode = document.createElement("button");
+  stationMode.type = "button";
+  stationMode.className = "mode-switcher__button";
+  stationMode.dataset.testid = "mode-station";
+  stationMode.textContent = COPY.stationMode;
+  stationMode.setAttribute("aria-pressed", "true");
+
+  const caravanMode = document.createElement("button");
+  caravanMode.type = "button";
+  caravanMode.className = "mode-switcher__button";
+  caravanMode.dataset.testid = "mode-caravan";
+  caravanMode.textContent = COPY.caravanMode;
+  caravanMode.setAttribute("aria-pressed", "false");
+
+  modeSwitcher.appendChild(stationMode);
+  modeSwitcher.appendChild(caravanMode);
+
+  const left = document.createElement("div");
+  left.className = "hud__left";
+  left.appendChild(place);
+  left.appendChild(modeSwitcher);
+
   const actions = document.createElement("div");
   actions.className = "hud__actions";
 
   let quietMode = options.quietMode === true;
+
+  const accountButton = document.createElement("button");
+  accountButton.type = "button";
+  accountButton.className = "hud__button hud__button--account";
+  accountButton.dataset.testid = "account-button";
+  accountButton.setAttribute("aria-label", AUTH_COPY.authTitle);
+  accountButton.innerHTML = `${PERSON}<span class="hud__label">${AUTH_COPY.authTitle}</span><span class="hud__account-dot" aria-hidden="true"></span>`;
 
   const quietButton = document.createElement("button");
   quietButton.type = "button";
@@ -76,7 +119,7 @@ export function createTopHud(container: HTMLElement, options: TopHudOptions = {}
   quietButton.dataset.testid = "quiet-mode";
   quietButton.setAttribute("aria-label", COPY.quietMode);
   quietButton.setAttribute("aria-pressed", String(quietMode));
-  quietButton.innerHTML = `${MOON}<span>${COPY.quietMode}</span>`;
+  quietButton.innerHTML = `${MOON}<span class="hud__label">${COPY.quietMode}</span>`;
 
   const atmosphereButton = document.createElement("button");
   atmosphereButton.type = "button";
@@ -94,12 +137,13 @@ export function createTopHud(container: HTMLElement, options: TopHudOptions = {}
   hideButton.className = "hud__button";
   hideButton.dataset.testid = "hide-ui";
   hideButton.setAttribute("aria-label", COPY.hideUi);
-  hideButton.innerHTML = `${EYE_OPEN}<span>${COPY.hideUi}</span>`;
+  hideButton.innerHTML = `${EYE_OPEN}<span class="hud__label">${COPY.hideUi}</span>`;
 
+  actions.appendChild(accountButton);
   actions.appendChild(atmosphereButton);
   actions.appendChild(quietButton);
   actions.appendChild(hideButton);
-  top.appendChild(place);
+  top.appendChild(left);
   top.appendChild(actions);
   hud.appendChild(top);
   container.appendChild(hud);
@@ -123,17 +167,38 @@ export function createTopHud(container: HTMLElement, options: TopHudOptions = {}
     quietButton.setAttribute("aria-label", quietMode ? `${COPY.quietMode}: on` : `${COPY.quietMode}: off`);
   };
 
+  const applyAuth = (signedIn: boolean) => {
+    accountButton.classList.toggle("is-signed-in", signedIn);
+    accountButton.setAttribute(
+      "aria-label",
+      signedIn ? `${AUTH_COPY.authTitle}: ${AUTH_COPY.authSignedIn}` : AUTH_COPY.authTitle,
+    );
+  };
+
+  const applyMode = (mode: ModeId) => {
+    stationMode.setAttribute("aria-pressed", String(mode === "station"));
+    caravanMode.setAttribute("aria-pressed", String(mode === "caravan"));
+    stationMode.classList.toggle("is-active", mode === "station");
+    caravanMode.classList.toggle("is-active", mode === "caravan");
+  };
+
   const applyHidden = (next: boolean) => {
     hidden = next;
     document.body.classList.toggle("hud-hidden", hidden);
     restore.hidden = !hidden;
     hideButton.tabIndex = hidden ? -1 : 0;
     quietButton.tabIndex = hidden ? -1 : 0;
+    accountButton.tabIndex = hidden ? -1 : 0;
     atmosphereButton.tabIndex = hidden ? -1 : 0;
+    stationMode.tabIndex = hidden ? -1 : 0;
+    caravanMode.tabIndex = hidden ? -1 : 0;
     saveHideUi(hidden);
     options.onHiddenChange?.(hidden);
   };
 
+  accountButton.addEventListener("click", () => options.onAccount?.());
+  stationMode.addEventListener("click", () => options.onModeSelect?.("station"));
+  caravanMode.addEventListener("click", () => options.onModeSelect?.("caravan"));
   quietButton.addEventListener("click", () => {
     applyQuiet(!quietMode);
     options.onQuietToggle?.(quietMode);
@@ -143,6 +208,8 @@ export function createTopHud(container: HTMLElement, options: TopHudOptions = {}
 
   applyQuiet(quietMode);
   applyHidden(hidden);
+  applyAuth(false);
+  applyMode("station");
 
   return {
     setPlace(label, sublabel) {
@@ -163,6 +230,12 @@ export function createTopHud(container: HTMLElement, options: TopHudOptions = {}
     },
     isQuiet() {
       return quietMode;
+    },
+    setAuth(signedIn) {
+      applyAuth(signedIn);
+    },
+    setMode(mode) {
+      applyMode(mode);
     },
     destroy() {
       hud.remove();
