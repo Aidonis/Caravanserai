@@ -1,5 +1,8 @@
 import { defineConfig, devices } from "@playwright/test";
 
+const vitePort = Number(process.env.VITE_PORT || 5173);
+const baseUrl = `http://127.0.0.1:${vitePort}`;
+
 export default defineConfig({
   testDir: "./tests/e2e",
   fullyParallel: false,
@@ -8,7 +11,7 @@ export default defineConfig({
   workers: 1,
   reporter: [["list"]],
   use: {
-    baseURL: "http://127.0.0.1:5173",
+    baseURL: baseUrl,
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
   },
@@ -49,8 +52,8 @@ export default defineConfig({
   ],
   webServer: {
     command: "npm run dev",
-    url: "http://127.0.0.1:5173",
-    reuseExistingServer: !process.env.CI,
+    url: baseUrl,
+    reuseExistingServer: !process.env.CI && !process.env.VITE_PORT,
     timeout: 180_000,
   },
 });
