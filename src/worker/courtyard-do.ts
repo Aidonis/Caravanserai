@@ -61,6 +61,8 @@ interface CourtyardVisitor {
   seatIndex: number;
   /** Ambient background silhouettes yield their seats to every real visitor. */
   isBot: boolean;
+  /** This real connection asked for a clean Courtyard (?bots=0). */
+  botsOptOut: boolean;
 }
 
 function seatForIndex(seatIndex: number): { majlisIndex: number; seatIndex: number } | null {
@@ -107,9 +109,7 @@ export class CourtyardDO extends Server<Env> {
   private ameenSaid = new Set<string>();
   private ameenCoalesceTimer: ReturnType<typeof setTimeout> | null = null;
   private ambientSeed = 0;
-  private ambientBotsAllowed = false;
-  private ambientBotsSuppressed = false;
-  private ambientBotTarget: number | null = null;
+  private ambientBotTarget = 0;
   private ambientNextPulseAt: number | null = null;
   private ambientPulseCount = 0;
   private botSerial = 0;
@@ -122,9 +122,7 @@ export class CourtyardDO extends Server<Env> {
     this.ameen = createAmeenPacingState();
     this.ameenSaid.clear();
     this.ambientSeed = hashAmbientSeed(this.name);
-    this.ambientBotsAllowed = false;
-    this.ambientBotsSuppressed = false;
-    this.ambientBotTarget = null;
+    this.ambientBotTarget = 0;
     this.ambientNextPulseAt = null;
     this.ambientPulseCount = 0;
     this.botSerial = 0;
@@ -204,18 +202,9 @@ export class CourtyardDO extends Server<Env> {
 
   async onConnect(connection: Connection, ctx: ConnectionContext): Promise<void> {
     const stationId = stationIdFromRequest(ctx.request);
-    const botsParam = botsParamFromRequest(ctx.request);
-
-    if (botsParam === "0") {
-      // A session that asks for a clean Courtyard clears any ambient silhouettes
-      // and keeps this Courtyard bot-free until it empties.
-      this.ambientBotsSuppressed = true;
-      this.ambientBotTarget = null;
-      this.ambientNextPulseAt = null;
-      this.clearBots();
-    }
-    this.ambientBotsAllowed =
-      !this.ambientBotsSuppressed && ambientBotsEnabled(this.env.AMBIENT_BOTS, botsParam);
+    // ?bots=0 is a per-connection preference: it only hides silhouettes from
+    // this visitor and never strips them from another concurrent visitor.
+    const botsOptOut = botsParamFromRequest(ctx.request) === "0";
 
     const realCountBefore = this.realVisitorCount();
     if (realCountBefore >= COURTYARD_CAPACITY) {
@@ -224,13 +213,12 @@ export class CourtyardDO extends Server<Env> {
     }
 
     const nextRealCount = realCountBefore + 1;
-    if (this.ambientBotsAllowed) {
-      // Free enough seats for the newcomer before looking for one. Bots always
-      // yield; a real visitor is never pushed into overflow by a silhouette.
-      this.yieldBots(nextRealCount);
-    } else {
-      this.clearBots();
-    }
+    // Free enough seats for the newcomer before looking for one. Bots always
+    // yield; a real visitor is never pushed into overflow by a silhouette.
+    this.reconcileAmbientBots(nextRealCount, {
+      incomingWantsBots: !botsOptOut,
+      populate: false,
+    });
 
     const seat = this.nextFreeSeat();
     if (!seat) {
@@ -247,10 +235,11 @@ export class CourtyardDO extends Server<Env> {
       majlisIndex: seat.majlisIndex,
       seatIndex: seat.seatIndex,
       isBot: false,
+      botsOptOut,
     };
     this.visitors.set(connection.id, visitor);
 
-    if (this.ambientBotsAllowed) this.syncBotsForRealCount(nextRealCount);
+    this.reconcileAmbientBots(nextRealCount);
     this.scheduleAmbientPulse();
 
     // Publish occupancy before welcoming so the Station directory is current
@@ -261,9 +250,10 @@ export class CourtyardDO extends Server<Env> {
     // Hydrate the sixteen Station-level wall hooks and the rolling day board
     // before the first frame so a late visitor never sees an empty wall while
     // the Station already glows. The first real arrival on an enabled build
-    // also seeds a few warm lanterns for the BuildGood demo.
+    // also seeds a few warm lanterns for the BuildGood demo; an opted-out
+    // arrival stays completely clean.
     const stationLanterns =
-      realCountBefore === 0 && this.ambientBotsAllowed
+      realCountBefore === 0 && !botsOptOut && this.ambientBotsOn()
         ? await this.seedStationLanterns(stationId)
         : await this.fetchStationLanterns(stationId);
     this.applyWallHooks(stationLanterns.hooks);
@@ -277,7 +267,7 @@ export class CourtyardDO extends Server<Env> {
       connectionId: visitor.connectionId,
       majlisIndex: visitor.majlisIndex,
       seatIndex: visitor.seatIndex,
-      snapshot: this.snapshot(),
+      snapshot: this.snapshotFor(visitor),
       lanterns: this.wallHooks,
       lanternBoard: this.lanternBoard,
       ameenWindow: this.ameen.window,
@@ -286,7 +276,7 @@ export class CourtyardDO extends Server<Env> {
     this.advanceAmeenTimeline();
 
     // Everyone already present learns about the newcomer, silently.
-    this.broadcast(JSON.stringify({ type: "snapshot", snapshot: this.snapshot() }), [connection.id]);
+    this.broadcastSnapshot(connection.id);
   }
 
   onMessage(connection: Connection, message: ArrayBuffer | ArrayBufferView | string): void {
@@ -356,15 +346,16 @@ export class CourtyardDO extends Server<Env> {
     if (this.realVisitorCount() === 0) {
       // The last real visitor left: the ambient silhouettes fade out, pending
       // music stops and the empty Courtyard dissolves from StationDO.
-      this.ambientBotsSuppressed = false;
-      this.ambientBotTarget = null;
+      this.ambientBotTarget = 0;
       this.ambientNextPulseAt = null;
       this.clearBots();
       this.ameen = createAmeenPacingState();
       this.ameenSaid.clear();
       void this.ctx.storage.deleteAlarm();
-    } else if (this.ambientBotsAllowed) {
-      this.syncBotsForRealCount(this.realVisitorCount());
+    } else {
+      // Recompute from the seed so a Courtyard that becomes sparse again
+      // regains its ten-to-fourteen quiet silhouettes.
+      this.reconcileAmbientBots(this.realVisitorCount());
       this.scheduleAmbientPulse();
     }
 
@@ -444,37 +435,48 @@ export class CourtyardDO extends Server<Env> {
     return count;
   }
 
-  /** Reduce the ambient population, never below zero, to fit real visitors. */
-  private yieldBots(realCount: number): void {
-    const ceiling = yieldedBotCount(
-      this.ambientBotTarget ?? COURTYARD_CAPACITY,
-      realCount,
-    );
-    if (this.ambientBotTarget !== null) {
-      this.ambientBotTarget = Math.min(this.ambientBotTarget, ceiling);
+  /** The single source of truth for whether this deploy shows silhouettes. */
+  private ambientBotsOn(): boolean {
+    return ambientBotsEnabled(this.env.AMBIENT_BOTS, null);
+  }
+
+  /** True only when a real visitor is present and none of them want bots. */
+  private allRealVisitorsOptedOut(): boolean {
+    let anyReal = false;
+    for (const visitor of this.visitors.values()) {
+      if (visitor.isBot) continue;
+      anyReal = true;
+      if (!visitor.botsOptOut) return false;
     }
-    while (this.botCount() > ceiling) this.removeOneBot();
+    return anyReal;
   }
 
   /**
-   * Keep the Courtyard populated while it is sparse, then yield one seat per
-   * real visitor until thirty real visitors sit with zero silhouettes.
+   * The sparse target always starts from the Courtyard seed, never from a
+   * previously yielded value, so the population recovers as visitors leave.
    */
-  private syncBotsForRealCount(realCount: number): void {
-    if (!this.ambientBotsAllowed || realCount <= 0) {
-      this.clearBots();
-      return;
-    }
-    if (this.ambientBotTarget === null) {
-      this.ambientBotTarget = ambientBotCountForSeed(this.ambientSeed);
-    }
-    this.ambientBotTarget = Math.min(
-      this.ambientBotTarget,
-      yieldedBotCount(this.ambientBotTarget, realCount),
+  private desiredBotCount(realCount: number, incomingWantsBots: boolean): number {
+    if (!this.ambientBotsOn() || realCount <= 0) return 0;
+    if (!incomingWantsBots && this.allRealVisitorsOptedOut()) return 0;
+    return yieldedBotCount(ambientBotCountForSeed(this.ambientSeed), realCount);
+  }
+
+  /**
+   * Reconcile the ambient population to the real headcount: remove surplus
+   * silhouettes so a newcomer can always sit, then (optionally) refill the
+   * Courtyard toward its ten-to-fourteen sparse target.
+   */
+  private reconcileAmbientBots(
+    realCount: number,
+    options: { incomingWantsBots?: boolean; populate?: boolean } = {},
+  ): void {
+    this.ambientBotTarget = this.desiredBotCount(
+      realCount,
+      options.incomingWantsBots ?? false,
     );
     while (this.botCount() > this.ambientBotTarget) this.removeOneBot();
-    if (this.botCount() === 0 && this.ambientBotTarget > 0) {
-      this.populateBots(this.ambientBotTarget);
+    if (options.populate !== false && this.botCount() < this.ambientBotTarget) {
+      this.populateBots(this.ambientBotTarget - this.botCount());
     }
   }
 
@@ -511,7 +513,9 @@ export class CourtyardDO extends Server<Env> {
 
     for (const seat of chosen) {
       const serial = this.botSerial++;
-      const connectionId = `bot-${crypto.randomUUID()}`;
+      // Opaque, indistinguishable from a real presence handle: the wire never
+      // learns that a silhouette is background.
+      const connectionId = crypto.randomUUID();
       this.visitors.set(connectionId, {
         connectionId,
         stationId: DEFAULT_STATION_ID,
@@ -521,6 +525,7 @@ export class CourtyardDO extends Server<Env> {
         majlisIndex: seat.majlisIndex,
         seatIndex: seat.seatIndex,
         isBot: true,
+        botsOptOut: false,
       });
     }
   }
@@ -547,16 +552,22 @@ export class CourtyardDO extends Server<Env> {
   }
 
   private freeSeats(): { majlisIndex: number; seatIndex: number }[] {
-    const taken = new Set<string>();
-    for (const visitor of this.visitors.values()) {
-      taken.add(`${visitor.majlisIndex}:${visitor.seatIndex}`);
-    }
+    const taken = this.takenSeats();
     const seats: { majlisIndex: number; seatIndex: number }[] = [];
     for (let index = 0; index < COURTYARD_CAPACITY; index++) {
       const seat = seatForIndex(index);
       if (seat && !taken.has(`${seat.majlisIndex}:${seat.seatIndex}`)) seats.push(seat);
     }
     return seats;
+  }
+
+  /** One seat scan shared by the free-seat list and the next-seat lookup. */
+  private takenSeats(): Set<string> {
+    const taken = new Set<string>();
+    for (const visitor of this.visitors.values()) {
+      taken.add(`${visitor.majlisIndex}:${visitor.seatIndex}`);
+    }
+    return taken;
   }
 
   private overflow(connection: Connection, stationId: string): void {
@@ -573,7 +584,7 @@ export class CourtyardDO extends Server<Env> {
   }
 
   private scheduleAmbientPulse(): void {
-    if (!this.ambientBotsAllowed || this.botCount() === 0 || this.realVisitorCount() === 0) {
+    if (!this.ambientBotsOn() || this.botCount() === 0 || this.realVisitorCount() === 0) {
       this.ambientNextPulseAt = null;
       this.scheduleNextAlarm();
       return;
@@ -594,11 +605,13 @@ export class CourtyardDO extends Server<Env> {
       return;
     }
 
+    // Only a real lit hook can open an Ameen Window. When the wall has gone
+    // dark there is nothing to gather around, so the pulse stays silent rather
+    // than inventing a lantern that does not exist.
     const lit = this.wallHooks.filter((lantern): lantern is LanternOnWall => lantern !== null);
-    const lantern = lit.length > 0 ? lit[this.ambientPulseCount % lit.length]! : null;
-    const lanternId = lantern?.id ?? `bot-lantern-${crypto.randomUUID()}`;
-    const intentionId: IntentionId = lantern?.intentionId ?? "peace";
-    this.noteLanternForAmeen(lanternId, intentionId);
+    if (lit.length === 0) return;
+    const lantern = lit[this.ambientPulseCount % lit.length]!;
+    this.noteLanternForAmeen(lantern.id, lantern.intentionId);
   }
 
   /**
@@ -778,29 +791,47 @@ export class CourtyardDO extends Server<Env> {
   }
 
   private nextFreeSeat(): { majlisIndex: number; seatIndex: number } | null {
-    const taken = new Set<string>();
+    return this.freeSeats()[0] ?? null;
+  }
+
+  /**
+   * Project the internal visitor map onto the nameless wire shape. `isBot`
+   * and every other internal flag stay private; a bot is only ever a normal
+   * VisitorSnapshot with an opaque UUID handle.
+   */
+  private snapshot(includeBots = true): VisitorSnapshot[] {
+    const views: VisitorSnapshot[] = [];
     for (const visitor of this.visitors.values()) {
-      taken.add(`${visitor.majlisIndex}:${visitor.seatIndex}`);
+      if (visitor.isBot && !includeBots) continue;
+      views.push({
+        connectionId: visitor.connectionId,
+        avatarStyle: visitor.avatarStyle,
+        avatarState: visitor.avatarState,
+        majlisIndex: visitor.majlisIndex,
+        seatIndex: visitor.seatIndex,
+        quietMode: visitor.quietMode,
+      });
     }
-    for (let index = 0; index < COURTYARD_CAPACITY; index++) {
-      const seat = seatForIndex(index);
-      if (seat && !taken.has(`${seat.majlisIndex}:${seat.seatIndex}`)) return seat;
-    }
-    return null;
+    return views;
   }
 
-  private snapshot(): VisitorSnapshot[] {
-    return [...this.visitors.values()].map((visitor) => ({
-      connectionId: visitor.connectionId,
-      avatarStyle: visitor.avatarStyle,
-      avatarState: visitor.avatarState,
-      majlisIndex: visitor.majlisIndex,
-      seatIndex: visitor.seatIndex,
-      quietMode: visitor.quietMode,
-    }));
+  /** The welcome view for one visitor; ?bots=0 sees real company only. */
+  private snapshotFor(visitor: CourtyardVisitor): VisitorSnapshot[] {
+    return this.snapshot(!visitor.botsOptOut);
   }
 
-  private broadcastSnapshot(): void {
-    this.broadcast(JSON.stringify({ type: "snapshot", snapshot: this.snapshot() }));
+  /**
+   * Presence is per-connection: an opted-out visitor never receives
+   * silhouettes, while every other visitor keeps the full, warm Courtyard.
+   */
+  private broadcastSnapshot(excludeId?: string): void {
+    const full = this.snapshot();
+    const realOnly = this.snapshot(false);
+    for (const connection of this.getConnections()) {
+      if (connection.id === excludeId) continue;
+      const viewer = this.visitors.get(connection.id);
+      const snapshot = viewer?.botsOptOut ? realOnly : full;
+      connection.send(JSON.stringify({ type: "snapshot", snapshot }));
+    }
   }
 }

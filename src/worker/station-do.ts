@@ -1,6 +1,7 @@
 import { Server } from "partyserver";
 
 import {
+  AMBIENT_SEEDED_LANTERN_MIN,
   ambientSeedLanternCountForSeed,
   hashAmbientSeed,
 } from "../shared/ambient-bots";
@@ -13,7 +14,7 @@ import {
   LANTERN_ROLLING_TTL_MS,
 } from "../shared/constants";
 import { COPY } from "../shared/copy";
-import { isIntentionId } from "../shared/intentions";
+import { INTENTION_IDS, isIntentionId } from "../shared/intentions";
 import {
   LANTERN_HOOK_COUNT,
   emptyLanternHooks,
@@ -356,20 +357,13 @@ export class StationDO extends Server<Env> {
     const hooks = this.readLanternHooks(now);
     const litCount = hooks.filter(Boolean).length;
     const target = ambientSeedLanternCountForSeed(seed);
-    const toSeed = litCount >= 4 ? 0 : Math.max(0, target - litCount);
+    const toSeed =
+      litCount >= AMBIENT_SEEDED_LANTERN_MIN
+        ? 0
+        : Math.max(0, target - litCount);
 
     if (toSeed > 0) {
       const random = seededRandom(seed);
-      const intentions: IntentionId[] = [
-        "healing",
-        "guidance",
-        "peace",
-        "family",
-        "hardship",
-        "gratitude",
-        "knowledge",
-        "quiet",
-      ];
       const prayerWindows = ["Fajr", "Duha", "Dhuhr", "Asr", "Maghrib", "Isha"];
 
       for (let index = 0; index < toSeed; index++) {
@@ -381,7 +375,7 @@ export class StationDO extends Server<Env> {
         const lantern: LanternOnWall = {
           id: `lantern-${crypto.randomUUID()}`,
           hookIndex,
-          intentionId: intentions[(seed + index) % intentions.length]!,
+          intentionId: INTENTION_IDS[(seed + index) % INTENTION_IDS.length]!,
           avatarStyle: generateAvatarStyle(random),
           prayerWindow: prayerWindows[(seed + index) % prayerWindows.length]!,
           litAt: now + index,

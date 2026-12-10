@@ -69,7 +69,7 @@ describe("Worker HTTP surface", () => {
     expect(body.courtyardId).toBeTypeOf("string");
     expect(body.capacity).toBe(30);
     expect(body.wsPath).toBe(
-      `/parties/courtyard/${encodeURIComponent(String(body.courtyardId))}?station=global&bots=1`,
+      `/parties/courtyard/${encodeURIComponent(String(body.courtyardId))}?station=global`,
     );
   });
 });

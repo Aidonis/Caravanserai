@@ -14,10 +14,19 @@ import {
 } from "../../src/shared/ambient-bots";
 import { COURTYARD_CAPACITY } from "../../src/shared/constants";
 import { isValidAvatarStyle } from "../../src/shared/avatar";
-import type { ServerMessage, WelcomeMessage } from "../../src/shared/protocol";
+import type {
+  AmeenWindowMessage,
+  ServerMessage,
+  SnapshotMessage,
+  WelcomeMessage,
+} from "../../src/shared/protocol";
+import type { VisitorSnapshot } from "../../src/shared/types";
 import type { Clock, Env } from "../../src/worker/env";
 
 const workerEnv = env as unknown as Env;
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 interface OpenCourtyard {
   socket: WebSocket;
@@ -90,12 +99,27 @@ async function allocate(stationId: string): Promise<{
   };
 }
 
-function botsIn(snapshot: WelcomeMessage["snapshot"]) {
-  return snapshot.filter((visitor) => visitor.connectionId.startsWith("bot-"));
+function latestSnapshot(open: OpenCourtyard): SnapshotMessage | undefined {
+  return open.messages
+    .filter((message): message is SnapshotMessage => message.type === "snapshot")
+    .pop();
 }
 
-function realVisitorsIn(snapshot: WelcomeMessage["snapshot"]) {
-  return snapshot.filter((visitor) => !visitor.connectionId.startsWith("bot-"));
+/** Bots are opaque, so tests identify them by the real handles they opened. */
+function botsIn(snapshot: VisitorSnapshot[], realIds: Set<string>): VisitorSnapshot[] {
+  return snapshot.filter((visitor) => !realIds.has(visitor.connectionId));
+}
+
+function realIn(snapshot: VisitorSnapshot[], realIds: Set<string>): VisitorSnapshot[] {
+  return snapshot.filter((visitor) => realIds.has(visitor.connectionId));
+}
+
+function expectOpaqueBots(bots: VisitorSnapshot[]): void {
+  for (const bot of bots) {
+    // No "bot-" prefix (or any other telltale) ever reaches the wire.
+    expect(bot.connectionId.startsWith("bot-")).toBe(false);
+    expect(bot.connectionId).toMatch(UUID_PATTERN);
+  }
 }
 
 const SNAPSHOT_KEYS = [
@@ -108,7 +132,7 @@ const SNAPSHOT_KEYS = [
 ].sort();
 
 describe("AMBIENT_BOTS Courtyard population", () => {
-  it("populates ten to fourteen nameless silhouettes and four to six seeded lanterns by default", async () => {
+  it("populates ten to fourteen opaque silhouettes and four to six seeded lanterns by default", async () => {
     expect(ambientBotsEnabled("true", null)).toBe(true);
     expect(ambientBotsEnabled("false", null)).toBe(false);
 
@@ -118,28 +142,37 @@ describe("AMBIENT_BOTS Courtyard population", () => {
 
     try {
       const welcome = await nextWelcome(visitor);
-      const bots = botsIn(welcome.snapshot);
+      const realIds = new Set([welcome.connectionId]);
+      const bots = botsIn(welcome.snapshot, realIds);
 
-      expect(welcome.snapshot).toHaveLength(realVisitorsIn(welcome.snapshot).length + bots.length);
+      // Presence is the real visitor plus the sparse background population.
+      expect(welcome.snapshot).toHaveLength(1 + bots.length);
+      expect(welcome.snapshot).toHaveLength(realIn(welcome.snapshot, realIds).length + bots.length);
       expect(bots.length).toBeGreaterThanOrEqual(AMBIENT_BOT_MIN);
       expect(bots.length).toBeLessThanOrEqual(AMBIENT_BOT_MAX);
-      expect(realVisitorsIn(welcome.snapshot)).toHaveLength(1);
+      expect(bots.length + 1).toBeGreaterThanOrEqual(AMBIENT_BOT_MIN + 1);
+      expect(bots.length + 1).toBeLessThanOrEqual(AMBIENT_BOT_MAX + 1);
+      expect(realIn(welcome.snapshot, realIds)).toHaveLength(1);
 
-      // Every silhouette is a valid, indistinguishable VisitorSnapshot.
-      for (const bot of bots) {
-        expect(Object.keys(bot).sort()).toEqual(SNAPSHOT_KEYS);
-        expect(isValidAvatarStyle(bot.avatarStyle)).toBe(true);
-        expect(bot.seatIndex).toBeGreaterThanOrEqual(0);
-        expect(bot.seatIndex).toBeLessThan(5);
-        expect(bot.majlisIndex).toBeGreaterThanOrEqual(0);
-        expect(bot.majlisIndex).toBeLessThan(6);
+      // Every silhouette is an indistinguishable, valid VisitorSnapshot.
+      for (const entry of welcome.snapshot) {
+        expect(entry.connectionId.startsWith("bot-")).toBe(false);
+        expect(Object.keys(entry).sort()).toEqual(SNAPSHOT_KEYS);
+        expect(isValidAvatarStyle(entry.avatarStyle)).toBe(true);
+        expect(entry.seatIndex).toBeGreaterThanOrEqual(0);
+        expect(entry.seatIndex).toBeLessThan(5);
+        expect(entry.majlisIndex).toBeGreaterThanOrEqual(0);
+        expect(entry.majlisIndex).toBeLessThan(6);
       }
+      expectOpaqueBots(bots);
+
       // Varied poses and Majlis clusters, never a wall of clones.
       expect(new Set(bots.map((bot) => bot.avatarState)).size).toBeGreaterThanOrEqual(4);
       expect(new Set(bots.map((bot) => bot.majlisIndex)).size).toBeGreaterThanOrEqual(4);
 
       const payload = JSON.stringify(welcome.snapshot);
       expect(payload).not.toMatch(/displayName|display_name|userId|user_id|email|sessionToken/i);
+      expect(payload).not.toMatch(/isBot|"bot-"/);
 
       const lanterns = welcome.lanterns.filter(Boolean);
       expect(lanterns.length).toBeGreaterThanOrEqual(AMBIENT_SEEDED_LANTERN_MIN);
@@ -165,8 +198,8 @@ describe("AMBIENT_BOTS Courtyard population", () => {
     try {
       const welcome = await nextWelcome(visitor);
       expect(welcome.snapshot).toHaveLength(1);
-      expect(botsIn(welcome.snapshot)).toHaveLength(0);
-      expect(welcome.snapshot[0].connectionId.startsWith("bot-")).toBe(false);
+      expect(welcome.snapshot[0].connectionId).toBe(welcome.connectionId);
+      expect(welcome.snapshot.some((entry) => entry.connectionId.startsWith("bot-"))).toBe(false);
       expect(welcome.lanterns.filter(Boolean)).toHaveLength(0);
       expect(welcome.lanternBoard).toHaveLength(0);
     } finally {
@@ -185,7 +218,8 @@ describe("AMBIENT_BOTS Courtyard population", () => {
       ambientBots: boolean;
     };
     expect(enabled.ambientBots).toBe(true);
-    expect(enabled.wsPath).toContain("bots=1");
+    // The socket path is Station-addressed only; bots are a per-session choice.
+    expect(enabled.wsPath).not.toContain("bots=");
 
     const disabledResponse = await SELF.fetch(
       `http://example.com/api/courtyard/join?station=${encodeURIComponent(stationId)}&bots=0`,
@@ -196,7 +230,7 @@ describe("AMBIENT_BOTS Courtyard population", () => {
       ambientBots: boolean;
     };
     expect(disabled.ambientBots).toBe(false);
-    expect(disabled.wsPath).toContain("bots=0");
+    expect(disabled.wsPath).not.toContain("bots=");
   });
 
   it("counts only real visitors in Station occupancy so bots never fill a Courtyard", async () => {
@@ -206,7 +240,8 @@ describe("AMBIENT_BOTS Courtyard population", () => {
 
     try {
       const welcome = await nextWelcome(firstVisitor);
-      expect(botsIn(welcome.snapshot).length).toBeGreaterThanOrEqual(AMBIENT_BOT_MIN);
+      const realIds = new Set([welcome.connectionId]);
+      expect(botsIn(welcome.snapshot, realIds).length).toBeGreaterThanOrEqual(AMBIENT_BOT_MIN);
 
       // A Courtyard that looks crowded to the eye still has 29 real seats open.
       const second = await allocate(stationId);
@@ -217,7 +252,7 @@ describe("AMBIENT_BOTS Courtyard population", () => {
     }
   });
 
-  it("clears ambient silhouettes when a ?bots=0 session joins a populated Courtyard", async () => {
+  it("keeps silhouettes for a normal visitor while a ?bots=0 visitor sees real company only", async () => {
     const stationId = uniqueStation("mixed-override");
     const room = `courtyard-${crypto.randomUUID()}`;
     const first = await openCourtyard(stationId, room);
@@ -225,22 +260,36 @@ describe("AMBIENT_BOTS Courtyard population", () => {
 
     try {
       const firstWelcome = await nextWelcome(first);
-      expect(botsIn(firstWelcome.snapshot).length).toBeGreaterThanOrEqual(AMBIENT_BOT_MIN);
+      const realIds = new Set([firstWelcome.connectionId]);
+      const initialBots = botsIn(firstWelcome.snapshot, realIds);
+      expect(initialBots.length).toBeGreaterThanOrEqual(AMBIENT_BOT_MIN);
 
       const secondWelcome = await nextWelcome(second);
+      realIds.add(secondWelcome.connectionId);
+      // The opt-out connection arrives with real company only.
       expect(secondWelcome.snapshot).toHaveLength(2);
-      expect(botsIn(secondWelcome.snapshot)).toHaveLength(0);
+      expect(botsIn(secondWelcome.snapshot, realIds)).toHaveLength(0);
 
+      // The concurrent normal visitor keeps the full warm Courtyard.
       await vi.waitFor(() => {
-        const snapshot = first.messages
-          .filter((message): message is Extract<ServerMessage, { type: "snapshot" }> => message.type === "snapshot")
-          .pop();
-        expect(snapshot?.snapshot).toHaveLength(2);
+        const latest = latestSnapshot(first);
+        expect(latest?.snapshot).toHaveLength(2 + initialBots.length);
       });
-      const latest = first.messages
-        .filter((message): message is Extract<ServerMessage, { type: "snapshot" }> => message.type === "snapshot")
-        .pop();
-      expect(botsIn(latest!.snapshot)).toHaveLength(0);
+      const latestForFirst = latestSnapshot(first)!;
+      expect(botsIn(latestForFirst.snapshot, realIds)).toHaveLength(initialBots.length);
+
+      // Once every remaining real visitor has opted out, the silhouettes go.
+      first.close();
+      await vi.waitFor(
+        async () => {
+          const stub = workerEnv.Courtyard.get(workerEnv.Courtyard.idFromName(room));
+          const bots = await runInDurableObject(stub, (instance) =>
+            (instance as unknown as { botCount(): number }).botCount(),
+          );
+          expect(bots).toBe(0);
+        },
+        { timeout: 10_000 },
+      );
     } finally {
       first.close();
       second.close();
@@ -251,7 +300,8 @@ describe("AMBIENT_BOTS Courtyard population", () => {
     const stationId = uniqueStation("yield");
     const room = `courtyard-${crypto.randomUUID()}`;
     const visitors: OpenCourtyard[] = [];
-    const initialBots = { value: 0 };
+    const realIds = new Set<string>();
+    let initialBots = 0;
     let lastWelcome: WelcomeMessage | null = null;
 
     try {
@@ -259,22 +309,29 @@ describe("AMBIENT_BOTS Courtyard population", () => {
         const visitor = await openCourtyard(stationId, room);
         visitors.push(visitor);
         const welcome = await nextWelcome(visitor);
+        realIds.add(welcome.connectionId);
         lastWelcome = welcome;
-        const real = realVisitorsIn(welcome.snapshot);
-        const bots = botsIn(welcome.snapshot);
+
+        const real = realIn(welcome.snapshot, realIds);
+        const bots = botsIn(welcome.snapshot, realIds);
 
         expect(real).toHaveLength(index + 1);
-        if (index === 0) initialBots.value = bots.length;
-        expect(bots).toHaveLength(yieldedBotCount(initialBots.value, index + 1));
+        if (index === 0) initialBots = bots.length;
+        expect(initialBots).toBeGreaterThanOrEqual(AMBIENT_BOT_MIN);
+        expect(bots).toHaveLength(yieldedBotCount(initialBots, index + 1));
+        // Total presence never exceeds the thirty seats the Courtyard owns.
+        expect(welcome.snapshot.length).toBe(real.length + bots.length);
         expect(welcome.snapshot.length).toBeLessThanOrEqual(COURTYARD_CAPACITY);
+        expectOpaqueBots(bots);
 
         const realSeats = real.map((view) => `${view.majlisIndex}:${view.seatIndex}`);
         expect(new Set(realSeats).size).toBe(realSeats.length);
       }
 
       expect(lastWelcome).not.toBeNull();
-      expect(botsIn(lastWelcome!.snapshot)).toHaveLength(0);
-      expect(realVisitorsIn(lastWelcome!.snapshot)).toHaveLength(COURTYARD_CAPACITY);
+      expect(botsIn(lastWelcome!.snapshot, realIds)).toHaveLength(0);
+      expect(realIn(lastWelcome!.snapshot, realIds)).toHaveLength(COURTYARD_CAPACITY);
+      expect(lastWelcome!.snapshot).toHaveLength(COURTYARD_CAPACITY);
 
       const overflow = await openCourtyard(stationId, room);
       const signal = await vi.waitFor(() => {
@@ -286,6 +343,50 @@ describe("AMBIENT_BOTS Courtyard population", () => {
       const closed = await overflow.closed;
       expect(closed.code).toBe(4001);
       expect(closed.reason).toBe("courtyard_full");
+    } finally {
+      for (const visitor of visitors) visitor.close();
+    }
+  });
+
+  it("regains the sparse ten-to-fourteen silhouettes when real visitors leave again", async () => {
+    const stationId = uniqueStation("restore");
+    const room = `courtyard-${crypto.randomUUID()}`;
+    const visitors: OpenCourtyard[] = [];
+    const realIds = new Set<string>();
+    const crowdedRealCount = 25;
+    let crowdedWelcome: WelcomeMessage | null = null;
+
+    try {
+      for (let index = 0; index < crowdedRealCount; index++) {
+        const visitor = await openCourtyard(stationId, room);
+        visitors.push(visitor);
+        const welcome = await nextWelcome(visitor);
+        realIds.add(welcome.connectionId);
+        crowdedWelcome = welcome;
+      }
+
+      // Auto-yield has eaten into the background population while crowded.
+      expect(crowdedWelcome).not.toBeNull();
+      expect(botsIn(crowdedWelcome!.snapshot, realIds).length).toBeLessThanOrEqual(
+        yieldedBotCount(AMBIENT_BOT_MAX, crowdedRealCount),
+      );
+
+      // Twenty-four visitors leave, leaving one real visitor in the Courtyard.
+      for (let index = 0; index < visitors.length - 1; index++) visitors[index]!.close();
+
+      const remaining = visitors[visitors.length - 1]!;
+      await vi.waitFor(
+        () => {
+          const latest = latestSnapshot(remaining);
+          expect(latest).toBeTruthy();
+          const bots = botsIn(latest!.snapshot, realIds);
+          expect(bots.length).toBeGreaterThanOrEqual(AMBIENT_BOT_MIN);
+          expect(bots.length).toBeLessThanOrEqual(AMBIENT_BOT_MAX);
+          expect(realIn(latest!.snapshot, realIds)).toHaveLength(1);
+          expectOpaqueBots(bots);
+        },
+        { timeout: 15_000 },
+      );
     } finally {
       for (const visitor of visitors) visitor.close();
     }
@@ -304,7 +405,8 @@ describe("AMBIENT_BOTS Courtyard population", () => {
     const first = await allocate();
     const visitor = await openCourtyard(stationId, first.courtyardId);
     const welcome = await nextWelcome(visitor);
-    expect(botsIn(welcome.snapshot).length).toBeGreaterThanOrEqual(AMBIENT_BOT_MIN);
+    const realIds = new Set([welcome.connectionId]);
+    expect(botsIn(welcome.snapshot, realIds).length).toBeGreaterThanOrEqual(AMBIENT_BOT_MIN);
 
     visitor.close();
 
@@ -317,13 +419,13 @@ describe("AMBIENT_BOTS Courtyard population", () => {
     );
   });
 
-  it("emits calm Pass Tea and Ameen Window pulses while bots and real visitors are present", async () => {
+  it("emits calm Pass Tea and Ameen Window pulses only around a truly lit hook", async () => {
     const stationId = uniqueStation("pulse");
     const room = `courtyard-${crypto.randomUUID()}`;
     const visitor = await openCourtyard(stationId, room);
 
     try {
-      await nextWelcome(visitor);
+      const welcome = await nextWelcome(visitor);
 
       const stub = workerEnv.Courtyard.get(workerEnv.Courtyard.idFromName(room));
       const clock = { current: Date.now(), now() { return clock.current; } };
@@ -352,6 +454,14 @@ describe("AMBIENT_BOTS Courtyard population", () => {
         return message!;
       });
       expect(secondPulse.type).toBe("ameen_window");
+
+      // The window gathers around a lantern that genuinely hangs on the wall.
+      const window = (secondPulse as AmeenWindowMessage).window!;
+      const litIds = welcome.lanterns
+        .filter((lantern): lantern is NonNullable<typeof lantern> => lantern !== null)
+        .map((lantern) => lantern.id);
+      expect(litIds).toContain(window.lanternId);
+      expect(window.lanternId.startsWith("bot-lantern-")).toBe(false);
     } finally {
       visitor.close();
     }

@@ -70,12 +70,13 @@ export function createWorker(deps: WorkerDependencies = {}) {
           }
 
           const allocation = (await response.json()) as StationAllocation;
-          const bots = ambientBots ? "1" : "0";
           const join: CourtyardJoin = {
             stationId: allocation.stationId,
             courtyardId: allocation.courtyardId,
             capacity: allocation.capacity,
-            wsPath: `/parties/${COURTYARD_WS_PARTY}/${encodeURIComponent(allocation.courtyardId)}?station=${encodeURIComponent(allocation.stationId)}&bots=${bots}`,
+            // The client appends its own per-session ?bots= flag to the socket
+            // query, so the join path stays a plain Station-addressed route.
+            wsPath: `/parties/${COURTYARD_WS_PARTY}/${encodeURIComponent(allocation.courtyardId)}?station=${encodeURIComponent(allocation.stationId)}`,
             ambientBots,
           };
           return jsonResponse(join);
