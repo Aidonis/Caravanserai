@@ -7,12 +7,16 @@ export interface TopHudOptions {
   quietMode?: boolean;
   onQuietToggle?(quietMode: boolean): void;
   onHiddenChange?(hidden: boolean): void;
+  /** Tapping the place pill opens the Station sheet. */
+  onPlaceClick?: () => void;
   onAccount?(): void;
   onModeSelect?(mode: ModeId): void;
 }
 
 export interface TopHud {
   setPlace(label: string, sublabel: string): void;
+  /** Mount a slim companion pill immediately after the place pill. */
+  mountBesidePlace(element: HTMLElement): void;
   setHidden(hidden: boolean): void;
   isHidden(): boolean;
   setQuiet(quietMode: boolean): void;
@@ -29,10 +33,11 @@ const MOON = `<svg class="hud__icon" viewBox="0 0 24 24" fill="none" stroke="cur
 const PERSON = `<svg class="hud__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8.2" r="3.4"/><path d="M5.4 19.4c1.2-3.4 3.7-5 6.6-5s5.4 1.6 6.6 5"/></svg>`;
 
 /**
- * Variant A slim translucent floating HUD: the place pill with the
- * [Caravan | Station] switcher, the account entry, the secondary Quiet Mode
- * toggle and the Hide UI control. Hiding collapses every overlay but leaves the
- * canvas live and every action diegetically reachable.
+ * Variant A slim translucent floating HUD: the place pill (also the Station
+ * selector) with the [Caravan | Station] switcher, an optional companion pill
+ * (the Horizon Pill), the account entry, the secondary Quiet Mode toggle and
+ * the Hide UI control. Hiding collapses every overlay but leaves the canvas
+ * live and every action diegetically reachable.
  */
 export function createTopHud(container: HTMLElement, options: TopHudOptions = {}): TopHud {
   const hud = document.createElement("div");
@@ -42,9 +47,11 @@ export function createTopHud(container: HTMLElement, options: TopHudOptions = {}
   const top = document.createElement("div");
   top.className = "hud__top";
 
-  const place = document.createElement("div");
+  const place = document.createElement("button");
+  place.type = "button";
   place.className = "place-pill";
   place.dataset.testid = "place-pill";
+  place.setAttribute("aria-label", `${COPY.placeCourtyard} · ${COPY.placeStation}`);
 
   const dot = document.createElement("span");
   dot.className = "place-pill__dot";
@@ -61,6 +68,7 @@ export function createTopHud(container: HTMLElement, options: TopHudOptions = {}
   place.appendChild(dot);
   place.appendChild(name);
   place.appendChild(sub);
+  if (options.onPlaceClick) place.addEventListener("click", options.onPlaceClick);
 
   const modeSwitcher = document.createElement("div");
   modeSwitcher.className = "mode-switcher";
@@ -191,6 +199,9 @@ export function createTopHud(container: HTMLElement, options: TopHudOptions = {}
     setPlace(label, sublabel) {
       name.textContent = label;
       sub.textContent = sublabel;
+    },
+    mountBesidePlace(element) {
+      top.insertBefore(element, actions);
     },
     setHidden(next) {
       applyHidden(next);
