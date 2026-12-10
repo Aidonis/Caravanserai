@@ -1,5 +1,7 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 
+import { STORAGE_KEYS } from "../../src/client/state/storage";
+
 function uniqueEmail(): string {
   return `caravan-campsite-e2e-${Date.now()}-${Math.floor(Math.random() * 1_000_000)}@example.com`;
 }
@@ -67,8 +69,19 @@ async function joinFromInvite(page: Page, code: string, displayName: string): Pr
 }
 
 function expectNoNumericCounters(text: string): void {
-  expect(text).not.toMatch(/\b\d+\s*(visitors?|people|online|members?|lanterns?|days?|streak)\b/i);
+  expect(text).not.toMatch(
+    /\b\d+\s*(visitors?|people|online|members?|lanterns?|days?|streak|hosts?|cups?|guests?|kettles?)\b/i,
+  );
   expect(text).not.toMatch(/\b\d+\s*\/\s*\d+\b/);
+}
+
+/** The scene mode is stored through readJson/writeJson, so decode it the same way. */
+async function storedSceneMode(page: Page): Promise<unknown> {
+  const raw = await page.evaluate(
+    (key) => window.localStorage.getItem(key),
+    STORAGE_KEYS.sceneMode,
+  );
+  return raw === null ? null : JSON.parse(raw);
 }
 
 test.describe("Caravan Campsite", () => {
@@ -106,9 +119,7 @@ test.describe("Caravan Campsite", () => {
     await expect(page.getByTestId("scene-switch-campsite")).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByTestId("scene-switch-road")).toHaveAttribute("aria-pressed", "false");
     await expect(page.getByTestId("caravan-canvas")).toBeVisible();
-    expect(await page.evaluate(() => window.localStorage.getItem("caravan:sceneMode"))).toBe(
-      "campsite",
-    );
+    expect(await storedSceneMode(page)).toBe("campsite");
 
     // The scene pill and dock share one thumb-zone unit and recede for sheets.
     await page.getByTestId("dock-avatar-state").click();
@@ -128,9 +139,7 @@ test.describe("Caravan Campsite", () => {
 
     await page.getByTestId("scene-switch-road").click();
     await expect(body).toHaveAttribute("data-caravan-scene", "on_the_road");
-    expect(await page.evaluate(() => window.localStorage.getItem("caravan:sceneMode"))).toBe(
-      "on_the_road",
-    );
+    expect(await storedSceneMode(page)).toBe("on_the_road");
 
     expectNoNumericCounters(await body.innerText());
     expect(pageErrors).toEqual([]);
@@ -169,9 +178,7 @@ test.describe("Caravan Campsite", () => {
       await page.getByTestId("scene-switch-campsite").click();
       await expect(hostBody).toHaveAttribute("data-caravan-scene", "campsite");
       await expect(guestBody).toHaveAttribute("data-caravan-scene", "on_the_road");
-      expect(
-        await guestPage.evaluate(() => window.localStorage.getItem("caravan:sceneMode")),
-      ).not.toBe("campsite");
+      expect(await storedSceneMode(guestPage)).not.toBe("campsite");
 
       // Each member can choose independently, in either direction.
       await guestPage.getByTestId("scene-switch-campsite").click();
@@ -198,7 +205,7 @@ test.describe("Caravan Campsite", () => {
     }
   });
 
-  test("keeps all four Caravan actions tappable through diegetic glints under Hide UI", async ({
+  test("keeps all four Caravan actions tappable through diegetic glints under Hide UI in both scenes", async ({
     page,
   }) => {
     const pageErrors: string[] = [];
@@ -214,20 +221,38 @@ test.describe("Caravan Campsite", () => {
     });
     await signIn(page, "Amina");
     await createCaravan(page, "Glint Hearth");
-    await page.getByTestId("scene-switch-campsite").click();
 
     const body = page.locator("body");
-    await expect(body).toHaveAttribute("data-caravan-scene", "campsite");
-    await page.getByTestId("hide-ui").click();
-    await expect(body).toHaveAttribute("data-hide-ui", "true");
-    await expect(page.getByTestId("scene-switch")).toBeHidden();
-    await expect(page.getByTestId("bottom-dock")).toBeHidden();
 
-    // 1:1 fixture glints stay reachable with every HUD layer gone.
-    await expect(page.getByTestId("diegetic-glint")).toBeVisible();
-    await expect(page.getByTestId("tea-tray-glint")).toBeVisible();
-    await expect(page.getByTestId("caravan-lantern-glint")).toBeVisible();
-    await expect(page.getByTestId("kettle-glint")).toBeVisible();
+    const expectFourDockActions = async (): Promise<void> => {
+      await expect(page.getByTestId("dock-avatar-state")).toBeVisible();
+      await expect(page.getByTestId("dock-pass-tea")).toBeVisible();
+      await expect(page.getByTestId("dock-light")).toBeVisible();
+      await expect(page.getByTestId("dock-kettle")).toBeVisible();
+      await expect(page.getByTestId("dock-board")).toBeHidden();
+    };
+
+    const hideUi = async (): Promise<void> => {
+      await page.getByTestId("hide-ui").click();
+      await expect(body).toHaveAttribute("data-hide-ui", "true");
+      await expect(page.getByTestId("scene-switch")).toBeHidden();
+      await expect(page.getByTestId("bottom-dock")).toBeHidden();
+    };
+
+    const expectFourGlints = async (): Promise<void> => {
+      // 1:1 fixture glints stay reachable with every HUD layer gone.
+      await expect(page.getByTestId("diegetic-glint")).toBeVisible();
+      await expect(page.getByTestId("tea-tray-glint")).toBeVisible();
+      await expect(page.getByTestId("caravan-lantern-glint")).toBeVisible();
+      await expect(page.getByTestId("kettle-glint")).toBeVisible();
+    };
+
+    // ---------- Campsite: the hearth's four fixtures ----------
+    await page.getByTestId("scene-switch-campsite").click();
+    await expect(body).toHaveAttribute("data-caravan-scene", "campsite");
+    await expectFourDockActions();
+    await hideUi();
+    await expectFourGlints();
 
     // Avatar State <-> player avatar / left tent nook.
     await page.getByTestId("diegetic-glint").click();
@@ -252,6 +277,7 @@ test.describe("Caravan Campsite", () => {
     await page.getByTestId("kettle-glint").click();
     await expect(page.getByTestId("kettle-sheet")).toBeVisible();
     await expect(page.getByTestId("kettle-status")).toContainText("gently warm");
+    expectNoNumericCounters(await body.innerText());
     await page.getByTestId("kettle-pour").click();
     await expect(page.getByTestId("kettle-sheet")).toBeHidden();
     await expect(body).toHaveAttribute("data-kettle-poured", "true");
@@ -259,11 +285,45 @@ test.describe("Caravan Campsite", () => {
     // The ordinary dock keeps the same four Caravan actions with the HUD on.
     await page.getByTestId("show-ui").click();
     await expect(page.getByTestId("bottom-dock")).toBeVisible();
-    await expect(page.getByTestId("dock-avatar-state")).toBeVisible();
-    await expect(page.getByTestId("dock-pass-tea")).toBeVisible();
-    await expect(page.getByTestId("dock-light")).toBeVisible();
-    await expect(page.getByTestId("dock-kettle")).toBeVisible();
-    await expect(page.getByTestId("dock-board")).toBeHidden();
+    await expectFourDockActions();
+
+    // ---------- On the Road: the convoy's four fixtures ----------
+    await page.getByTestId("scene-switch-road").click();
+    await expect(body).toHaveAttribute("data-caravan-scene", "on_the_road");
+    await hideUi();
+    await expectFourGlints();
+
+    // Avatar State <-> the walking own silhouette.
+    await page.getByTestId("diegetic-glint").click();
+    await expect(page.getByTestId("avatar-sheet")).toBeVisible();
+    await page.getByTestId("avatar-sheet-close").click();
+
+    // Pass Tea <-> the mounted tea satchel.
+    const roadPulses = Number((await body.getAttribute("data-warmth-pulses")) ?? "0");
+    await page.getByTestId("tea-tray-glint").click();
+    await expect
+      .poll(async () => Number((await body.getAttribute("data-warmth-pulses")) ?? "0"))
+      .toBeGreaterThan(roadPulses);
+
+    // Light <-> the roadside lantern fixture opens the 8-icon wheel.
+    await page.getByTestId("caravan-lantern-glint").click();
+    await expect(page.getByTestId("intention-wheel")).toBeVisible();
+    await page.getByTestId("intention-wheel-backdrop").click({ position: { x: 4, y: 4 } });
+    await expect(page.getByTestId("intention-wheel")).toBeHidden();
+
+    // Kettle <-> the brass travel kettle slung from the Howdah. Re-opening the
+    // sheet clears the previous pour so the calm card starts fresh.
+    await page.getByTestId("kettle-glint").click();
+    await expect(page.getByTestId("kettle-sheet")).toBeVisible();
+    await expect(body).toHaveAttribute("data-kettle-poured", "false");
+    await expect(page.getByTestId("kettle-status")).toContainText("gently warm");
+    expectNoNumericCounters(await body.innerText());
+    await page.getByTestId("kettle-sheet-close").click();
+    await expect(page.getByTestId("kettle-sheet")).toBeHidden();
+
+    await page.getByTestId("show-ui").click();
+    await expect(page.getByTestId("bottom-dock")).toBeVisible();
+    await expectFourDockActions();
 
     expectNoNumericCounters(await body.innerText());
     expect(pageErrors).toEqual([]);

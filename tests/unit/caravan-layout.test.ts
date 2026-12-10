@@ -9,21 +9,25 @@ import {
   CARAVAN_CAMPSITE_TENT_NOOK,
   CARAVAN_HOWDAH_RESTING_SLOT,
   CARAVAN_HOWDAH_SLOT,
+  CARAVAN_HUD_SAFE_BOTTOM,
   CARAVAN_ROAD_FIXTURES,
   CARAVAN_ROAD_MEMBER_SLOTS,
   CARAVAN_SCENE_MODES,
+  CARAVAN_STAGE,
   CARAVAN_TARGET_HORIZON,
   campsiteMemberPosition,
+  campsiteNookPosition,
   campsitePlateFrame,
   isBiomeId,
   isSceneMode,
+  plateFrameFor,
   roadMemberPosition,
   roadPlateFrame,
   roadProcessionSlots,
 } from "../../src/shared/caravan-layout";
 
-const HORIZON_STAGE_Y = 693 * CARAVAN_TARGET_HORIZON;
-const HUD_SAFE_STAGE_BOTTOM = 596;
+const HORIZON_STAGE_Y = CARAVAN_STAGE.height * CARAVAN_TARGET_HORIZON;
+const HUD_SAFE_STAGE_BOTTOM = CARAVAN_HUD_SAFE_BOTTOM;
 
 describe("Caravan local biomes", () => {
   it("exposes Golden Erg Dunes and Moonlit Wadi & Palms as local-only scenery", () => {
@@ -64,7 +68,7 @@ describe("Caravan On the Road procession", () => {
       for (let index = 0; index < slots.length; index++) {
         const slot = slots[index];
         expect(slot.nx).toBeGreaterThan(0);
-        expect(slot.nx).toBeLessThan(390);
+        expect(slot.nx).toBeLessThan(CARAVAN_STAGE.width);
         if (index > 0) expect(slot.nx).toBeGreaterThan(slots[index - 1].nx);
 
         for (const lane of [slot.foreground, slot.midground]) {
@@ -119,6 +123,15 @@ describe("Caravan On the Road procession", () => {
     expect(CARAVAN_ROAD_FIXTURES.teaSatchel.ny).toBeLessThan(HUD_SAFE_STAGE_BOTTOM);
     expect(CARAVAN_ROAD_FIXTURES.lantern.ny).toBeGreaterThan(HORIZON_STAGE_Y);
     expect(CARAVAN_ROAD_FIXTURES.lantern.ny).toBeLessThan(HUD_SAFE_STAGE_BOTTOM);
+
+    // The brass travel kettle keeps the Welcome Kettle reachable On the Road.
+    expect(CARAVAN_ROAD_FIXTURES.kettle.ny).toBeGreaterThan(HORIZON_STAGE_Y);
+    expect(CARAVAN_ROAD_FIXTURES.kettle.ny).toBeLessThan(HUD_SAFE_STAGE_BOTTOM);
+    expect(CARAVAN_ROAD_FIXTURES.kettle.ny).toBeLessThan(CARAVAN_ROAD_FIXTURES.teaSatchel.ny);
+    for (const fixture of Object.values(CARAVAN_ROAD_FIXTURES)) {
+      expect(fixture.radius).toBeGreaterThanOrEqual(24);
+      expect(fixture.hitOffsetY).toBeGreaterThan(0);
+    }
   });
 });
 
@@ -145,6 +158,9 @@ describe("Caravan Campsite", () => {
     expect(frame.cutY).toBeCloseTo(1 - CARAVAN_TARGET_HORIZON, 5);
     const screenHorizon = 1 - frame.scale * (1 - CAMPSITE_PLATE.plateHorizon);
     expect(screenHorizon).toBeCloseTo(CARAVAN_TARGET_HORIZON, 5);
+    // Both scenes frame their plate through the one shared projection path.
+    expect(campsitePlateFrame()).toEqual(plateFrameFor(CAMPSITE_PLATE.plateHorizon));
+    expect(roadPlateFrame("dunes")).toEqual(plateFrameFor(CARAVAN_BIOMES.dunes.plateHorizon));
   });
 
   it("hand-authors eight slots seated around the central campfire", () => {
@@ -154,7 +170,7 @@ describe("Caravan Campsite", () => {
     CARAVAN_CAMPSITE_MEMBER_SLOTS.forEach((slot, index) => {
       expect(slot.index).toBe(index);
       expect(slot.nx).toBeGreaterThan(0);
-      expect(slot.nx).toBeLessThan(390);
+      expect(slot.nx).toBeLessThan(CARAVAN_STAGE.width);
       expect(slot.ny).toBeGreaterThan(HORIZON_STAGE_Y);
       expect(slot.ny).toBeLessThan(HUD_SAFE_STAGE_BOTTOM);
       expect(slot.scale).toBeGreaterThan(0);
@@ -188,6 +204,37 @@ describe("Caravan Campsite", () => {
       Math.max(...CARAVAN_CAMPSITE_MEMBER_SLOTS.map((slot) => slot.ny)),
     );
     expect(CARAVAN_CAMPSITE_FIXTURES.teaTray.z).toBeGreaterThan(CARAVAN_CAMPSITE_TENT_NOOK.z);
+  });
+
+  it("seats multiple Resting silhouettes side by side in the tent nook", () => {
+    // A solo Resting member keeps the hand-authored nook anchor exactly.
+    expect(campsiteNookPosition(0, 1)).toEqual({
+      nx: CARAVAN_CAMPSITE_TENT_NOOK.nx,
+      ny: CARAVAN_CAMPSITE_TENT_NOOK.ny,
+      z: CARAVAN_CAMPSITE_TENT_NOOK.z,
+      scale: CARAVAN_CAMPSITE_TENT_NOOK.scale,
+    });
+
+    for (let count = 2; count <= 8; count++) {
+      const seats = Array.from({ length: count }, (_, index) => campsiteNookPosition(index, count));
+      const keys = seats.map((seat) => `${seat.nx}:${seat.ny}`);
+      expect(new Set(keys).size).toBe(count);
+
+      for (const seat of seats) {
+        expect(seat.nx).toBeGreaterThan(0);
+        expect(seat.nx).toBeLessThan(120);
+        expect(seat.ny).toBeGreaterThan(HORIZON_STAGE_Y);
+        expect(seat.ny).toBeLessThan(HUD_SAFE_STAGE_BOTTOM);
+        expect(seat.z).toBe(CARAVAN_CAMPSITE_TENT_NOOK.z);
+        expect(seat.scale).toBe(CARAVAN_CAMPSITE_TENT_NOOK.scale);
+      }
+
+      // Side by side: every seat sits on its own cushion column.
+      const xs = seats.map((seat) => seat.nx).sort((a, b) => a - b);
+      for (let index = 1; index < xs.length; index++) {
+        expect(xs[index] - xs[index - 1]).toBeGreaterThan(6);
+      }
+    }
   });
 
   it("keeps a left tent nook for Resting silhouettes below the horizon", () => {

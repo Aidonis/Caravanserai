@@ -15,14 +15,16 @@ export interface KettleSheet {
 
 /**
  * The calm Welcome Kettle preview. For #37 it deliberately stays a quiet,
- * present-tense status card that the diegetic tripod and Kettle dock action
- * can open; #39 will replace its preview body with live away-member hosts.
+ * present-tense status card that the diegetic kettle fixture (the Campsite
+ * tripod or the road travel kettle) and the Kettle dock action can open; #39
+ * will replace its preview body with live away-member hosts.
  */
 export function createKettleSheet(
   container: HTMLElement,
   options: KettleSheetOptions = {},
 ): KettleSheet {
   let open = false;
+  let lastFocused: HTMLElement | null = null;
 
   const backdrop = document.createElement("div");
   backdrop.className = "kettle-backdrop";
@@ -33,7 +35,7 @@ export function createKettleSheet(
   sheet.className = "sheet kettle-sheet";
   sheet.dataset.testid = "kettle-sheet";
   sheet.setAttribute("role", "dialog");
-  sheet.setAttribute("aria-modal", "false");
+  sheet.setAttribute("aria-modal", "true");
   sheet.setAttribute("aria-label", COPY.kettleTitle);
   sheet.hidden = true;
 
@@ -73,6 +75,9 @@ export function createKettleSheet(
   pour.textContent = COPY.pourCup;
   pour.addEventListener("click", (event) => {
     event.stopPropagation();
+    // This sheet is the single writer of both kettle state attributes: a fresh
+    // pour marks the cup, the next open quietly clears it again.
+    document.body.dataset.kettlePoured = "true";
     close();
     options.onPour?.();
   });
@@ -88,29 +93,36 @@ export function createKettleSheet(
     open = false;
     backdrop.hidden = true;
     sheet.hidden = true;
-    document.body.classList.remove("kettle-open");
     document.body.dataset.kettleOpen = "false";
     options.onOpenChange?.(false);
+    const restore = lastFocused;
+    lastFocused = null;
+    if (restore?.isConnected) restore.focus({ preventScroll: true });
   };
 
   const openSheet = (): void => {
     if (open) return;
     open = true;
+    lastFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     backdrop.hidden = false;
     sheet.hidden = false;
-    document.body.classList.add("kettle-open");
     document.body.dataset.kettleOpen = "true";
+    document.body.dataset.kettlePoured = "false";
     options.onOpenChange?.(true);
     closeButton.focus({ preventScroll: true });
   };
 
+  const onKeydown = (event: KeyboardEvent): void => {
+    if (open && event.key === "Escape") close();
+  };
+
   closeButton.addEventListener("click", close);
   backdrop.addEventListener("click", close);
-  document.addEventListener("keydown", (event) => {
-    if (open && event.key === "Escape") close();
-  });
+  document.addEventListener("keydown", onKeydown);
 
   document.body.dataset.kettleOpen = "false";
+  document.body.dataset.kettlePoured = "false";
+
   return {
     open: openSheet,
     close,
@@ -118,6 +130,7 @@ export function createKettleSheet(
       return open;
     },
     destroy() {
+      document.removeEventListener("keydown", onKeydown);
       close();
       backdrop.remove();
       sheet.remove();

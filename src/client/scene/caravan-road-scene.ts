@@ -13,11 +13,13 @@ import {
   CARAVAN_STAGE,
   CARAVAN_TARGET_HORIZON,
   campsiteMemberPosition,
+  campsiteNookPosition,
   campsitePlateFrame,
   roadMemberPosition,
   roadPlateFrame,
   type BiomeId,
-  type CaravanRoadLaneId,
+  type CaravanFixture,
+  type CaravanSceneLane,
   type SceneMode,
 } from "../../shared/caravan-layout";
 import type {
@@ -40,9 +42,6 @@ const HOWDAH_SCALE_Z = 1;
 /** Top of the pavilion platform in Howdah model space. */
 const HOWDAH_PLATFORM_TOP = 6.46;
 const DUST_COUNT = 26;
-
-/** Road lanes, plus the Campsite's open hearth and left tent nook. */
-export type CaravanSceneLane = CaravanRoadLaneId | "howdah" | "campsite" | "tent";
 
 interface AvatarEntry {
   group: THREE.Group;
@@ -103,7 +102,7 @@ export interface CaravanRoadSceneOptions {
   onTeaTarget?(target: DiegeticHitTarget | null): void;
   onLanternTarget?(target: DiegeticHitTarget | null): void;
   onHowdahTarget?(target: DiegeticHitTarget | null): void;
-  /** The simmering Welcome Kettle tripod at the Campsite. */
+  /** The Campsite kettle tripod or the road convoy's brass travel kettle. */
   onKettleTarget?(target: DiegeticHitTarget | null): void;
   /** The left tent nook where Resting silhouettes settle at the Campsite. */
   onTentTarget?(target: DiegeticHitTarget | null): void;
@@ -479,6 +478,59 @@ export function createCaravanRoadScene(
   }
   scene.add(lanternFixture);
 
+  // The brass travel kettle hangs from the Howdah's pack frame, so the Welcome
+  // Kettle keeps a diegetic fixture On the Road as well as at the Campsite.
+  const travelKettle = new THREE.Group();
+  {
+    const brass = brassMaterial();
+    const cord = ironMaterial();
+
+    // A slim iron hanger rises to a short arm that tucks under the Howdah's
+    // pack platform, so the kettle reads as slung from the convoy itself.
+    const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 5.6, 5), cord);
+    rope.position.y = 4.4;
+    travelKettle.add(rope);
+
+    const hangerArm = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 2.6, 5), cord);
+    hangerArm.rotation.z = Math.PI / 2;
+    hangerArm.position.set(1.3, 7.2, 0);
+    travelKettle.add(hangerArm);
+
+    const pot = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), brass);
+    pot.scale.set(1.15, 0.92, 1.15);
+    pot.position.y = 1.15;
+    travelKettle.add(pot);
+
+    const lid = new THREE.Mesh(new THREE.ConeGeometry(0.62, 0.42, 6), brass);
+    lid.position.y = 2.12;
+    travelKettle.add(lid);
+
+    const spout = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.9, 6), brass);
+    spout.position.set(1.02, 1.42, 0.1);
+    spout.rotation.z = -1.05;
+    travelKettle.add(spout);
+
+    const bail = new THREE.Mesh(new THREE.TorusGeometry(0.7, 0.07, 5, 10), cord);
+    bail.position.y = 2.34;
+    bail.scale.set(1, 1.15, 1);
+    travelKettle.add(bail);
+
+    const glow = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: glowTexture,
+        color: 0xffc478,
+        transparent: true,
+        opacity: 0.32,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    );
+    glow.scale.set(4, 4, 1);
+    glow.position.set(0, 1.2, 0.5);
+    travelKettle.add(glow);
+  }
+  scene.add(travelKettle);
+
   // ---------- Campsite hearth staging (hidden On the Road) ----------
   const campsite: CampsiteStaging = createCampsiteStaging(glowTexture);
   for (const group of campsite.groups) scene.add(group);
@@ -632,6 +684,8 @@ export function createCaravanRoadScene(
   };
   placeFixture(teaSatchel, CARAVAN_ROAD_FIXTURES.teaSatchel);
   placeFixture(lanternFixture, CARAVAN_ROAD_FIXTURES.lantern);
+  placeFixture(travelKettle, CARAVAN_ROAD_FIXTURES.kettle);
+  const travelKettleWorld = travelKettle.position.clone();
 
   const placeCampsiteFixtures = (): void => {
     placeFixture(campsite.campfire, CARAVAN_CAMPSITE_FIXTURES.campfire);
@@ -652,12 +706,11 @@ export function createCaravanRoadScene(
     );
   };
 
-  const campsiteNookWorldPoint = (): { x: number; y: number; z: number } =>
-    toWorld(CARAVAN_CAMPSITE_TENT_NOOK.nx, CARAVAN_CAMPSITE_TENT_NOOK.ny, CARAVAN_CAMPSITE_TENT_NOOK.z);
-
   const entryWorldPoint = (entry: AvatarEntry): { x: number; y: number; z: number } => {
-    if (!entry.resting) return toWorld(entry.nx, entry.ny, entry.z);
-    return sceneMode === "campsite" ? campsiteNookWorldPoint() : restingWorldPoint();
+    // A Campsite nook seat carries its own resolved cushion offset; a road
+    // Resting silhouette always sits on the Howdah pavilion platform.
+    if (!entry.resting || sceneMode === "campsite") return toWorld(entry.nx, entry.ny, entry.z);
+    return restingWorldPoint();
   };
 
   /** Every silhouette turns gently toward the hearth when the Caravan settles. */
@@ -682,15 +735,18 @@ export function createCaravanRoadScene(
     memberCount: number,
     online: boolean,
     resting: boolean,
+    restingIndex: number,
+    restingCount: number,
   ): MemberPlacement => {
     if (sceneMode === "campsite") {
       if (resting) {
-        const world = campsiteNookWorldPoint();
+        const seat = campsiteNookPosition(restingIndex, restingCount);
+        const world = toWorld(seat.nx, seat.ny, seat.z);
         return {
           ...world,
-          nx: CARAVAN_CAMPSITE_TENT_NOOK.nx,
-          ny: CARAVAN_CAMPSITE_TENT_NOOK.ny,
-          scale: CARAVAN_CAMPSITE_TENT_NOOK.scale,
+          nx: seat.nx,
+          ny: seat.ny,
+          scale: seat.scale,
           lane: "tent",
         };
       }
@@ -824,14 +880,31 @@ export function createCaravanRoadScene(
     const count = members.length;
     const seen = new Set<string>();
 
-    members.forEach((member, memberIndex) => {
+    // Resolve every member's effective state once so the Campsite nook can seat
+    // multiple Resting silhouettes side by side in a stable order.
+    const resolved = members.map((member) => {
       const isSelf = member.userId === selfUserId;
       const effective =
         isSelf && selfStyle
           ? { ...member, avatarStyle: selfStyle, avatarState: selfState, quietMode: selfQuiet }
           : member;
-      const resting = effective.avatarState === "resting";
-      const position = resolveMemberPlacement(memberIndex, count, effective.online, resting);
+      return { member, effective, isSelf, resting: effective.avatarState === "resting" };
+    });
+    const restingMembers = resolved.filter((entry) => entry.resting);
+    const restingIndexById = new Map(
+      restingMembers.map((entry, index) => [entry.member.userId, index]),
+    );
+
+    resolved.forEach(({ member, effective, isSelf, resting }, memberIndex) => {
+      const restingIndex = restingIndexById.get(member.userId) ?? 0;
+      const position = resolveMemberPlacement(
+        memberIndex,
+        count,
+        effective.online,
+        resting,
+        restingIndex,
+        restingMembers.length,
+      );
 
       seen.add(member.userId);
       const appearanceKey = `${avatarAppearanceKey(effective.avatarStyle, effective.avatarState, effective.quietMode)}|${isSelf}`;
@@ -946,9 +1019,20 @@ export function createCaravanRoadScene(
   let kettleTargetCache: DiegeticHitTarget | null = null;
   let tentTargetCache: DiegeticHitTarget | null = null;
 
+  /** One projection path for every fixture tap target. */
+  const fixtureTarget = (
+    source: THREE.Object3D,
+    fixture: CaravanFixture,
+  ): DiegeticHitTarget =>
+    viewportPoint(
+      source.position.x + (fixture.hitOffsetX ?? 0),
+      source.position.y + fixture.hitOffsetY,
+      source.position.z,
+      fixture.radius,
+    );
+
   const updateTargets = (): void => {
     const span = viewportSpan();
-    const radius = Math.max(26, span * 0.075);
 
     const nextMembers: CaravanRoadMemberTarget[] = [];
     for (const entry of avatars.values()) nextMembers.push(memberTarget(entry));
@@ -971,30 +1055,14 @@ export function createCaravanRoadScene(
     options.onSelfTarget?.(selfTargetCache);
 
     const inCampsite = sceneMode === "campsite";
-    const teaSource = inCampsite ? campsiteTray : teaSatchel;
-    teaTargetCache = viewportPoint(
-      teaSource.position.x,
-      teaSource.position.y + (inCampsite ? 2 : 1.1),
-      teaSource.position.z,
-      radius,
-    );
+    teaTargetCache = inCampsite
+      ? fixtureTarget(campsiteTray, CARAVAN_CAMPSITE_FIXTURES.teaTray)
+      : fixtureTarget(teaSatchel, CARAVAN_ROAD_FIXTURES.teaSatchel);
     options.onTeaTarget?.(teaTargetCache);
 
-    if (inCampsite) {
-      lanternTargetCache = viewportPoint(
-        rack.position.x,
-        rack.position.y + 8.5,
-        rack.position.z,
-        radius,
-      );
-    } else {
-      lanternTargetCache = viewportPoint(
-        lanternFixture.position.x + 2.3,
-        lanternFixture.position.y + 6.3,
-        lanternFixture.position.z,
-        radius,
-      );
-    }
+    lanternTargetCache = inCampsite
+      ? fixtureTarget(rack, CARAVAN_CAMPSITE_FIXTURES.lanternRack)
+      : fixtureTarget(lanternFixture, CARAVAN_ROAD_FIXTURES.lantern);
     options.onLanternTarget?.(lanternTargetCache);
 
     if (!inCampsite && howdahVisible) {
@@ -1009,24 +1077,14 @@ export function createCaravanRoadScene(
     }
     options.onHowdahTarget?.(howdahTargetCache);
 
-    if (inCampsite) {
-      kettleTargetCache = viewportPoint(
-        kettle.position.x,
-        kettle.position.y + 5.6,
-        kettle.position.z,
-        radius,
-      );
-      const nook = campsiteNook.position;
-      tentTargetCache = viewportPoint(
-        nook.x,
-        nook.y + 2.8,
-        nook.z,
-        Math.max(34, span * 0.06),
-      );
-    } else {
-      kettleTargetCache = null;
-      tentTargetCache = null;
-    }
+    // The Welcome Kettle is reachable in both scenes: the simmering tripod at
+    // the Campsite, the brass travel kettle slung from the road Howdah.
+    kettleTargetCache = inCampsite
+      ? fixtureTarget(kettle, CARAVAN_CAMPSITE_FIXTURES.kettle)
+      : fixtureTarget(travelKettle, CARAVAN_ROAD_FIXTURES.kettle);
+    tentTargetCache = inCampsite
+      ? fixtureTarget(campsiteNook, CARAVAN_CAMPSITE_TENT_NOOK)
+      : null;
     options.onKettleTarget?.(kettleTargetCache);
     options.onTentTarget?.(tentTargetCache);
   };
@@ -1037,6 +1095,7 @@ export function createCaravanRoadScene(
     howdahVisible = travelling;
     teaSatchel.visible = travelling;
     lanternFixture.visible = travelling;
+    travelKettle.visible = travelling;
     for (const group of campsite.groups) group.visible = !travelling;
     for (const ridge of ridgeLayers) ridge.mesh.visible = travelling;
     for (const mote of dust) mote.sprite.visible = travelling;
@@ -1169,11 +1228,18 @@ export function createCaravanRoadScene(
         (lanternGlow.material as THREE.SpriteMaterial).opacity =
           0.4 + 0.14 * Math.sin(elapsed * 2.1) + warmthLevel * 0.3;
       }
+
+      // The slung travel kettle sways half a beat behind the Howdah's stride.
+      const sway = elapsed * 1.1 + 0.6;
+      travelKettle.position.y = travelKettleWorld.y + Math.sin(sway) * 0.18;
+      travelKettle.rotation.z = Math.sin(sway * 0.8) * 0.06;
     }
 
     warmthLevel = Math.max(0, warmthLevel - dt * 0.8);
     (warmth.material as THREE.SpriteMaterial).opacity = warmthLevel * 0.55;
-    campsite.update(elapsed, warmthLevel);
+    // Hearth props only exist at the Campsite; skip their per-frame work while
+    // travelling rather than animating a hidden scene.
+    if (!walking) campsite.update(elapsed, warmthLevel);
 
     updateTargets();
     stage.render();
@@ -1208,6 +1274,8 @@ export function createCaravanRoadScene(
     placeHowdah();
     placeFixture(teaSatchel, CARAVAN_ROAD_FIXTURES.teaSatchel);
     placeFixture(lanternFixture, CARAVAN_ROAD_FIXTURES.lantern);
+    placeFixture(travelKettle, CARAVAN_ROAD_FIXTURES.kettle);
+    travelKettleWorld.copy(travelKettle.position);
     placeCampsiteFixtures();
 
     // URL-bar and viewport changes must re-project every companion immediately;

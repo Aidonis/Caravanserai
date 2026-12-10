@@ -425,7 +425,9 @@ function updateGlint(): void {
       : null,
     inCaravan && show,
   );
-  kettleGlint?.update(inCampsite ? lastKettleTarget : null, inCampsite && show);
+  // The Welcome Kettle has a fixture in both scenes: the Campsite tripod and
+  // the brass travel kettle slung from the road Howdah.
+  kettleGlint?.update(inCaravan ? lastKettleTarget : null, inCaravan && show);
 }
 
 function updateHospitalityDataset(): void {
@@ -1194,7 +1196,6 @@ sceneSwitch = createSceneSwitch(dockRoot, {
 
 kettleSheet = createKettleSheet(sheetRoot, {
   onPour() {
-    document.body.dataset.kettlePoured = "true";
     pulseWarmth(COPY.pouredCup);
   },
   onOpenChange() {
@@ -1291,8 +1292,6 @@ document.body.dataset.avatarStyle = JSON.stringify(avatarStyle);
 document.body.dataset.quietMode = String(quietMode);
 applyBiomeChrome();
 applySceneChrome();
-document.body.dataset.kettleOpen = "false";
-document.body.dataset.kettlePoured = "false";
 document.body.dataset.quietBuffered = "0";
 document.body.dataset.sheetOpen = "false";
 document.body.dataset.wheelOpen = "false";

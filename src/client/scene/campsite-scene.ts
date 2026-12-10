@@ -137,19 +137,13 @@ export interface CampsiteStaging {
  * The painted tent and clearing stay in the alpha-cutout plate beneath.
  */
 export function createCampsiteStaging(glowTexture: THREE.Texture): CampsiteStaging {
-  const materials: THREE.Material[] = [];
-  const own = <T extends THREE.Material>(material: T): T => {
-    materials.push(material);
-    return material;
-  };
-
   const embers: EmberMote[] = [];
   const steam: Array<{ sprite: THREE.Sprite; speed: number; phase: number; drift: number }> = [];
 
   // ---------- Central campfire ----------
   const campfire = new THREE.Group();
   campfire.name = "campsite-campfire";
-  const log = own(woodMaterial());
+  const log = woodMaterial();
   const flameTexture = makeFlameTexture();
 
   // The painted plate already carries the stone hearth ring and its ash bed,
@@ -222,8 +216,8 @@ export function createCampsiteStaging(glowTexture: THREE.Texture): CampsiteStagi
   // ---------- Simmering Welcome Kettle tripod ----------
   const kettle = new THREE.Group();
   kettle.name = "campsite-kettle";
-  const iron = own(ironMaterial());
-  const brass = own(brassMaterial());
+  const iron = ironMaterial();
+  const brass = brassMaterial();
 
   const apex = new THREE.Vector3(0, 1.08 * CAMP_UNIT, 0);
   for (let index = 0; index < 3; index++) {
@@ -308,8 +302,8 @@ export function createCampsiteStaging(glowTexture: THREE.Texture): CampsiteStagi
   // ---------- Foreground Tea & Dates tray ----------
   const teaTray = new THREE.Group();
   teaTray.name = "campsite-tea-tray";
-  const rug = own(clothMaterial(0x7c3438, 0.94));
-  const wood = own(woodMaterial());
+  const rug = clothMaterial(0x7c3438, 0.94);
+  const wood = woodMaterial();
   const floorRug = mesh(
     new THREE.BoxGeometry(1, 1, 1),
     rug,
@@ -344,7 +338,7 @@ export function createCampsiteStaging(glowTexture: THREE.Texture): CampsiteStagi
     teaTray.add(cup);
   }
 
-  const dateMaterial = own(clothMaterial(0x6b3a24, 0.95));
+  const dateMaterial = clothMaterial(0x6b3a24, 0.95);
   for (let index = 0; index < 4; index++) {
     const date = mesh(
       new THREE.SphereGeometry(1, 5, 4),
@@ -367,8 +361,8 @@ export function createCampsiteStaging(glowTexture: THREE.Texture): CampsiteStagi
   // ---------- Right-side Belongings Lantern Rack ----------
   const lanternRack = new THREE.Group();
   lanternRack.name = "campsite-lantern-rack";
-  const rackWood = own(woodMaterial());
-  const basketMaterial = own(clothMaterial(0x7c3438, 0.94));
+  const rackWood = woodMaterial();
+  const basketMaterial = clothMaterial(0x7c3438, 0.94);
   for (const dx of [-0.34, 0.34]) {
     const post = mesh(
       new THREE.CylinderGeometry(1, 1, 1, 5),
@@ -395,17 +389,15 @@ export function createCampsiteStaging(glowTexture: THREE.Texture): CampsiteStagi
     lanternRack.add(basket);
   });
 
-  const lanternGlass = own(
-    new THREE.MeshStandardMaterial({
-      color: 0x6a4a26,
-      emissive: 0xff9c46,
-      emissiveIntensity: 2.2,
-      roughness: 0.35,
-      metalness: 0.15,
-      transparent: true,
-      opacity: 0.86,
-    }),
-  );
+  const lanternGlass = new THREE.MeshStandardMaterial({
+    color: 0x6a4a26,
+    emissive: 0xff9c46,
+    emissiveIntensity: 2.2,
+    roughness: 0.35,
+    metalness: 0.15,
+    transparent: true,
+    opacity: 0.86,
+  });
   const rackChain = mesh(
     new THREE.CylinderGeometry(1, 1, 1, 4),
     iron,
@@ -446,8 +438,8 @@ export function createCampsiteStaging(glowTexture: THREE.Texture): CampsiteStagi
   // ---------- Left tent nook cushions ----------
   const tentNook = new THREE.Group();
   tentNook.name = "campsite-tent-nook";
-  const cushionMaterial = own(clothMaterial(0x8a4a34, 0.92));
-  const blanketMaterial = own(clothMaterial(0x4c3558, 0.94));
+  const cushionMaterial = clothMaterial(0x8a4a34, 0.92);
+  const blanketMaterial = clothMaterial(0x4c3558, 0.94);
   const cushion = mesh(
     new THREE.BoxGeometry(1, 1, 1),
     cushionMaterial,
@@ -557,7 +549,6 @@ export function createCampsiteStaging(glowTexture: THREE.Texture): CampsiteStagi
       flameTexture.dispose();
       embers.length = 0;
       steam.length = 0;
-      materials.length = 0;
     },
   };
 }

@@ -202,24 +202,12 @@ export function saveBiomeId(biomeId: BiomeId): void {
  * what anyone else sees.
  */
 export function loadSceneMode(): SceneMode {
-  const storage = getStorage();
-  if (!storage) return "on_the_road";
-  try {
-    const raw = storage.getItem(STORAGE_KEYS.sceneMode);
-    return isSceneMode(raw) ? raw : "on_the_road";
-  } catch {
-    return "on_the_road";
-  }
+  const stored: unknown = readJson<unknown>(STORAGE_KEYS.sceneMode, "on_the_road");
+  return isSceneMode(stored) ? stored : "on_the_road";
 }
 
 export function saveSceneMode(sceneMode: SceneMode): void {
-  const storage = getStorage();
-  if (!storage) return;
-  try {
-    storage.setItem(STORAGE_KEYS.sceneMode, isSceneMode(sceneMode) ? sceneMode : "on_the_road");
-  } catch {
-    // Storage can be unavailable; the scene still switches for this session.
-  }
+  writeJson(STORAGE_KEYS.sceneMode, isSceneMode(sceneMode) ? sceneMode : "on_the_road");
 }
 
 /** Below-avatar display names default ON in Caravan. */
