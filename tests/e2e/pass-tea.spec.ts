@@ -44,9 +44,13 @@ test.describe("Courtyard Pass Tea & Dates", () => {
     await expect(body).toHaveAttribute("data-warmth-pulses", "2");
     await expect(toast).toHaveText("Tea is shared");
 
-    // No numeric counter leaks anywhere in the rendered chrome.
-    const chromeCopy = await page.locator("body").innerText();
-    expect(chromeCopy).not.toMatch(/\d/);
+    // Hospitality itself never renders a numeric counter (prayer times may).
+    const hospitalityCopy = [
+      await dockButton.innerText(),
+      await toast.innerText(),
+      (await body.getAttribute("data-hospitality")) ?? "",
+    ].join(" ");
+    expect(hospitalityCopy).not.toMatch(/\d/);
 
     expect(pageErrors).toEqual([]);
   });
