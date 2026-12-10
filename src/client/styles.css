@@ -339,6 +339,7 @@ body.hud-hidden .bottom-dock {
 
 .avatar-sheet {
   position: relative;
+  z-index: 31;
   width: min(540px, 100%);
   max-height: 88vh;
   overflow-y: auto;
@@ -649,59 +650,6 @@ body.hud-hidden .bottom-dock {
   }
 }
 
-
-/* ---------- Pass Tea & Dates tray glint + hospitality copy ---------- */
-
-.diegetic-glint--tea .diegetic-glint__ring {
-  border-color: rgba(255, 206, 138, 0.72);
-  box-shadow:
-    0 0 22px rgba(255, 176, 92, 0.4),
-    inset 0 0 18px rgba(255, 176, 92, 0.24);
-}
-
-.diegetic-glint--tea .diegetic-glint__core {
-  background: #ffd28a;
-  box-shadow: 0 0 16px rgba(255, 196, 110, 0.95);
-}
-
-.hospitality-toast {
-  position: fixed;
-  left: 50%;
-  bottom: calc(var(--safe-bottom) + 84px);
-  z-index: 22;
-  transform: translateX(-50%) translateY(6px);
-  padding: 9px 17px;
-  border-radius: 999px;
-  background: rgba(24, 18, 34, 0.82);
-  border: 1px solid rgba(255, 220, 160, 0.3);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  color: #ffe7c2;
-  font-size: 12.5px;
-  font-weight: 550;
-  letter-spacing: 0.01em;
-  white-space: nowrap;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 220ms ease, transform 220ms ease;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.38);
-}
-
-.hospitality-toast[hidden] {
-  display: none;
-}
-
-.hospitality-toast.is-visible {
-  opacity: 1;
-  transform: translateX(-50%) translateY(0);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .hospitality-toast {
-    transition: none;
-  }
-}
-
 /* ---------- Place pill is also the Station selector ---------- */
 
 button.place-pill {
@@ -770,7 +718,7 @@ button.place-pill:active {
 
 /* ---------- Station sheet ---------- */
 
-.station-sheet-backdrop {
+.sheet-backdrop {
   position: absolute;
   inset: 0;
   z-index: 30;
@@ -779,7 +727,7 @@ button.place-pill:active {
   -webkit-backdrop-filter: blur(3px);
 }
 
-.station-sheet-backdrop[hidden] {
+.sheet-backdrop[hidden] {
   display: none;
 }
 
@@ -939,5 +887,330 @@ button.place-pill:active {
   .place-pill__sub,
   .hud__button span {
     display: none;
+  }
+}
+
+/* ---------- Account entry & mode switcher ---------- */
+
+.hud__left {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.mode-switcher {
+  pointer-events: auto;
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--plum-glass);
+  border: 1px solid var(--plum-border);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.24);
+}
+
+.mode-switcher__button {
+  pointer-events: auto;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.05em;
+  padding: 4px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.mode-switcher__button.is-active {
+  background: rgba(245, 185, 99, 0.2);
+  color: #ffe6bf;
+}
+
+.hud__account-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-gold);
+  box-shadow: 0 0 8px rgba(245, 185, 99, 0.85);
+  display: none;
+}
+
+.hud__button--account.is-signed-in .hud__account-dot {
+  display: inline-block;
+}
+
+@media (max-width: 460px) {
+  .hud__label {
+    display: none;
+  }
+
+  .hud__button {
+    padding: 9px 10px;
+  }
+
+  .hud__button .hud__account-dot {
+    display: none;
+  }
+
+  .hud__button--account.is-signed-in .hud__account-dot {
+    display: inline-block;
+  }
+}
+
+/* ---------- Account & passwordless auth sheet ---------- */
+
+.auth-sheet {
+  padding-bottom: calc(var(--safe-bottom) + 18px);
+}
+
+.auth-body {
+  display: flex;
+  flex-direction: column;
+  padding: 2px 16px 6px;
+}
+
+.auth-step[hidden] {
+  display: none;
+}
+
+.auth-step__title {
+  margin: 2px 0 10px;
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.auth-label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.auth-input {
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 232, 198, 0.2);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 16px;
+  letter-spacing: 0.01em;
+}
+
+.auth-input::placeholder {
+  color: rgba(169, 161, 152, 0.7);
+}
+
+.auth-input:focus {
+  outline: none;
+  border-color: rgba(245, 185, 99, 0.7);
+  box-shadow: 0 0 0 3px rgba(245, 185, 99, 0.14);
+}
+
+.auth-hint {
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.auth-error {
+  font-size: 11px;
+  line-height: 1.35;
+  color: #ffb3a7;
+}
+
+.auth-error:empty {
+  display: none;
+}
+
+.auth-submit {
+  margin-top: 4px;
+  padding: 13px 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(245, 185, 99, 0.5);
+  background: rgba(245, 185, 99, 0.2);
+  color: #ffe6bf;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.auth-submit:hover {
+  background: rgba(245, 185, 99, 0.28);
+}
+
+.auth-submit:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.auth-secondary {
+  padding: 11px 15px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 232, 198, 0.2);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.auth-secondary:hover {
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.auth-secondary--quiet {
+  color: var(--text-muted);
+}
+
+.auth-link {
+  align-self: flex-start;
+  padding: 2px 0;
+  border: none;
+  background: none;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 11px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.auth-demo {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(245, 185, 99, 0.4);
+  background: linear-gradient(180deg, rgba(245, 185, 99, 0.16), rgba(245, 185, 99, 0.06));
+}
+
+.auth-demo[hidden] {
+  display: none;
+}
+
+.auth-demo__copy {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: #ffe6bf;
+}
+
+.auth-demo__code {
+  font-size: 17px;
+  letter-spacing: 0.18em;
+  color: #fff2d8;
+}
+
+.auth-demo__fill {
+  align-self: flex-start;
+  padding: 8px 14px;
+  font-size: 11.5px;
+  border-color: rgba(245, 185, 99, 0.55);
+  background: rgba(245, 185, 99, 0.22);
+}
+
+.auth-signed-in {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.auth-account-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 232, 198, 0.14);
+}
+
+.auth-account-row__label {
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.auth-account-row__name {
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.auth-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* ---------- Pass Tea & Dates tray glint + hospitality copy ---------- */
+
+.diegetic-glint--tea .diegetic-glint__ring {
+  border-color: rgba(255, 206, 138, 0.72);
+  box-shadow:
+    0 0 22px rgba(255, 176, 92, 0.4),
+    inset 0 0 18px rgba(255, 176, 92, 0.24);
+}
+
+.diegetic-glint--tea .diegetic-glint__core {
+  background: #ffd28a;
+  box-shadow: 0 0 16px rgba(255, 196, 110, 0.95);
+}
+
+.hospitality-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--safe-bottom) + 84px);
+  z-index: 22;
+  transform: translateX(-50%) translateY(6px);
+  padding: 9px 17px;
+  border-radius: 999px;
+  background: rgba(24, 18, 34, 0.82);
+  border: 1px solid rgba(255, 220, 160, 0.3);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: #ffe7c2;
+  font-size: 12.5px;
+  font-weight: 550;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 220ms ease, transform 220ms ease;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.38);
+}
+
+.hospitality-toast[hidden] {
+  display: none;
+}
+
+.hospitality-toast.is-visible {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hospitality-toast {
+    transition: none;
   }
 }

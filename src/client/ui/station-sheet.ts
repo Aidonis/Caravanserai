@@ -32,7 +32,7 @@ const WITHIN_CHOICES = [15, 30, 45, 60] as const;
  */
 export function createStationSheet(container: HTMLElement, options: StationSheetOptions): StationSheet {
   const backdrop = document.createElement("div");
-  backdrop.className = "station-sheet-backdrop";
+  backdrop.className = "sheet-backdrop";
   backdrop.dataset.testid = "station-sheet-backdrop";
   backdrop.hidden = true;
 

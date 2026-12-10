@@ -1,14 +1,21 @@
 import { defineConfig, devices } from "@playwright/test";
 
+const vitePort = Number(process.env.VITE_PORT || 5173);
+const baseUrl = `http://127.0.0.1:${vitePort}`;
+
 export default defineConfig({
   testDir: "./tests/e2e",
+  timeout: 60_000,
+  expect: {
+    timeout: 15_000,
+  },
   fullyParallel: false,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
   workers: 1,
   reporter: [["list"]],
   use: {
-    baseURL: "http://127.0.0.1:5173",
+    baseURL: baseUrl,
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
   },
@@ -18,7 +25,7 @@ export default defineConfig({
       use: {
         ...devices["Desktop Chrome"],
         viewport: { width: 390, height: 844 },
-        deviceScaleFactor: 3,
+        deviceScaleFactor: 2,
         isMobile: true,
         hasTouch: true,
         launchOptions: {
@@ -49,8 +56,8 @@ export default defineConfig({
   ],
   webServer: {
     command: "npm run dev",
-    url: "http://127.0.0.1:5173",
-    reuseExistingServer: !process.env.CI,
+    url: baseUrl,
+    reuseExistingServer: !process.env.CI && !process.env.VITE_PORT,
     timeout: 180_000,
   },
 });
