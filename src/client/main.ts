@@ -1,7 +1,20 @@
 import "./styles.css";
 
+import {
+  IFTAR_GLOW_HOURS,
+  SUHOOR_GLOW_HOURS,
+  atmosphereUniforms,
+  hourInTimeZone,
+  lunarPhaseForAge,
+  resolveAtmospherePreview,
+} from "../shared/atmosphere";
 import { COPY } from "../shared/copy";
-import { describePrayerWindow, formatDateKey, type PrayerTimes } from "../shared/prayer-clock";
+import {
+  describePrayerWindow,
+  formatDateKey,
+  lunarIllumination,
+  type PrayerTimes,
+} from "../shared/prayer-clock";
 import { resolveStationFromTimeZone, STATIONS, type Station, type StationId } from "../shared/stations";
 import type {
   AvatarState,
@@ -15,6 +28,11 @@ import { createCourtyardScene, type LanternTarget } from "./scene/courtyard-scen
 import { createDiegeticGlint, isDiegeticHit, type DiegeticHitTarget, type DiegeticGlint } from "./scene/diegetic-hit";
 import { createAuthClient, type AuthUser } from "./state/auth-client";
 import { QuietBuffer, type HospitalityEvent } from "./state/quiet-buffer";
+import {
+  getSessionPreview,
+  resetSessionPreview,
+  setSessionPreview,
+} from "./state/session-preview";
 import { loadStationPrayerDay, resolveDisplayTimeZone } from "./state/station-clock";
 import {
   ensureAnonToken,
@@ -31,6 +49,7 @@ import {
   savePreferredStationId,
 } from "./state/storage";
 import { connectCourtyard, type CourtyardConnection } from "./state/ws-client";
+import { createAtmosphereSheet, type AtmosphereSheet } from "./ui/atmosphere-sheet";
 import { createAuthSheet, type AuthSheet } from "./ui/auth-sheet";
 import { createAvatarSheet, type AvatarSheet } from "./ui/avatar-sheet";
 import { createBottomDock } from "./ui/bottom-dock";
@@ -66,6 +85,7 @@ let lastTeaTrayTarget: DiegeticHitTarget | null = null;
 let hud: TopHud | null = null;
 let avatarSheet: AvatarSheet | null = null;
 let stationSheet: StationSheet | null = null;
+let atmosphereSheet: AtmosphereSheet | null = null;
 let authSheet: AuthSheet | null = null;
 let glint: DiegeticGlint | null = null;
 let lanternGlint: LanternGlint | null = null;
@@ -90,6 +110,7 @@ document.addEventListener(
   },
   { capture: true, passive: true },
 );
+let realtimeRetries = 0;
 
 const browserTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const autoResolution = resolveStationFromTimeZone(browserTimeZone);
@@ -169,6 +190,53 @@ function isManualStation(): boolean {
 
 function displayTimeZone(): string {
   return resolveDisplayTimeZone(currentStation(), isManualStation(), browserTimeZone);
+}
+
+function currentLocalHour(): number {
+  return hourInTimeZone(Date.now(), displayTimeZone());
+}
+
+function currentLunarAge(): number {
+  return lunarIllumination(Date.now()).synodicAge;
+}
+
+function diurnalPhaseForHour(hour: number): string {
+  if (hour < 6.3) return "night";
+  if (hour < 12.5) return "duha";
+  if (hour < 16) return "dhuhr";
+  if (hour < 18.92) return "asr";
+  if (hour < 20.42) return "maghrib";
+  return "isha";
+}
+
+function applyAtmosphereView(): void {
+  const preview = getSessionPreview();
+  const resolved = resolveAtmospherePreview(preview, currentLocalHour(), currentLunarAge());
+  const uniforms = atmosphereUniforms(resolved.hour, resolved.lunarAge, {
+    suhoorGlow: resolved.suhoorGlow,
+    iftarGlow: resolved.iftarGlow,
+  });
+
+  scene.setAtmosphere(uniforms);
+
+  document.body.dataset.atmospherePreview = resolved.preview ? "active" : "auto";
+  document.body.dataset.atmosphereHour = String(Number(resolved.hour.toFixed(2)));
+  document.body.dataset.atmospherePreset = resolved.presetId ?? "";
+  document.body.dataset.suhoorGlow = uniforms.suhoorGlow.toFixed(3);
+  document.body.dataset.iftarGlow = uniforms.iftarGlow.toFixed(3);
+  document.body.dataset.lunarIllumination = uniforms.moonIllum.toFixed(3);
+  document.body.dataset.lunarWaxing = String(lunarPhaseForAge(resolved.lunarAge).waxing);
+  document.body.dataset.lunarPhaseLabel = uniforms.phaseLabel;
+  document.body.dataset.lunarAge = resolved.lunarAge.toFixed(2);
+  document.body.dataset.lunarAmbient = uniforms.lunarAmbient.toFixed(3);
+  document.body.dataset.diurnalPhase = diurnalPhaseForHour(uniforms.hour);
+
+  horizonPill.setPreview(resolved.preview, resetPreview);
+}
+
+function resetPreview(): void {
+  resetSessionPreview();
+  applyAtmosphereView();
 }
 
 let warmthPulses = 0;
@@ -330,6 +398,9 @@ hud = createTopHud(hudRoot, {
   onPlaceClick() {
     stationSheet?.toggle();
   },
+  onAtmosphereClick() {
+    atmosphereSheet?.toggle();
+  },
   onAccount() {
     authSheet?.open();
   },
@@ -421,6 +492,48 @@ const dock = createBottomDock(dockRoot, {
   },
 });
 
+atmosphereSheet = createAtmosphereSheet(sheetRoot, {
+  getState: getSessionPreview,
+  onSelectPreset(preset) {
+    setSessionPreview({
+      presetId: preset.id,
+      hour: preset.hour,
+      suhoorGlow: preset.suhoorGlow ?? null,
+      iftarGlow: preset.iftarGlow ?? null,
+    });
+    applyAtmosphereView();
+  },
+  onHourChange(hour) {
+    setSessionPreview({ hour, presetId: null, suhoorGlow: null, iftarGlow: null });
+    applyAtmosphereView();
+  },
+  onGlowChange(window, intensity) {
+    if (intensity > 0) {
+      const peak = window === "suhoor" ? SUHOOR_GLOW_HOURS.peak : IFTAR_GLOW_HOURS.peak;
+      setSessionPreview({
+        hour: peak,
+        presetId: window === "suhoor" ? "suhoor" : "iftar",
+        suhoorGlow: window === "suhoor" ? 1 : 0,
+        iftarGlow: window === "iftar" ? 1 : 0,
+      });
+    } else {
+      setSessionPreview({ presetId: null, [window === "suhoor" ? "suhoorGlow" : "iftarGlow"]: 0 });
+    }
+    applyAtmosphereView();
+  },
+  onLunarPhase(phase) {
+    setSessionPreview({ lunarAge: phase.age });
+    applyAtmosphereView();
+  },
+  onAuto() {
+    resetPreview();
+  },
+  onOpenChange(open) {
+    document.body.dataset.sheetOpen = String(open || avatarSheet?.isOpen() === true);
+    updateGlint();
+  },
+});
+
 glint = createDiegeticGlint(diegeticRoot, openAvatarSheet);
 lanternGlint = createLanternGlint(diegeticRoot, (hookIndex) => wheel?.open(hookIndex));
 teaGlint = createDiegeticGlint(diegeticRoot, passTea, {
@@ -479,6 +592,7 @@ function applyStationChrome(): void {
   document.body.dataset.stationMode = isManualStation() ? "manual" : "auto";
   document.body.dataset.horizonMode = horizonPillMode;
   document.body.dataset.horizonWithin = String(horizonPillWithinMinutes);
+  applyAtmosphereView();
 }
 
 function refreshClockView(): void {
@@ -491,6 +605,7 @@ function refreshClockView(): void {
   document.body.dataset.prayerWindow = currentPrayerWindow;
   document.body.dataset.diurnalPhase = state.phase;
   document.body.dataset.glowWindow = state.glow ?? "none";
+  applyAtmosphereView();
 }
 
 async function loadClock(): Promise<void> {
@@ -520,6 +635,7 @@ function selectStation(stationId: StationId | null): void {
   savePreferredStationId(stationId);
   prayerTimes = null;
   prayerDateKey = null;
+  realtimeRetries = 0;
   horizonPill.setTimes(null);
   applyStationChrome();
   void loadClock();
@@ -562,6 +678,7 @@ async function startRealtime(): Promise<void> {
       onMessage(message) {
         if (message.type === "welcome") {
           overflowReroutes = 0;
+          realtimeRetries = 0;
           scene.setSelf(message.connectionId, message.majlisIndex);
           applyPresence(message.snapshot);
           scene.applyLanterns(message.lanterns, null);
@@ -612,12 +729,24 @@ async function startRealtime(): Promise<void> {
       },
     });
   } catch {
-    // The Courtyard still renders its painted twilight without the live socket.
-    if (token === realtimeToken) document.body.dataset.courtyardState = "local";
+    // The Courtyard still renders its painted twilight, then quietly retries a
+    // few times so a cold Worker or a transient network blip self-heals.
+    if (token !== realtimeToken) return;
+    document.body.dataset.courtyardState = "local";
+    if (realtimeRetries >= 6) return;
+    const delay = Math.min(8_000, 500 * 2 ** realtimeRetries);
+    realtimeRetries += 1;
+    window.setTimeout(() => {
+      if (token === realtimeToken && connection === null) {
+        document.body.dataset.courtyardState = "retrying";
+        void startRealtime();
+      }
+    }, delay);
   }
 }
 
 applyStationChrome();
+applyAtmosphereView();
 void loadClock();
 void startRealtime();
 
@@ -640,6 +769,7 @@ window.addEventListener("pagehide", () => {
   dock.destroy();
   avatarSheet?.destroy();
   stationSheet?.destroy();
+  atmosphereSheet?.destroy();
   authSheet?.destroy();
   horizonPill.destroy();
   hud?.destroy();

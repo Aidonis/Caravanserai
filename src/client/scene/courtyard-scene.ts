@@ -1,5 +1,6 @@
 import * as THREE from "three";
 
+import type { ShaderAtmosphereUniforms } from "../../shared/atmosphere";
 import { avatarAppearanceKey } from "../../shared/avatar";
 import { LANTERN_EMBER_FADE_MS, LANTERN_PENDULUM_GENTLE } from "../../shared/constants";
 import { MAJLIS_CLUSTER_SLOTS, majlisSeatPoint } from "../../shared/courtyard-layout";
@@ -16,7 +17,7 @@ import {
   type LanternPendulumState,
 } from "../../shared/lanterns";
 import type { AvatarState, AvatarStyle, VisitorSnapshot } from "../../shared/types";
-import { AVATAR_NATURAL_HEIGHT, createAvatarMesh, disposeAvatar } from "./avatar-mesh";
+import { AVATAR_NATURAL_HEIGHT, createAvatarMesh, disposeAvatar, setAvatarAtmosphere } from "./avatar-mesh";
 import type { DiegeticHitTarget } from "./diegetic-hit";
 import { createPlateMaterial } from "./plate-shader";
 import { createStageRenderer, VIEW_HEIGHT, type StageRenderer } from "./renderer";
@@ -106,6 +107,8 @@ export interface CourtyardScene {
   lanternTargetAt(clientX: number, clientY: number): number | null;
   getTeaTrayTarget(): DiegeticHitTarget | null;
   markConnected(): void;
+  /** Applies the live five-prayer / Hijri lunar atmosphere to sky, plate and 3D light. */
+  setAtmosphere(atmosphere: ShaderAtmosphereUniforms): void;
   dispose(): void;
 }
 
@@ -291,13 +294,18 @@ export function createCourtyardScene(
     },
   );
 
-  scene.add(new THREE.HemisphereLight(0x9a8fb8, 0x3a241c, 1.15));
+  const hemisphere = new THREE.HemisphereLight(0x9a8fb8, 0x3a241c, 1.15);
+  scene.add(hemisphere);
   const key = new THREE.DirectionalLight(0xffc08a, 2.4);
   key.position.set(12, 22, 24);
   scene.add(key);
-  const rim = new THREE.DirectionalLight(0xd99a6a, 0.9);
-  rim.position.set(-18, 10, 10);
-  scene.add(rim);
+  const rimLight = new THREE.DirectionalLight(0xd99a6a, 0.9);
+  rimLight.position.set(-18, 10, 10);
+  scene.add(rimLight);
+  // Restrained Badr fill; its intensity is capped at 40% of the daylight bounce.
+  const lunarFill = new THREE.HemisphereLight(0x9fb8ff, 0x141a2e, 0);
+  lunarFill.position.set(-14, 24, 12);
+  scene.add(lunarFill);
 
   const warmthLight = new THREE.PointLight(0xffb066, 0, 60, 1.6);
   warmthLight.position.set(FOUNTAIN.x, FOUNTAIN.y + 6, 8);
@@ -545,6 +553,75 @@ export function createCourtyardScene(
     scene.add(cluster);
   }
 
+  let lastAtmosphere: ShaderAtmosphereUniforms | null = null;
+
+  const tintAvatar = (group: THREE.Group): void => {
+    if (!lastAtmosphere) return;
+    setAvatarAtmosphere(group, {
+      rimColor: new THREE.Color().setRGB(
+        lastAtmosphere.horizon[0] * 0.72 + lastAtmosphere.light[0] * 0.28,
+        lastAtmosphere.horizon[1] * 0.72 + lastAtmosphere.light[1] * 0.28,
+        lastAtmosphere.horizon[2] * 0.72 + lastAtmosphere.light[2] * 0.28,
+      ),
+      rimIntensity:
+        0.18 +
+        lastAtmosphere.nightFactor * 0.12 +
+        Math.max(lastAtmosphere.suhoorGlow, lastAtmosphere.iftarGlow) * 0.55,
+      ambientColor: new THREE.Color().setRGB(
+        lastAtmosphere.ambientColor[0] * 0.7 + 0.15,
+        lastAtmosphere.ambientColor[1] * 0.7 + 0.17,
+        lastAtmosphere.ambientColor[2] * 0.7 + 0.24,
+      ),
+      ambientIntensity: lastAtmosphere.lunarFill,
+    });
+  };
+
+  const applyAtmosphere = (atmosphere: ShaderAtmosphereUniforms): void => {
+    lastAtmosphere = atmosphere;
+
+    skyUniforms.uZenithColor.value.setRGB(atmosphere.zenith[0], atmosphere.zenith[1], atmosphere.zenith[2]);
+    skyUniforms.uHorizonColor.value.setRGB(atmosphere.horizon[0], atmosphere.horizon[1], atmosphere.horizon[2]);
+    skyUniforms.uSunPos.value.set(atmosphere.sunPos.x, atmosphere.sunPos.y);
+    skyUniforms.uMoonPos.value.set(atmosphere.moonPos.x, atmosphere.moonPos.y);
+    skyUniforms.uMoonVisible.value = atmosphere.moonVisible;
+    skyUniforms.uMoonPhaseDir.value.set(
+      atmosphere.moonPhaseDir[0],
+      atmosphere.moonPhaseDir[1],
+      atmosphere.moonPhaseDir[2],
+    );
+    skyUniforms.uMoonIllum.value = atmosphere.moonIllum;
+    skyUniforms.uNightFactor.value = atmosphere.nightFactor;
+    skyUniforms.uSuhoorGlow.value = atmosphere.suhoorGlow;
+    skyUniforms.uIftarGlow.value = atmosphere.iftarGlow;
+
+    const plateUniforms = plateMaterial.uniforms;
+    plateUniforms.uShadowTint.value.setRGB(
+      0.012 + atmosphere.gradeColor[0] * 0.026,
+      0.011 + atmosphere.gradeColor[1] * 0.026,
+      0.024 + atmosphere.gradeColor[2] * 0.03,
+    );
+    plateUniforms.uWarmTint.value.setRGB(
+      atmosphere.horizon[0] * 0.8 + atmosphere.light[0] * 0.2,
+      atmosphere.horizon[1] * 0.8 + atmosphere.light[1] * 0.2,
+      atmosphere.horizon[2] * 0.8 + atmosphere.light[2] * 0.2,
+    );
+    plateUniforms.uGradeLuma.value = atmosphere.brightness;
+    plateUniforms.uGlowStrength.value = Math.max(atmosphere.suhoorGlow, atmosphere.iftarGlow);
+
+    hemisphere.color.setRGB(atmosphere.ambientColor[0], atmosphere.ambientColor[1], atmosphere.ambientColor[2]);
+    hemisphere.intensity = atmosphere.ambientIntensity * 1.15;
+    key.color.setRGB(atmosphere.light[0], atmosphere.light[1], atmosphere.light[2]);
+    key.intensity = atmosphere.lightIntensity * 0.92;
+    rimLight.color.setRGB(atmosphere.horizon[0], atmosphere.horizon[1], atmosphere.horizon[2]);
+    rimLight.intensity = 0.55 + atmosphere.nightFactor * 0.35 + Math.max(atmosphere.suhoorGlow, atmosphere.iftarGlow) * 0.7;
+    lunarFill.intensity = atmosphere.lunarFill * 2.4;
+
+    (floorGlow.material as THREE.SpriteMaterial).opacity =
+      0.12 + atmosphere.nightFactor * 0.08 + atmosphere.lanternBoost * 0.045;
+
+    for (const entry of avatars.values()) tintAvatar(entry.group);
+  };
+
   const ripples = createWarmthRipples(
     scene,
     MAJLIS_CLUSTER_SLOTS.map((slot) => ({
@@ -590,6 +667,7 @@ export function createCourtyardScene(
     group.userData.baseY = point.y;
     group.userData.phase = ((majlisIndex * 5 + seatIndex) * 1.7) % (Math.PI * 2);
     scene.add(group);
+    tintAvatar(group);
     avatars.set(key, {
       group,
       appearanceKey: `${avatarAppearanceKey(style, avatarState, quietMode)}|${majlisIndex}|${seatIndex}|${localMajlisIndex}|${isSelf}`,
@@ -808,16 +886,25 @@ export function createCourtyardScene(
     }
   };
 
+  let lastRenderAt = Number.NEGATIVE_INFINITY;
+
   const animate = () => {
     if (!running) return;
     animationFrame = requestAnimationFrame(animate);
 
-    const now = performance.now();
-    const elapsed = (now - startedAt) / 1000;
-    const dt = Math.min(0.06, Math.max(0, (now - lastFrameAt) / 1000));
-    lastFrameAt = now;
+    // Present at ~30 fps: the scene breathes slowly and mobile TBDR GPUs (and
+    // software WebGL test runners) keep their fill-rate budget for the plate.
+    const frameNow = performance.now();
+    if (frameNow - lastRenderAt < 32) return;
+    lastRenderAt = frameNow;
 
+    const elapsed = (frameNow - startedAt) / 1000;
+    // Chain physics steps on real elapsed time, so the present-rate gate never
+    // slows the pendulums down.
+    const dt = Math.min(0.06, Math.max(0, (frameNow - lastFrameAt) / 1000));
+    lastFrameAt = frameNow;
     skyUniforms.uTime.value = elapsed;
+    skyUniforms.uFrame.value = Math.floor(elapsed * 60) % 1024;
     const size = renderer.getDrawingBufferSize(new THREE.Vector2());
     skyUniforms.uResolution.value.set(size.x, size.y);
 
@@ -846,7 +933,7 @@ export function createCourtyardScene(
       }
     }
 
-    updateEmberArcs(now);
+    updateEmberArcs(frameNow);
 
     warmthLevel = Math.max(0, warmthLevel - 0.012);
     (warmth.material as THREE.SpriteMaterial).opacity = warmthLevel * 0.72;
@@ -909,6 +996,9 @@ export function createCourtyardScene(
     getTeaTrayTarget,
     markConnected() {
       warmthLevel = Math.max(warmthLevel, 0.35);
+    },
+    setAtmosphere(atmosphere) {
+      applyAtmosphere(atmosphere);
     },
     dispose() {
       running = false;

@@ -40,6 +40,63 @@ function getGlowTexture(): THREE.CanvasTexture {
   return glowTexture;
 }
 
+function createShadowTexture(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const context = canvas.getContext("2d")!;
+  const gradient = context.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  gradient.addColorStop(0, "rgba(0, 0, 0, 0.62)");
+  gradient.addColorStop(0.55, "rgba(0, 0, 0, 0.24)");
+  gradient.addColorStop(1, "rgba(0, 0, 0, 0)");
+  context.fillStyle = gradient;
+  context.fillRect(0, 0, size, size);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+let shadowTexture: THREE.CanvasTexture | null = null;
+
+function getShadowTexture(): THREE.CanvasTexture {
+  if (!shadowTexture) shadowTexture = createShadowTexture();
+  return shadowTexture;
+}
+
+export interface AvatarAtmosphereTint {
+  rimColor: THREE.Color;
+  rimIntensity: number;
+  ambientColor: THREE.Color;
+  ambientIntensity: number;
+}
+
+/**
+ * Prayer-tinted Fresnel rim + restrained Badr lunar fill for one silhouette.
+ * The rim shell sits on each mesh (see addPart) so posed limbs stay separated
+ * from the glowing sky without a detached outline.
+ */
+export function setAvatarAtmosphere(group: THREE.Group, tint: AvatarAtmosphereTint): void {
+  const rimMaterials = group.userData.rimMaterials as THREE.MeshBasicMaterial[] | undefined;
+  if (rimMaterials) {
+    for (const material of rimMaterials) {
+      material.color.copy(tint.rimColor);
+      material.opacity = Math.max(0.08, Math.min(0.72, 0.12 + tint.rimIntensity * 0.42));
+    }
+  }
+
+  const fill = group.userData.ambientFill as THREE.MeshBasicMaterial | undefined;
+  if (fill) {
+    fill.color.copy(tint.ambientColor);
+    fill.opacity = Math.max(0.02, Math.min(0.2, tint.ambientIntensity * 0.1));
+  }
+
+  const shadow = group.userData.contactShadow as THREE.Sprite | undefined;
+  if (shadow) {
+    (shadow.material as THREE.SpriteMaterial).opacity = 0.26 + Math.min(0.22, tint.ambientIntensity * 0.16);
+  }
+}
+
 export interface AvatarMeshOptions {
   avatarState?: AvatarState;
   quietMode?: boolean;
@@ -83,6 +140,7 @@ export function createAvatarMesh(
     depthWrite: false,
     toneMapped: false,
   });
+  const rimMaterials: THREE.MeshBasicMaterial[] = [rimMaterial];
 
   const addPart = (mesh: THREE.Mesh, rim = true) => {
     group.add(mesh);
@@ -216,6 +274,40 @@ export function createAvatarMesh(
   }
 
   applyStatePose({ avatarState, body, shoulders, arms, headGroup, trim, scarf, addPart });
+
+  // Subtle contact shadow keeps every faceted silhouette anchored to the plate
+  // without a full shadow-map pass on mobile GPUs.
+  const contactShadow = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: getShadowTexture(),
+      color: 0x000000,
+      transparent: true,
+      opacity: 0.32,
+      depthWrite: false,
+      depthTest: true,
+    }),
+  );
+  contactShadow.scale.set(2.3, 0.72, 1);
+  contactShadow.position.set(0, 0.06, -0.25);
+  contactShadow.renderOrder = -1;
+  group.add(contactShadow);
+
+  const ambientFill = new THREE.MeshBasicMaterial({
+    color: 0x3a4a72,
+    transparent: true,
+    opacity: 0.06,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    toneMapped: false,
+  });
+  const fillShell = new THREE.Mesh(bodyGeometry, ambientFill);
+  fillShell.scale.setScalar(1.02);
+  fillShell.raycast = () => {};
+  body.add(fillShell);
+
+  group.userData.rimMaterials = rimMaterials;
+  group.userData.ambientFill = ambientFill;
+  group.userData.contactShadow = contactShadow;
 
   if (quietMode) {
     const halo = new THREE.Group();
