@@ -14,6 +14,14 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
 - **Close**: post the explanation with `gh issue comment <number> --body "..."`, then `gh issue close <number>`. On an already-closed issue, `gh issue close --comment` drops the comment and still exits 0.
 
+### Windows PowerShell UTF-8 rule (preventing mojibake)
+
+When reading or editing GitHub issue bodies containing non-ASCII characters (`—`, `–`, `→`, `↔`, `×`, `≤`, etc.) from Windows PowerShell 5.1:
+
+- **Never** capture `gh issue view` / `gh api` output into a PowerShell string variable (`$body = gh ...`) or pipe through PowerShell `>` / `Out-File` / `Set-Content` without explicit UTF-8, as PowerShell 5.1 converts stdout using the legacy OEM codepage and corrupts UTF-8 characters into `` or `^T`/`^S`/`^R` sequences.
+- **Always** read/transform issue bodies using UTF-8-safe tooling (e.g., Python `subprocess.check_output` decoded as `utf-8`, or `[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)` with direct byte/file I/O) and pass edits back via `gh issue edit <n> --body-file <utf8-path>` (with `\n` line endings and no UTF-8 BOM).
+- Collapse accidental blank-line runs (`\n{3,}` → `\n\n`) before writing back.
+
 Infer the repo from `git remote -v`; `gh` does this automatically when run inside a clone.
 
 File issues only into the user's own repo. Never file into `mattpocock/skills` (the repo these skills come from) unless the user owns it. In a fork, `gh` can default to the upstream parent, so before the first `gh issue create` of a session, check the target with `gh repo view --json nameWithOwner` and confirm it with the user if it is not their repo.
