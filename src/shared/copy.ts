@@ -118,6 +118,12 @@ export const AUTH_COPY = {
 export const CARAVAN_COPY = {
   startJoinTitle: "Start or Join a Caravan",
   startJoinHint: "A private Caravan for its members, yours from the very first step.",
+  demoCaravanName: "Demo Caravan",
+  demoLaunch: "1-Tap Demo Caravan",
+  demoHint: "Step into a warm Demo Caravan with companions and lanterns already glowing.",
+  demoInviteHint: "Step into a Demo Caravan to preview every moment; your own Caravan waits untouched.",
+  demoVisitorName: "You",
+  scenery: "Scenery",
   createLabel: "Caravan name",
   createPlaceholder: "Lantern Caravan",
   createAction: "Create Caravan",
@@ -191,3 +197,19 @@ export function litDuringCopy(prayerWindow: string): string {
 export function caravanDepartureCopy(caravanName: string): string {
   return `You're no longer travelling with ${caravanName} — you can start or join another Caravan anytime`;
 }
+
+/** The hidden ?demo=1 Director Drawer: a calm cue board, never a counter. */
+export const DIRECTOR_COPY = {
+  trigger: "Director",
+  openLabel: "Open Director Drawer",
+  closeLabel: "Close Director Drawer",
+  title: "Director",
+  hint: "Cue the signature moments.",
+  ameen: "Ameen Window",
+  tea: "Pass Tea & Dates",
+  kettle: "Refill Kettle",
+  hopsLabel: "Go to",
+  station: "Station",
+  road: "On the Road",
+  campsite: "Campsite",
+} as const;
