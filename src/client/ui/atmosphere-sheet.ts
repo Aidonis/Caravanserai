@@ -65,9 +65,25 @@ export function createAtmosphereSheet(
   interface AudioChoice {
     testId: string;
     label: string;
-    pressed: boolean;
-    onSelect(): void;
+    isPressed(preferences: AudioPreferences): boolean;
+    /** The next preference shape; the sheet never re-renders for audio. */
+    select(preferences: AudioPreferences): AudioPreferences;
   }
+
+  const audioButtons: Array<{ button: HTMLButtonElement; choice: AudioChoice }> = [];
+
+  /**
+   * Audio toggles update their own aria-pressed state in place so keyboard
+   * focus and the sheet's scroll position survive every choice.
+   */
+  const refreshAudioChoices = (): void => {
+    const preferences = options.getAudioPreferences();
+    for (const { button, choice } of audioButtons) {
+      const pressed = choice.isPressed(preferences);
+      button.setAttribute("aria-pressed", String(pressed));
+      button.classList.toggle("is-active", pressed);
+    }
+  };
 
   const makeAudioGroup = (
     groupTestId: string,
@@ -87,17 +103,21 @@ export function createAtmosphereSheet(
     row.setAttribute("role", "group");
     row.setAttribute("aria-label", label);
 
+    const preferences = options.getAudioPreferences();
     for (const choice of choices) {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "atmosphere-toggle";
       button.dataset.testid = choice.testId;
-      button.setAttribute("aria-pressed", String(choice.pressed));
+      const pressed = choice.isPressed(preferences);
+      button.setAttribute("aria-pressed", String(pressed));
+      button.classList.toggle("is-active", pressed);
       button.textContent = choice.label;
       button.addEventListener("click", () => {
-        choice.onSelect();
-        render();
+        options.onAudioPreferencesChange(choice.select(options.getAudioPreferences()));
+        refreshAudioChoices();
       });
+      audioButtons.push({ button, choice });
       row.appendChild(button);
     }
 
@@ -117,6 +137,7 @@ export function createAtmosphereSheet(
 
   const render = (): void => {
     const state = options.getState();
+    audioButtons.length = 0;
     sheet.replaceChildren();
 
     const header = document.createElement("div");
@@ -130,7 +151,7 @@ export function createAtmosphereSheet(
     closeButton.type = "button";
     closeButton.className = "sheet__close";
     closeButton.dataset.testid = "atmosphere-sheet-close";
-    closeButton.setAttribute("aria-label", "Close Atmosphere Preview");
+    closeButton.setAttribute("aria-label", COPY.closeSettings);
     closeButton.textContent = "Close";
     closeButton.addEventListener("click", close);
 
@@ -140,8 +161,8 @@ export function createAtmosphereSheet(
     const hint = document.createElement("p");
     hint.className = "sheet__hint";
     hint.textContent = state.active
-      ? "Preview holds while you move between scenes. Auto returns to your local time."
-      : "Preview the prayer day and the Hijri moon, and tune the soundscape. Auto stays synced to your local time.";
+      ? COPY.atmospherePreviewActiveHint
+      : COPY.atmospherePreviewIdleHint;
 
     const presets = document.createElement("div");
     presets.className = "atmosphere-presets";
@@ -251,77 +272,60 @@ export function createAtmosphereSheet(
     audioHint.className = "atmosphere-audio__hint";
     audioHint.textContent = COPY.audioHint;
 
-    const prefs = options.getAudioPreferences();
     const audioGroups = document.createElement("div");
     audioGroups.className = "atmosphere-audio";
     const masterGroup = makeAudioGroup("audio-master", COPY.masterSound, [
       {
         testId: "audio-master-on",
         label: COPY.masterSoundOn,
-        pressed: prefs.masterSound === "on",
-        onSelect() {
-          options.onAudioPreferencesChange({ ...prefs, masterSound: "on" });
-        },
+        isPressed: (preferences) => preferences.masterSound === "on",
+        select: (preferences) => ({ ...preferences, masterSound: "on" }),
       },
       {
         testId: "audio-master-muted",
         label: COPY.masterSoundMuted,
-        pressed: prefs.masterSound === "muted",
-        onSelect() {
-          options.onAudioPreferencesChange({ ...prefs, masterSound: "muted" });
-        },
+        isPressed: (preferences) => preferences.masterSound === "muted",
+        select: (preferences) => ({ ...preferences, masterSound: "muted" }),
       },
     ]);
     const ambienceGroup = makeAudioGroup("audio-ambience", COPY.sceneAmbience, [
       {
         testId: "audio-ambience-on",
         label: COPY.sceneAmbienceOn,
-        pressed: prefs.sceneAmbience === "on",
-        onSelect() {
-          options.onAudioPreferencesChange({ ...prefs, sceneAmbience: "on" });
-        },
+        isPressed: (preferences) => preferences.sceneAmbience === "on",
+        select: (preferences) => ({ ...preferences, sceneAmbience: "on" }),
       },
       {
         testId: "audio-ambience-off",
         label: COPY.sceneAmbienceOff,
-        pressed: prefs.sceneAmbience === "off",
-        onSelect() {
-          options.onAudioPreferencesChange({ ...prefs, sceneAmbience: "off" });
-        },
+        isPressed: (preferences) => preferences.sceneAmbience === "off",
+        select: (preferences) => ({ ...preferences, sceneAmbience: "off" }),
       },
     ]);
     const resonanceGroup = makeAudioGroup("audio-resonance", COPY.socialResonance, [
       {
         testId: "audio-resonance-chimes",
         label: COPY.resonanceChimes,
-        pressed: prefs.socialResonance === "chimes",
-        onSelect() {
-          options.onAudioPreferencesChange({ ...prefs, socialResonance: "chimes" });
-        },
+        isPressed: (preferences) => preferences.socialResonance === "chimes",
+        select: (preferences) => ({ ...preferences, socialResonance: "chimes" }),
       },
       {
         testId: "audio-resonance-hum",
         label: COPY.resonanceHum,
-        pressed: prefs.socialResonance === "hum",
-        onSelect() {
-          options.onAudioPreferencesChange({ ...prefs, socialResonance: "hum" });
-        },
+        isPressed: (preferences) => preferences.socialResonance === "hum",
+        select: (preferences) => ({ ...preferences, socialResonance: "hum" }),
       },
       {
         testId: "audio-resonance-both",
         label: COPY.resonanceBoth,
-        pressed: prefs.socialResonance === "both",
-        onSelect() {
-          options.onAudioPreferencesChange({ ...prefs, socialResonance: "both" });
-        },
+        isPressed: (preferences) => preferences.socialResonance === "both",
+        select: (preferences) => ({ ...preferences, socialResonance: "both" }),
       },
       {
         testId: "audio-resonance-off",
         label: COPY.resonanceOff,
-        pressed: prefs.socialResonance === "off",
-        onSelect() {
-          options.onAudioPreferencesChange({ ...prefs, socialResonance: "off" });
-        },
+        isPressed: (preferences) => preferences.socialResonance === "off",
+        select: (preferences) => ({ ...preferences, socialResonance: "off" }),
       },
     ]);
     audioGroups.appendChild(masterGroup);

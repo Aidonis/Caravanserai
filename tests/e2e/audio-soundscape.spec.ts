@@ -131,6 +131,8 @@ test.describe("Procedural Web Audio soundscape", () => {
     await page.getByTestId("audio-ambience-off").click();
     await page.getByTestId("audio-resonance-chimes").click();
 
+    // In-place updates keep keyboard focus on the toggled control.
+    await expect(page.getByTestId("audio-resonance-chimes")).toBeFocused();
     await expect(page.getByTestId("audio-master-muted")).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByTestId("audio-ambience-off")).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByTestId("audio-resonance-chimes")).toHaveAttribute("aria-pressed", "true");

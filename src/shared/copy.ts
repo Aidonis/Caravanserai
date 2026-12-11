@@ -29,6 +29,11 @@ export const COPY = {
   showUi: "Show UI",
   settings: "Settings",
   atmosphereSettingsTitle: "Atmosphere & Settings",
+  closeSettings: "Close Settings",
+  atmospherePreviewActiveHint:
+    "Preview holds while you move between scenes. Auto returns to your local time.",
+  atmospherePreviewIdleHint:
+    "Preview the prayer day and the Hijri moon, and tune the soundscape. Auto stays synced to your local time.",
   hideUiHint: "Let the Courtyard fill the screen",
   showUiHint: "Bring the gentle controls back",
   courtyardPresence: "Quiet company gathers",

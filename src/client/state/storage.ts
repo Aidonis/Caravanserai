@@ -241,8 +241,5 @@ export function loadAudioPreferences(): AudioPreferences {
 }
 
 export function saveAudioPreferences(preferences: AudioPreferences): void {
-  writeJson(
-    STORAGE_KEYS.audioPreferences,
-    isAudioPreferences(preferences) ? preferences : DEFAULT_AUDIO_PREFERENCES,
-  );
+  writeJson(STORAGE_KEYS.audioPreferences, preferences);
 }

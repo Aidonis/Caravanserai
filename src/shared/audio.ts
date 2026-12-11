@@ -152,14 +152,14 @@ export interface AudioRoutingOptions {
 export interface AudioAudibility {
   /** Local Scene Ambience bed. */
   ambient: boolean;
-  /** Any social resonance (chimes and/or hum). */
-  social: boolean;
   /** Incoming key-locked chimes. */
   chimes: boolean;
   /** Incoming wordless warm hum swells. */
   hum: boolean;
   /** Local hospitality cues such as Pass Tea & Dates and Pour a cup. */
-  hospitality: boolean;
+  localHospitality: boolean;
+  /** Incoming Pass Tea & Dates from a companion; rests in Quiet Mode. */
+  incomingHospitality: boolean;
 }
 
 /**
@@ -182,10 +182,10 @@ export function resolveAudioRouting(
 
   return {
     ambient,
-    social: chimes || hum,
     chimes,
     hum,
-    hospitality: master,
+    localHospitality: master,
+    incomingHospitality: socialAllowed,
   };
 }
 
@@ -199,15 +199,17 @@ export function shouldPlayOlderLanternNote(preferences: AudioPreferences): boole
 
 /**
  * Local hospitality always honours Master Sound. Incoming Pass Tea & Dates is
- * an incoming social sound, so Quiet Mode rests it too.
+ * an incoming social sound, so Quiet Mode rests it too. Both read the single
+ * routing decision above so there is only one predicate to keep in sync.
  */
 export function shouldPlayHospitality(
   preferences: AudioPreferences,
   options: { incoming?: boolean; quietMode?: boolean } = {},
 ): boolean {
-  if (preferences.masterSound === "muted") return false;
-  if (options.incoming === true && options.quietMode === true) return false;
-  return true;
+  const routing = resolveAudioRouting(preferences, { quietMode: options.quietMode });
+  return options.incoming === true
+    ? routing.incomingHospitality
+    : routing.localHospitality;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -245,6 +247,8 @@ export interface AmeenPulseCoalescer {
   /** Take the oldest chord immediately (batch/test use). */
   takeAll(): AmeenPulseChord | null;
   pendingCount(): number;
+  /** Drop every pending bucket, for a defensive engine teardown. */
+  clear(): void;
 }
 
 interface PulseBucket {
@@ -299,6 +303,9 @@ export function createAmeenPulseCoalescer(
     },
     pendingCount() {
       return buckets.reduce((total, bucket) => total + bucket.intentionIds.length, 0);
+    },
+    clear() {
+      buckets.length = 0;
     },
   };
 }

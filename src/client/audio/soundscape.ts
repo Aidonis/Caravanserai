@@ -41,11 +41,20 @@ export interface AudioNodeLike {
   disconnect?(): void;
 }
 
-export interface OscillatorLike extends AudioNodeLike {
-  type: string;
-  frequency: AudioParamLike;
+/**
+ * One-shot sources report when their scheduled envelope finishes. The engine
+ * uses that hook to tear down the whole voice subgraph and release it from the
+ * active-voice Set instead of keeping an append-only cleanup list forever.
+ */
+export interface ScheduledSourceLike extends AudioNodeLike {
+  onended: ((event?: unknown) => void) | null;
   start(when?: number): void;
   stop(when?: number): void;
+}
+
+export interface OscillatorLike extends ScheduledSourceLike {
+  type: string;
+  frequency: AudioParamLike;
 }
 
 export interface GainLike extends AudioNodeLike {
@@ -62,11 +71,9 @@ export interface AudioBufferLike {
   getChannelData(channel: number): Float32Array;
 }
 
-export interface BufferSourceLike extends AudioNodeLike {
+export interface BufferSourceLike extends ScheduledSourceLike {
   buffer: AudioBufferLike | null;
   loop: boolean;
-  start(when?: number): void;
-  stop(when?: number): void;
 }
 
 export interface AudioContextLike {
@@ -113,11 +120,16 @@ export interface SoundscapeState {
   preferences: AudioPreferences;
   quietMode: boolean;
   hidden: boolean;
+  /** One-shot voices whose envelope has not finished yet (diagnostic). */
+  activeVoices: number;
 }
 
 export interface Soundscape {
-  /** Create/resume the context silently. Returns true when audio is available. */
-  unlock(): boolean;
+  /**
+   * Create/resume the context. Resolves true only when the context is actually
+   * running, so a blocked resume never reports a false unlock.
+   */
+  unlock(): Promise<boolean>;
   isUnlocked(): boolean;
   setPreferences(preferences: AudioPreferences): void;
   setQuietMode(quietMode: boolean): void;
@@ -183,6 +195,12 @@ interface BedVoice {
   id: AmbientBedId;
   gain: GainLike;
   filter: BiquadFilterLike;
+}
+
+interface VoiceEntry {
+  source: ScheduledSourceLike;
+  /** Nodes that belong to this voice only and must go with it. */
+  nodes?: readonly AudioNodeLike[];
 }
 
 type NoiseKind = "white" | "brown" | "crackle";
@@ -260,34 +278,87 @@ export function createSoundscape(options: SoundscapeOptions = {}): Soundscape {
   let beds: Record<AmbientBedId, BedVoice> | null = null;
   let currentBed: AmbientBedId = "courtyard";
   let currentTone: AmbientTone = "night";
+  let disposeCalled = false;
+  let resumeInFlight: Promise<boolean> | null = null;
 
-  const cleanups: Array<() => void> = [];
+  /** Persistent bed/LFO nodes, released only on teardown. */
+  const bedCleanups = new Set<() => void>();
+  /** One-shot voices; each deletes itself as soon as its envelope ends. */
+  const voiceCleanups = new Set<() => void>();
+  /** One deterministic buffer per kind, shared by beds and every cue. */
+  const noiseBuffers = new Map<NoiseKind, AudioBufferLike>();
   const coalescer = createAmeenPulseCoalescer();
   let ameenTimer: ReturnType<typeof setTimeout> | null = null;
 
-  function rememberDisconnect(node: AudioNodeLike): void {
-    cleanups.push(() => {
-      try {
-        node.disconnect?.();
-      } catch {
-        // Already disconnected.
-      }
+  function disconnectNode(node: AudioNodeLike): void {
+    try {
+      node.disconnect?.();
+    } catch {
+      // Already disconnected.
+    }
+  }
+
+  function stopSource(source: ScheduledSourceLike): void {
+    try {
+      source.stop();
+    } catch {
+      // Already stopped or never started.
+    }
+  }
+
+  function trackPersistent(node: AudioNodeLike): void {
+    bedCleanups.add(() => disconnectNode(node));
+  }
+
+  function trackLooping(source: ScheduledSourceLike): void {
+    bedCleanups.add(() => {
+      stopSource(source);
+      disconnectNode(source);
     });
   }
 
-  function rememberStoppable(node: OscillatorLike | BufferSourceLike): void {
-    cleanups.push(() => {
+  /**
+   * Register one-shots as a group. Every source gets its own onended cleanup
+   * that stops/disconnects it, drops it from the active Set and, once the whole
+   * group has finished, releases the shared envelope nodes too.
+   */
+  function registerVoices(
+    voices: readonly VoiceEntry[],
+    sharedNodes: readonly AudioNodeLike[] = [],
+  ): void {
+    let remaining = voices.length;
+
+    const releaseShared = (): void => {
+      for (const node of sharedNodes) disconnectNode(node);
+    };
+
+    for (const entry of voices) {
+      let finished = false;
+      const cleanup = (): void => {
+        if (finished) return;
+        finished = true;
+        stopSource(entry.source);
+        disconnectNode(entry.source);
+        for (const node of entry.nodes ?? []) disconnectNode(node);
+        voiceCleanups.delete(cleanup);
+        remaining -= 1;
+        if (remaining <= 0) releaseShared();
+      };
+      voiceCleanups.add(cleanup);
       try {
-        node.stop();
+        entry.source.onended = () => cleanup();
       } catch {
-        // Already stopped.
+        // Some test harnesses omit onended; the Set still tracks the voice.
       }
-      try {
-        node.disconnect?.();
-      } catch {
-        // Already disconnected.
-      }
-    });
+    }
+  }
+
+  function noiseBuffer(ctx: AudioContextLike, kind: NoiseKind): AudioBufferLike {
+    const cached = noiseBuffers.get(kind);
+    if (cached) return cached;
+    const buffer = buildNoiseBuffer(ctx, kind);
+    noiseBuffers.set(kind, buffer);
+    return buffer;
   }
 
   function ramp(param: AudioParamLike, target: number, seconds: number): void {
@@ -321,6 +392,49 @@ export function createSoundscape(options: SoundscapeOptions = {}): Soundscape {
     }
   }
 
+  /** A gentle high fountain shimmer layered over the Courtyard evening air. */
+  function addFountainShimmer(ctx: AudioContextLike, destination: AudioNodeLike): void {
+    const water = ctx.createBufferSource();
+    water.buffer = noiseBuffer(ctx, "white");
+    water.loop = true;
+
+    const shimmer = ctx.createBiquadFilter();
+    shimmer.type = "highpass";
+    shimmer.frequency.value = 2400;
+    shimmer.Q.value = 0.6;
+
+    const spray = ctx.createBiquadFilter();
+    spray.type = "bandpass";
+    spray.frequency.value = 5200;
+    spray.Q.value = 1.2;
+
+    const waterGain = ctx.createGain();
+    waterGain.gain.value = 0.16;
+
+    const lfo = ctx.createOscillator();
+    lfo.type = "sine";
+    lfo.frequency.value = 0.17;
+    const depth = ctx.createGain();
+    depth.gain.value = 0.05;
+
+    water.connect(shimmer);
+    shimmer.connect(spray);
+    spray.connect(waterGain);
+    waterGain.connect(destination);
+    lfo.connect(depth);
+    depth.connect(waterGain.gain);
+
+    water.start();
+    lfo.start();
+
+    trackLooping(water);
+    trackLooping(lfo);
+    trackPersistent(shimmer);
+    trackPersistent(spray);
+    trackPersistent(waterGain);
+    trackPersistent(depth);
+  }
+
   function buildBeds(): void {
     if (!context || !masterGain) return;
     const ctx = context;
@@ -328,7 +442,7 @@ export function createSoundscape(options: SoundscapeOptions = {}): Soundscape {
 
     const makeBed = (id: AmbientBedId, kind: NoiseKind): BedVoice => {
       const source = ctx.createBufferSource();
-      source.buffer = buildNoiseBuffer(ctx, kind);
+      source.buffer = noiseBuffer(ctx, kind);
       source.loop = true;
 
       const filter = ctx.createBiquadFilter();
@@ -355,11 +469,13 @@ export function createSoundscape(options: SoundscapeOptions = {}): Soundscape {
       source.start();
       lfo.start();
 
-      rememberStoppable(source);
-      rememberStoppable(lfo);
-      rememberDisconnect(lfoDepth);
-      rememberDisconnect(gain);
-      rememberDisconnect(filter);
+      trackLooping(source);
+      trackLooping(lfo);
+      trackPersistent(lfoDepth);
+      trackPersistent(gain);
+      trackPersistent(filter);
+
+      if (id === "courtyard") addFountainShimmer(ctx, gain);
 
       return { id, gain, filter };
     };
@@ -372,7 +488,12 @@ export function createSoundscape(options: SoundscapeOptions = {}): Soundscape {
   }
 
   function ensureUnlocked(): boolean {
-    return context !== null && masterGain !== null;
+    return (
+      !disposeCalled &&
+      context !== null &&
+      masterGain !== null &&
+      context.state !== "closed"
+    );
   }
 
   function playChime(frequency: number, duration: number, gainPeak: number, delay = 0): void {
@@ -384,12 +505,12 @@ export function createSoundscape(options: SoundscapeOptions = {}): Soundscape {
       mix.gain.exponentialRampToValueAtTime(Math.max(0.0001, gainPeak), at + 0.035);
       mix.gain.exponentialRampToValueAtTime(0.0001, at + Math.max(0.08, duration));
       mix.connect(masterGain);
-      rememberDisconnect(mix);
 
       const partials: ReadonlyArray<readonly [number, string]> = [
         [frequency, "sine"],
         [frequency * 1.5, "triangle"],
       ];
+      const voices: VoiceEntry[] = [];
       for (const [hz, type] of partials) {
         const oscillator = context.createOscillator();
         oscillator.type = type;
@@ -397,8 +518,9 @@ export function createSoundscape(options: SoundscapeOptions = {}): Soundscape {
         oscillator.connect(mix);
         oscillator.start(at);
         oscillator.stop(at + duration + 0.05);
-        rememberStoppable(oscillator);
+        voices.push({ source: oscillator });
       }
+      registerVoices(voices, [mix]);
     } catch {
       // Audio is always best-effort.
     }
@@ -416,7 +538,7 @@ export function createSoundscape(options: SoundscapeOptions = {}): Soundscape {
     try {
       const at = context.currentTime + Math.max(0, delay);
       const source = context.createBufferSource();
-      source.buffer = buildNoiseBuffer(context, "white");
+      source.buffer = noiseBuffer(context, "white");
       source.loop = false;
 
       const filter = context.createBiquadFilter();
@@ -435,9 +557,7 @@ export function createSoundscape(options: SoundscapeOptions = {}): Soundscape {
       source.start(at);
       source.stop(at + duration + 0.05);
 
-      rememberStoppable(source);
-      rememberDisconnect(filter);
-      rememberDisconnect(gain);
+      registerVoices([{ source }], [filter, gain]);
     } catch {
       // Audio is always best-effort.
     }
@@ -475,7 +595,7 @@ export function createSoundscape(options: SoundscapeOptions = {}): Soundscape {
   }
 
   function scheduleAmeenFlush(): void {
-    if (ameenTimer !== null) return;
+    if (ameenTimer !== null || disposeCalled) return;
     ameenTimer = setTimeout(() => {
       ameenTimer = null;
       flushAmeenChords();
@@ -503,7 +623,6 @@ export function createSoundscape(options: SoundscapeOptions = {}): Soundscape {
       );
       humGain.gain.exponentialRampToValueAtTime(0.0001, at + duration);
       humGain.connect(masterGain);
-      rememberDisconnect(humGain);
 
       // Two vowel formants ("oo / aa" choral resonance); there is no dry path,
       // so the output reads as a hummed vowel rather than a synth chord.
@@ -517,8 +636,6 @@ export function createSoundscape(options: SoundscapeOptions = {}): Soundscape {
       formantTwo.Q.setValueAtTime(4.0, at);
       formantOne.connect(humGain);
       formantTwo.connect(humGain);
-      rememberDisconnect(formantOne);
-      rememberDisconnect(formantTwo);
 
       const voices: ReadonlyArray<readonly [number, string, number]> = [
         [rootHz, "sawtooth", 0.35],
@@ -526,6 +643,7 @@ export function createSoundscape(options: SoundscapeOptions = {}): Soundscape {
         [rootHz * 1.498, "triangle", 0.22],
         [rootHz * 2.0, "triangle", 0.22],
       ];
+      const entries: VoiceEntry[] = [];
       for (const [frequency, type, level] of voices) {
         const oscillator = context.createOscillator();
         oscillator.type = type;
@@ -537,26 +655,42 @@ export function createSoundscape(options: SoundscapeOptions = {}): Soundscape {
         voiceGain.connect(formantTwo);
         oscillator.start(at);
         oscillator.stop(at + duration + 0.08);
-        rememberStoppable(oscillator);
-        rememberDisconnect(voiceGain);
+        entries.push({ source: oscillator, nodes: [voiceGain] });
       }
+      registerVoices(entries, [humGain, formantOne, formantTwo]);
     } catch {
       // Audio is always best-effort.
     }
   }
 
-  function dispose(): void {
+  /** Release every node, clear pending timers and close the context once. */
+  function teardown(): void {
     if (ameenTimer !== null) {
       clearTimeout(ameenTimer);
       ameenTimer = null;
     }
-    for (const cleanup of cleanups.splice(0)) {
+    coalescer.clear();
+
+    for (const cleanup of [...voiceCleanups]) {
       try {
         cleanup();
       } catch {
         // A node may already be gone.
       }
     }
+    voiceCleanups.clear();
+
+    for (const cleanup of [...bedCleanups]) {
+      try {
+        cleanup();
+      } catch {
+        // A node may already be gone.
+      }
+    }
+    bedCleanups.clear();
+    noiseBuffers.clear();
+    resumeInFlight = null;
+
     const closing = context;
     context = null;
     masterGain = null;
@@ -572,59 +706,72 @@ export function createSoundscape(options: SoundscapeOptions = {}): Soundscape {
     }
   }
 
+  function dispose(): void {
+    if (disposeCalled) return;
+    disposeCalled = true;
+    teardown();
+  }
+
+  function createEngine(): AudioContextLike | null {
+    let created: AudioContextLike | null = null;
+    try {
+      created = createContext();
+    } catch {
+      return null;
+    }
+    if (!created) return null;
+
+    context = created;
+    try {
+      masterGain = created.createGain();
+      masterGain.gain.value = 0.0001;
+      masterGain.connect(created.destination);
+
+      buildBeds();
+      applyTone(0.001);
+      applyMix(FADE_IN_SECONDS);
+      return created;
+    } catch {
+      teardown();
+      return null;
+    }
+  }
+
+  /**
+   * One deduplicated resume path. A blocked gesture, a closed context or a
+   * rejected resume all resolve false, so `unlocked` never lies.
+   */
+  function resumeContext(): Promise<boolean> {
+    const ctx = context;
+    if (!ctx || disposeCalled || ctx.state === "closed") return Promise.resolve(false);
+    if (ctx.state === "running") return Promise.resolve(true);
+    if (resumeInFlight) return resumeInFlight;
+
+    resumeInFlight = (async () => {
+      try {
+        await ctx.resume?.();
+      } catch {
+        return false;
+      } finally {
+        resumeInFlight = null;
+      }
+      if (context !== ctx || ctx.state !== "running") return false;
+      options.onStateChange?.();
+      return true;
+    })();
+
+    return resumeInFlight;
+  }
+
   return {
-    unlock() {
-      if (context) {
-        try {
-          if (context.state === "suspended") {
-            void Promise.resolve(context.resume?.())
-              .then(() => options.onStateChange?.())
-              .catch(() => {
-                // A later gesture may resume it; never log or gate the world.
-              });
-          }
-        } catch {
-          // Resume is optional.
-        }
-        return true;
-      }
-
-      let created: AudioContextLike | null = null;
-      try {
-        created = createContext();
-      } catch {
-        return false;
-      }
-      if (!created) return false;
-
-      context = created;
-      try {
-        masterGain = context.createGain();
-        masterGain.gain.value = 0.0001;
-        masterGain.connect(context.destination);
-
-        buildBeds();
-        applyTone(0.001);
-        applyMix(FADE_IN_SECONDS);
-
-        if (context.state === "suspended") {
-          void Promise.resolve(context.resume?.())
-            .then(() => options.onStateChange?.())
-            .catch(() => {
-              // The first tap already satisfied the gesture; stay quiet if not.
-            });
-        } else {
-          options.onStateChange?.();
-        }
-        return true;
-      } catch {
-        dispose();
-        return false;
-      }
+    async unlock() {
+      if (disposeCalled) return false;
+      if (!context && !createEngine()) return false;
+      return resumeContext();
     },
 
     isUnlocked() {
-      return context !== null;
+      return context !== null && context.state === "running";
     },
 
     setPreferences(next) {
@@ -713,13 +860,14 @@ export function createSoundscape(options: SoundscapeOptions = {}): Soundscape {
 
     getState() {
       return {
-        unlocked: context !== null,
+        unlocked: context !== null && context.state === "running",
         contextState: context?.state ?? null,
         bed: currentBed,
         tone: currentTone,
         preferences: { ...preferences },
         quietMode,
         hidden,
+        activeVoices: voiceCleanups.size,
       };
     },
 

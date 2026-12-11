@@ -1,5 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+  STORAGE_KEYS,
+  loadAudioPreferences,
+  saveAudioPreferences,
+} from "../../src/client/state/storage";
 import { INTENTION_IDS } from "../../src/shared/intentions";
 import {
   AMEEN_PULSE_CHORD_CAP,
@@ -76,7 +81,9 @@ describe("audio routing", () => {
     expect(routing.ambient).toBe(true);
     expect(routing.chimes).toBe(false);
     expect(routing.hum).toBe(false);
-    expect(routing.social).toBe(false);
+    expect(routing.incomingHospitality).toBe(false);
+    // Local hospitality is not an incoming social sound, so it stays.
+    expect(routing.localHospitality).toBe(true);
   });
 
   it("silences every layer when Master Sound is muted", () => {
@@ -84,7 +91,8 @@ describe("audio routing", () => {
     expect(routing.ambient).toBe(false);
     expect(routing.chimes).toBe(false);
     expect(routing.hum).toBe(false);
-    expect(routing.hospitality).toBe(false);
+    expect(routing.localHospitality).toBe(false);
+    expect(routing.incomingHospitality).toBe(false);
   });
 
   it("keeps ambience independent from Scene Ambience and Social Resonance choices", () => {
@@ -121,7 +129,7 @@ describe("audio routing", () => {
     );
   });
 
-  it("honours the local-versus-incoming hospitality rules", () => {
+  it("honours the local-versus-incoming hospitality rules from one routing decision", () => {
     expect(shouldPlayHospitality(DEFAULT_AUDIO_PREFERENCES, { incoming: false, quietMode: true })).toBe(
       true,
     );
@@ -134,6 +142,18 @@ describe("audio routing", () => {
         quietMode: false,
       }),
     ).toBe(false);
+    expect(
+      shouldPlayHospitality(preferences({ masterSound: "muted" }), {
+        incoming: true,
+        quietMode: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldPlayHospitality(preferences({ socialResonance: "off" }), {
+        incoming: true,
+        quietMode: false,
+      }),
+    ).toBe(true);
 
     expect(shouldPlayOlderLanternNote(DEFAULT_AUDIO_PREFERENCES)).toBe(true);
     expect(shouldPlayOlderLanternNote(preferences({ socialResonance: "off" }))).toBe(false);
@@ -292,6 +312,7 @@ class FakeOscillator extends FakeNode {
   frequency = new FakeParam();
   started = false;
   stopped = false;
+  onended: (() => void) | null = null;
 
   start(): void {
     this.started = true;
@@ -329,6 +350,7 @@ class FakeBufferSource extends FakeNode {
   loop = false;
   started = false;
   stopped = false;
+  onended: (() => void) | null = null;
 
   start(): void {
     this.started = true;
@@ -348,6 +370,7 @@ class FakeContext {
   gains: FakeGain[] = [];
   filters: FakeFilter[] = [];
   bufferSources: FakeBufferSource[] = [];
+  buffers: FakeBuffer[] = [];
   closed = false;
   resumed = false;
 
@@ -370,7 +393,9 @@ class FakeContext {
   }
 
   createBuffer(_channels: number, length: number): FakeBuffer {
-    return new FakeBuffer(length);
+    const buffer = new FakeBuffer(length);
+    this.buffers.push(buffer);
+    return buffer;
   }
 
   createBufferSource(): FakeBufferSource {
@@ -381,6 +406,7 @@ class FakeContext {
 
   resume(): Promise<void> {
     this.resumed = true;
+    this.state = "running";
     return Promise.resolve();
   }
 
@@ -396,7 +422,11 @@ function fakeContext(): { context: FakeContext; asAudioContext: AudioContextLike
 }
 
 describe("procedural soundscape engine", () => {
-  it("unlocks, crossfades beds, hums, cues and disposes cleanly with mocked nodes", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("unlocks, crossfades beds, hums, cues and disposes cleanly with mocked nodes", async () => {
     const { context, asAudioContext } = fakeContext();
     const cues: string[] = [];
     const soundscape: Soundscape = createSoundscape({
@@ -406,10 +436,11 @@ describe("procedural soundscape engine", () => {
     });
 
     expect(soundscape.isUnlocked()).toBe(false);
-    expect(soundscape.unlock()).toBe(true);
+    await expect(soundscape.unlock()).resolves.toBe(true);
     expect(soundscape.isUnlocked()).toBe(true);
     expect(context.resumed).toBe(true);
-    expect(context.bufferSources).toHaveLength(3);
+    // Courtyard air, its fountain shimmer, road wind and campsite crackle.
+    expect(context.bufferSources).toHaveLength(4);
     expect(context.bufferSources.every((source) => source.started && source.loop)).toBe(true);
     expect(soundscape.getState().bed).toBe("courtyard");
 
@@ -459,13 +490,95 @@ describe("procedural soundscape engine", () => {
     expect(soundscape.isUnlocked()).toBe(false);
   });
 
-  it("stays silent for incoming social cues in Quiet Mode and for muted preferences", () => {
+  it("reuses one cached white-noise buffer for the Courtyard bed and every pour", async () => {
     const { context, asAudioContext } = fakeContext();
     const soundscape = createSoundscape({
       createContext: () => asAudioContext,
       now: () => 0,
     });
-    soundscape.unlock();
+    await soundscape.unlock();
+
+    // Exactly one two-second buffer per noise kind, no matter how many voices.
+    expect(context.buffers).toHaveLength(3);
+    expect(context.bufferSources[1]?.buffer).toBe(context.buffers[0]);
+
+    soundscape.playPourCup();
+    soundscape.playPourCup();
+
+    expect(context.buffers).toHaveLength(3);
+    const pourSources = context.bufferSources.slice(4);
+    expect(pourSources.length).toBeGreaterThan(0);
+    expect(pourSources.every((source) => source.buffer === context.buffers[0])).toBe(true);
+
+    soundscape.dispose();
+  });
+
+  it("flushes coalesced Ameen chords on the 120 ms clock and releases voices onended", async () => {
+    vi.useFakeTimers();
+    const { context, asAudioContext } = fakeContext();
+    const cues: string[] = [];
+    let clock = 0;
+    const soundscape = createSoundscape({
+      createContext: () => asAudioContext,
+      now: () => clock,
+      onCue: (cue) => cues.push(cue.type),
+    });
+    await soundscape.unlock();
+
+    const beforeChord = context.oscillators.length;
+    soundscape.playAmeenWave("peace", 4);
+    // Nothing sings before the coalescing window closes.
+    expect(context.oscillators.length).toBe(beforeChord);
+    expect(soundscape.getState().activeVoices).toBe(0);
+
+    clock = AMEEN_PULSE_WINDOW_MS;
+    vi.advanceTimersByTime(AMEEN_PULSE_WINDOW_MS);
+
+    expect(cues).toContain("ameen");
+    const oneShots = context.oscillators
+      .slice(beforeChord)
+      .filter((oscillator) => oscillator.onended !== null);
+    // One chime note (two partials) plus the four-voice wordless hum.
+    expect(oneShots).toHaveLength(6);
+    expect(soundscape.getState().activeVoices).toBe(6);
+
+    for (const voice of oneShots) voice.onended?.();
+
+    expect(oneShots.every((voice) => voice.connections.length === 0)).toBe(true);
+    expect(soundscape.getState().activeVoices).toBe(0);
+
+    soundscape.dispose();
+  });
+
+  it("drains pending Ameen timers and stops every source when disposed twice", async () => {
+    vi.useFakeTimers();
+    const { context, asAudioContext } = fakeContext();
+    const soundscape = createSoundscape({
+      createContext: () => asAudioContext,
+      now: () => 0,
+    });
+    await soundscape.unlock();
+
+    soundscape.playAmeenWave("peace", AMEEN_PULSE_CHORD_CAP);
+    expect(vi.getTimerCount()).toBe(1);
+
+    soundscape.dispose();
+
+    expect(vi.getTimerCount()).toBe(0);
+    expect(context.closed).toBe(true);
+    expect(context.oscillators.every((oscillator) => oscillator.stopped)).toBe(true);
+    expect(context.bufferSources.every((source) => source.stopped)).toBe(true);
+    expect(soundscape.getState().activeVoices).toBe(0);
+    expect(() => soundscape.dispose()).not.toThrow();
+  });
+
+  it("stays silent for incoming social cues in Quiet Mode and for muted preferences", async () => {
+    const { context, asAudioContext } = fakeContext();
+    const soundscape = createSoundscape({
+      createContext: () => asAudioContext,
+      now: () => 0,
+    });
+    await soundscape.unlock();
 
     soundscape.setQuietMode(true);
     const quietBefore = context.oscillators.length + context.bufferSources.length;
@@ -489,14 +602,79 @@ describe("procedural soundscape engine", () => {
     soundscape.dispose();
   });
 
-  it("is a calm no-op when AudioContext is unavailable", () => {
+  it("is a calm no-op when AudioContext is unavailable", async () => {
     const soundscape = createSoundscape({ createContext: () => null });
-    expect(soundscape.unlock()).toBe(false);
+    await expect(soundscape.unlock()).resolves.toBe(false);
     expect(soundscape.isUnlocked()).toBe(false);
     expect(() => soundscape.playAmeenWave("peace")).not.toThrow();
     expect(() => soundscape.playOlderLanternNote("peace")).not.toThrow();
     expect(() => soundscape.playTeaTriad("local")).not.toThrow();
     expect(() => soundscape.playPourCup()).not.toThrow();
     expect(() => soundscape.dispose()).not.toThrow();
+  });
+});
+
+/** Minimal in-memory Storage so persisted preferences can run under Node. */
+function memoryStorage(): Storage {
+  const entries = new Map<string, string>();
+  return {
+    get length() {
+      return entries.size;
+    },
+    clear() {
+      entries.clear();
+    },
+    getItem(key: string) {
+      return entries.get(key) ?? null;
+    },
+    key(index: number) {
+      return [...entries.keys()][index] ?? null;
+    },
+    removeItem(key: string) {
+      entries.delete(key);
+    },
+    setItem(key: string, value: string) {
+      entries.set(key, value);
+    },
+  };
+}
+
+describe("audio preference persistence", () => {
+  beforeEach(() => {
+    vi.stubGlobal("window", { localStorage: memoryStorage() });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("round-trips the typed AudioPreferences through localStorage", () => {
+    const saved = {
+      masterSound: "muted",
+      sceneAmbience: "off",
+      socialResonance: "chimes",
+    } as const;
+
+    saveAudioPreferences(saved);
+
+    expect(loadAudioPreferences()).toEqual(saved);
+    expect(
+      JSON.parse(window.localStorage.getItem(STORAGE_KEYS.audioPreferences) ?? "null"),
+    ).toEqual(saved);
+  });
+
+  it("falls back to the calm defaults for malformed payloads", () => {
+    const storage = window.localStorage;
+    const payloads = [
+      "not-json",
+      JSON.stringify({ masterSound: "off", sceneAmbience: "on", socialResonance: "both" }),
+      JSON.stringify({ masterSound: "on" }),
+      JSON.stringify(null),
+    ];
+
+    for (const payload of payloads) {
+      storage.setItem(STORAGE_KEYS.audioPreferences, payload);
+      expect(loadAudioPreferences()).toEqual(DEFAULT_AUDIO_PREFERENCES);
+    }
   });
 });

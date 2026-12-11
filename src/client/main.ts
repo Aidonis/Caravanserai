@@ -7,6 +7,7 @@ import {
   IFTAR_GLOW_HOURS,
   SUHOOR_GLOW_HOURS,
   atmosphereUniforms,
+  evaluateAtmosphereKeyframes,
   hourInTimeZone,
   lunarPhaseForAge,
   resolveAtmospherePreview,
@@ -19,7 +20,6 @@ import {
   isAudioPreferences,
   resolveAudioRouting,
   type AmbientBedId,
-  type AmbientTone,
   type AudioPreferences,
 } from "../shared/audio";
 import {
@@ -35,7 +35,6 @@ import {
   describePrayerWindow,
   formatDateKey,
   lunarIllumination,
-  type DiurnalPhase,
   type PrayerTimes,
 } from "../shared/prayer-clock";
 import { resolveStationFromTimeZone, STATIONS, type Station, type StationId } from "../shared/stations";
@@ -139,7 +138,6 @@ let biomeId: BiomeId = loadBiomeId();
 let sceneMode: SceneMode = loadSceneMode();
 let showCaravanNames = loadShowCaravanNames();
 let audioPreferences: AudioPreferences = loadAudioPreferences();
-let currentAudioTone: AmbientTone = "night";
 let audioCueEvents = 0;
 const anonToken = ensureAnonToken();
 
@@ -200,6 +198,8 @@ let lastLanternStandTarget: DiegeticHitTarget | null = null;
 let rekindledEvents = 0;
 let currentPrayerWindow = "Iftar Glow";
 let pendingLanternSource: { x: number; y: number } | null = null;
+/** The visitor's own fresh lantern id, so its Ameen Window never doubles its cue. */
+let selfLitLanternId: string | null = null;
 let lastPointer: { x: number; y: number } | null = null;
 let lanternLitEvents = 0;
 let caravanLanternLitEvents = 0;
@@ -329,8 +329,9 @@ function applyLanternSync(
     // The visitor's own Light Lantern action sings one key-locked note. A
     // companion's light arrives as an Ameen Window instead, so it never doubles.
     if (wasLocalLight) {
-      const intentionId = hooks[litHookIndex]?.intentionId;
-      if (intentionId) soundscape.playLanternLit(intentionId);
+      const lantern = hooks[litHookIndex];
+      selfLitLanternId = lantern?.id ?? null;
+      if (lantern?.intentionId) soundscape.playLanternLit(lantern.intentionId);
     }
   }
 }
@@ -355,6 +356,7 @@ function syncCaravanLanterns(
     document.body.dataset.caravanLastLitLanternId = litLanternId;
     if (wasLocalLight) {
       const lantern = lanterns.find((entry) => entry.id === litLanternId);
+      selfLitLanternId = lantern?.id ?? null;
       if (lantern) soundscape.playLanternLit(lantern.intentionId);
     }
   }
@@ -440,15 +442,6 @@ function currentLunarAge(): number {
   return lunarIllumination(Date.now()).synodicAge;
 }
 
-function diurnalPhaseForHour(hour: number): DiurnalPhase {
-  if (hour < 6.3) return "night";
-  if (hour < 12.5) return "duha";
-  if (hour < 16) return "dhuhr";
-  if (hour < 18.92) return "asr";
-  if (hour < 20.42) return "maghrib";
-  return "isha";
-}
-
 function currentAmbientBed(): AmbientBedId {
   return ambientBedForScene(mode, sceneMode);
 }
@@ -458,31 +451,30 @@ function currentAmbientBed(): AmbientBedId {
  * these instead of reaching into Web Audio internals.
  */
 function syncAudioChrome(): void {
-  const routing = resolveAudioRouting(audioPreferences, {
-    quietMode,
+  const audioState = soundscape.getState();
+  const routing = resolveAudioRouting(audioState.preferences, {
+    quietMode: audioState.quietMode,
     hideUi: hud?.isHidden() === true,
   });
-  const audioState = soundscape.getState();
   document.body.dataset.audioUnlocked = String(audioState.unlocked);
   document.body.dataset.audioContext = audioState.contextState ?? "none";
-  document.body.dataset.audioBed = currentAmbientBed();
-  document.body.dataset.audioTone = currentAudioTone;
-  document.body.dataset.audioMaster = audioPreferences.masterSound;
-  document.body.dataset.audioAmbience = audioPreferences.sceneAmbience;
-  document.body.dataset.audioResonance = audioPreferences.socialResonance;
+  document.body.dataset.audioBed = audioState.bed;
+  document.body.dataset.audioTone = audioState.tone;
+  document.body.dataset.audioMaster = audioState.preferences.masterSound;
+  document.body.dataset.audioAmbience = audioState.preferences.sceneAmbience;
+  document.body.dataset.audioResonance = audioState.preferences.socialResonance;
   document.body.dataset.audioChimes = String(routing.chimes);
   document.body.dataset.audioHum = String(routing.hum);
   document.body.dataset.audioAmbient = String(routing.ambient);
   document.body.dataset.audioCues = String(audioCueEvents);
 }
 
-/** Push the current preferences/scene/tone into the engine, then repaint. */
+/** Push the current preferences/scene into the engine, then repaint. */
 function applyAudioSettings(): void {
   soundscape.setPreferences(audioPreferences);
   soundscape.setQuietMode(quietMode);
   soundscape.setHidden(hud?.isHidden() === true);
   soundscape.setScene(currentAmbientBed());
-  soundscape.setTone(currentAudioTone);
   syncAudioChrome();
 }
 
@@ -507,14 +499,16 @@ function applyAtmosphereView(): void {
   document.body.dataset.lunarPhaseLabel = uniforms.phaseLabel;
   document.body.dataset.lunarAge = resolved.lunarAge.toFixed(2);
   document.body.dataset.lunarAmbient = uniforms.lunarAmbient.toFixed(3);
-  document.body.dataset.diurnalPhase = diurnalPhaseForHour(uniforms.hour);
 
-  currentAudioTone = ambientToneForAtmosphere(
-    diurnalPhaseForHour(uniforms.hour),
-    uniforms.suhoorGlow,
-    uniforms.iftarGlow,
+  // The shared atmosphere keyframes classify the diurnal phase; audio never
+  // carries its own hour-threshold table that could drift from the sky.
+  soundscape.setTone(
+    ambientToneForAtmosphere(
+      evaluateAtmosphereKeyframes(uniforms.hour).name,
+      uniforms.suhoorGlow,
+      uniforms.iftarGlow,
+    ),
   );
-  soundscape.setTone(currentAudioTone);
   syncAudioChrome();
 
   horizonPill.setPreview(resolved.preview, resetPreview);
@@ -651,7 +645,11 @@ function applyAmeenWindow(next: AmeenWindowState | null): void {
     activeAmeenReceivedAt = performance.now();
     // A live Ameen Window sings in one fixed key-locked scale. The engine
     // coalesces neighbouring pulses inside ~120 ms into one swelling chord.
-    soundscape.playAmeenWave(next.intentionId, ameenPulseCountForTier(next.resonanceTier));
+    // The visitor's own fresh lantern already sang its one note above, so its
+    // own window stays visually warm without stacking a second cue.
+    if (next.lanternId !== selfLitLanternId) {
+      soundscape.playAmeenWave(next.intentionId, ameenPulseCountForTier(next.resonanceTier));
+    }
   }
 
   if (quietMode) {
@@ -1671,16 +1669,49 @@ syncAudioChrome();
 // The first pointerdown or keydown anywhere is the unlock gesture. It is
 // deliberately silent: the ambient beds fade in over ~1.8 s with no modal,
 // banner, gate or console warning if the browser kept the context suspended.
-const unlockAudio = (): void => {
-  soundscape.unlock();
-  applyAudioSettings();
+const removeUnlockGesture = (): void => {
+  document.removeEventListener("pointerdown", unlockAudio, true);
+  document.removeEventListener("keydown", unlockAudio, true);
 };
-document.addEventListener("pointerdown", unlockAudio, {
-  capture: true,
-  passive: true,
-  once: true,
-});
-document.addEventListener("keydown", unlockAudio, { capture: true, once: true });
+const unlockAudio = (): void => {
+  void soundscape.unlock().then((unlocked) => {
+    // Both gesture listeners go away together once audio truly runs.
+    if (unlocked) removeUnlockGesture();
+    applyAudioSettings();
+  });
+};
+
+// A later mobile sleep can suspend the context again; the next interaction or
+// a return to the visible tab resumes it without any prompt or banner.
+const resumeAudio = (): void => {
+  const state = soundscape.getState();
+  // Only revive a context that already exists: never create one before the
+  // visitor's first gesture, or the browser opens it suspended.
+  if (state.unlocked || state.contextState === null || state.contextState === "closed") return;
+  void soundscape.unlock().then(() => applyAudioSettings());
+};
+const resumeAudioWhenVisible = (): void => {
+  if (document.visibilityState === "visible") resumeAudio();
+};
+const resumeAudioAfterRestore = (event: PageTransitionEvent): void => {
+  // A normal load also fires pageshow; only a bfcache restore needs a resume.
+  if (event.persisted) resumeAudio();
+};
+
+const teardownAudioListeners = (): void => {
+  removeUnlockGesture();
+  document.removeEventListener("pointerdown", resumeAudio, true);
+  document.removeEventListener("keydown", resumeAudio, true);
+  document.removeEventListener("visibilitychange", resumeAudioWhenVisible);
+  window.removeEventListener("pageshow", resumeAudioAfterRestore);
+};
+
+document.addEventListener("pointerdown", unlockAudio, { capture: true, passive: true });
+document.addEventListener("keydown", unlockAudio, { capture: true });
+document.addEventListener("pointerdown", resumeAudio, { capture: true, passive: true });
+document.addEventListener("keydown", resumeAudio, { capture: true });
+document.addEventListener("visibilitychange", resumeAudioWhenVisible);
+window.addEventListener("pageshow", resumeAudioAfterRestore);
 
 stationScene.start();
 
@@ -2130,9 +2161,14 @@ async function bootstrap(): Promise<void> {
 
 void bootstrap();
 
-window.addEventListener("pagehide", () => {
+window.addEventListener("pagehide", (event) => {
   window.clearInterval(clockTicker);
-  soundscape.dispose();
+  // bfcache keeps the page alive; disposing the context there would leave a
+  // restored page permanently silent. Only a real teardown closes audio.
+  if (!event.persisted) {
+    teardownAudioListeners();
+    soundscape.dispose();
+  }
   if (noticeTimer !== null) window.clearTimeout(noticeTimer);
   wsClient.close();
   stationScene.stop();
