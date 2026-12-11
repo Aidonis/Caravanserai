@@ -5,6 +5,8 @@ import {
   type AtmospherePreset,
   type LunarPhasePreset,
 } from "../../shared/atmosphere";
+import type { AudioPreferences } from "../../shared/audio";
+import { COPY } from "../../shared/copy";
 
 export interface AtmosphereSheetOptions {
   getState(): AtmospherePreviewState;
@@ -13,6 +15,8 @@ export interface AtmosphereSheetOptions {
   onGlowChange(window: "suhoor" | "iftar", intensity: number): void;
   onLunarPhase(phase: LunarPhasePreset): void;
   onAuto(): void;
+  getAudioPreferences(): AudioPreferences;
+  onAudioPreferencesChange(preferences: AudioPreferences): void;
   onOpenChange?(open: boolean): void;
 }
 
@@ -50,13 +54,77 @@ export function createAtmosphereSheet(
   sheet.dataset.testid = "atmosphere-sheet";
   sheet.setAttribute("role", "dialog");
   sheet.setAttribute("aria-modal", "true");
-  sheet.setAttribute("aria-label", "Atmosphere Preview");
+  sheet.setAttribute("aria-label", COPY.atmosphereSettingsTitle);
   sheet.hidden = true;
 
   container.appendChild(backdrop);
   container.appendChild(sheet);
 
   let open = false;
+
+  interface AudioChoice {
+    testId: string;
+    label: string;
+    isPressed(preferences: AudioPreferences): boolean;
+    /** The next preference shape; the sheet never re-renders for audio. */
+    select(preferences: AudioPreferences): AudioPreferences;
+  }
+
+  const audioButtons: Array<{ button: HTMLButtonElement; choice: AudioChoice }> = [];
+
+  /**
+   * Audio toggles update their own aria-pressed state in place so keyboard
+   * focus and the sheet's scroll position survive every choice.
+   */
+  const refreshAudioChoices = (): void => {
+    const preferences = options.getAudioPreferences();
+    for (const { button, choice } of audioButtons) {
+      const pressed = choice.isPressed(preferences);
+      button.setAttribute("aria-pressed", String(pressed));
+      button.classList.toggle("is-active", pressed);
+    }
+  };
+
+  const makeAudioGroup = (
+    groupTestId: string,
+    label: string,
+    choices: readonly AudioChoice[],
+  ): HTMLElement => {
+    const group = document.createElement("div");
+    group.className = "atmosphere-audio__group";
+    group.dataset.testid = groupTestId;
+
+    const heading = document.createElement("div");
+    heading.className = "atmosphere-audio__label";
+    heading.textContent = label;
+
+    const row = document.createElement("div");
+    row.className = "atmosphere-audio__choices";
+    row.setAttribute("role", "group");
+    row.setAttribute("aria-label", label);
+
+    const preferences = options.getAudioPreferences();
+    for (const choice of choices) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "atmosphere-toggle";
+      button.dataset.testid = choice.testId;
+      const pressed = choice.isPressed(preferences);
+      button.setAttribute("aria-pressed", String(pressed));
+      button.classList.toggle("is-active", pressed);
+      button.textContent = choice.label;
+      button.addEventListener("click", () => {
+        options.onAudioPreferencesChange(choice.select(options.getAudioPreferences()));
+        refreshAudioChoices();
+      });
+      audioButtons.push({ button, choice });
+      row.appendChild(button);
+    }
+
+    group.appendChild(heading);
+    group.appendChild(row);
+    return group;
+  };
 
   const close = (): void => {
     if (!open) return;
@@ -69,6 +137,7 @@ export function createAtmosphereSheet(
 
   const render = (): void => {
     const state = options.getState();
+    audioButtons.length = 0;
     sheet.replaceChildren();
 
     const header = document.createElement("div");
@@ -76,13 +145,13 @@ export function createAtmosphereSheet(
 
     const title = document.createElement("h2");
     title.className = "sheet__title";
-    title.textContent = "Atmosphere Preview";
+    title.textContent = COPY.atmosphereSettingsTitle;
 
     const closeButton = document.createElement("button");
     closeButton.type = "button";
     closeButton.className = "sheet__close";
     closeButton.dataset.testid = "atmosphere-sheet-close";
-    closeButton.setAttribute("aria-label", "Close Atmosphere Preview");
+    closeButton.setAttribute("aria-label", COPY.closeSettings);
     closeButton.textContent = "Close";
     closeButton.addEventListener("click", close);
 
@@ -92,8 +161,8 @@ export function createAtmosphereSheet(
     const hint = document.createElement("p");
     hint.className = "sheet__hint";
     hint.textContent = state.active
-      ? "Preview holds while you move between scenes. Auto returns to your local time."
-      : "Scrub the prayer day and the Hijri moon. Auto stays synced to your local time.";
+      ? COPY.atmospherePreviewActiveHint
+      : COPY.atmospherePreviewIdleHint;
 
     const presets = document.createElement("div");
     presets.className = "atmosphere-presets";
@@ -194,6 +263,78 @@ export function createAtmosphereSheet(
     lunar.appendChild(lunarTitle);
     lunar.appendChild(lunarButtons);
 
+    const audio = document.createElement("div");
+    audio.className = "atmosphere-row atmosphere-row--audio";
+    const audioTitle = document.createElement("div");
+    audioTitle.className = "atmosphere-row__title";
+    audioTitle.textContent = COPY.audioTitle;
+    const audioHint = document.createElement("p");
+    audioHint.className = "atmosphere-audio__hint";
+    audioHint.textContent = COPY.audioHint;
+
+    const audioGroups = document.createElement("div");
+    audioGroups.className = "atmosphere-audio";
+    const masterGroup = makeAudioGroup("audio-master", COPY.masterSound, [
+      {
+        testId: "audio-master-on",
+        label: COPY.masterSoundOn,
+        isPressed: (preferences) => preferences.masterSound === "on",
+        select: (preferences) => ({ ...preferences, masterSound: "on" }),
+      },
+      {
+        testId: "audio-master-muted",
+        label: COPY.masterSoundMuted,
+        isPressed: (preferences) => preferences.masterSound === "muted",
+        select: (preferences) => ({ ...preferences, masterSound: "muted" }),
+      },
+    ]);
+    const ambienceGroup = makeAudioGroup("audio-ambience", COPY.sceneAmbience, [
+      {
+        testId: "audio-ambience-on",
+        label: COPY.sceneAmbienceOn,
+        isPressed: (preferences) => preferences.sceneAmbience === "on",
+        select: (preferences) => ({ ...preferences, sceneAmbience: "on" }),
+      },
+      {
+        testId: "audio-ambience-off",
+        label: COPY.sceneAmbienceOff,
+        isPressed: (preferences) => preferences.sceneAmbience === "off",
+        select: (preferences) => ({ ...preferences, sceneAmbience: "off" }),
+      },
+    ]);
+    const resonanceGroup = makeAudioGroup("audio-resonance", COPY.socialResonance, [
+      {
+        testId: "audio-resonance-chimes",
+        label: COPY.resonanceChimes,
+        isPressed: (preferences) => preferences.socialResonance === "chimes",
+        select: (preferences) => ({ ...preferences, socialResonance: "chimes" }),
+      },
+      {
+        testId: "audio-resonance-hum",
+        label: COPY.resonanceHum,
+        isPressed: (preferences) => preferences.socialResonance === "hum",
+        select: (preferences) => ({ ...preferences, socialResonance: "hum" }),
+      },
+      {
+        testId: "audio-resonance-both",
+        label: COPY.resonanceBoth,
+        isPressed: (preferences) => preferences.socialResonance === "both",
+        select: (preferences) => ({ ...preferences, socialResonance: "both" }),
+      },
+      {
+        testId: "audio-resonance-off",
+        label: COPY.resonanceOff,
+        isPressed: (preferences) => preferences.socialResonance === "off",
+        select: (preferences) => ({ ...preferences, socialResonance: "off" }),
+      },
+    ]);
+    audioGroups.appendChild(masterGroup);
+    audioGroups.appendChild(ambienceGroup);
+    audioGroups.appendChild(resonanceGroup);
+    audio.appendChild(audioTitle);
+    audio.appendChild(audioHint);
+    audio.appendChild(audioGroups);
+
     const footer = document.createElement("div");
     footer.className = "atmosphere-footer";
     const auto = document.createElement("button");
@@ -213,6 +354,7 @@ export function createAtmosphereSheet(
     sheet.appendChild(hourRow);
     sheet.appendChild(glowRow);
     sheet.appendChild(lunar);
+    sheet.appendChild(audio);
     sheet.appendChild(footer);
   };
 

@@ -1,4 +1,9 @@
 import { createAmeenGivenLedger, type AmeenGivenLedger } from "../../shared/ameen";
+import {
+  DEFAULT_AUDIO_PREFERENCES,
+  isAudioPreferences,
+  type AudioPreferences,
+} from "../../shared/audio";
 import { generateAvatarStyle, isValidAvatarStyle } from "../../shared/avatar";
 import { isBiomeId, isSceneMode, type BiomeId, type SceneMode } from "../../shared/caravan-layout";
 import { AMEEN_GIVEN_STORAGE_KEY, AVATAR_STATE_IDS } from "../../shared/constants";
@@ -21,6 +26,7 @@ export const STORAGE_KEYS = {
   sceneMode: `${STORAGE_PREFIX}sceneMode`,
   showCaravanNames: `${STORAGE_PREFIX}showCaravanNames`,
   ameenGiven: AMEEN_GIVEN_STORAGE_KEY,
+  audioPreferences: `${STORAGE_PREFIX}audioPreferences`,
   prayerDayPrefix: `${STORAGE_PREFIX}prayerDay:`,
 } as const;
 
@@ -226,4 +232,14 @@ export function saveShowCaravanNames(show: boolean): void {
  */
 export function createAmeenLedger(): AmeenGivenLedger {
   return createAmeenGivenLedger(getStorage(), STORAGE_KEYS.ameenGiven);
+}
+
+/** Corner-settings audio choices, unmuted by default and local to this device. */
+export function loadAudioPreferences(): AudioPreferences {
+  const stored: unknown = readJson<unknown>(STORAGE_KEYS.audioPreferences, null);
+  return isAudioPreferences(stored) ? stored : { ...DEFAULT_AUDIO_PREFERENCES };
+}
+
+export function saveAudioPreferences(preferences: AudioPreferences): void {
+  writeJson(STORAGE_KEYS.audioPreferences, preferences);
 }

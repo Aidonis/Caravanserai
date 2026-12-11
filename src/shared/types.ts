@@ -11,6 +11,9 @@ export type AvatarState =
   | "cooking"
   | "working";
 
+/** Which local world view is active: the Station Courtyard or a Caravan. */
+export type ModeId = "station" | "caravan";
+
 export type IntentionId =
   | "healing"
   | "guidance"
