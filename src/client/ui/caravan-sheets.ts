@@ -21,6 +21,10 @@ export interface CaravanSheetsOptions {
   onEnterStation(): void;
   onStartOwn(): void;
   onOpenAuth(code: string): void;
+  /** Launch the zero-auth, per-visitor Demo Caravan immediately. */
+  onDemoCaravan(): void;
+  /** A create/join tap from a signed-out visitor asks for a sign-in first. */
+  onRequireSignIn?(): void;
   /** Local-only scenery choice, never persisted in the Caravan Durable Object. */
   getBiomeId?(): BiomeId;
   onBiomeChange?(biomeId: BiomeId): void;
@@ -190,6 +194,68 @@ export function createCaravanSheets(
     return element;
   }
 
+  /**
+   * The 1-Tap Demo Caravan sits alongside Create and Join. It needs no account,
+   * closes the sheet and hands straight to the isolated local sandbox.
+   */
+  function demoEntry(hintText: string): HTMLElement {
+    const section = document.createElement("section");
+    section.className = "caravan-demo";
+    const launch = button(
+      "caravan-demo-start",
+      CARAVAN_COPY.demoLaunch,
+      "caravan-submit caravan-demo__launch",
+    );
+    launch.addEventListener("click", () => {
+      close();
+      options.onDemoCaravan();
+    });
+    appendAll(section, hint(hintText), launch);
+    return section;
+  }
+
+  /** The local Scenery picker, shared by Start or Join and the invite drawer. */
+  function sceneryPicker(): HTMLElement {
+    const scenery = document.createElement("div");
+    scenery.className = "caravan-scenery";
+    const label = document.createElement("span");
+    label.className = "caravan-scenery__label";
+    label.textContent = CARAVAN_COPY.scenery;
+    const choices = document.createElement("div");
+    choices.className = "caravan-scenery__choices";
+    const buttons: HTMLButtonElement[] = [];
+    const currentBiome = options.getBiomeId?.() ?? "dunes";
+    for (const biome of CARAVAN_BIOME_LIST) {
+      const choice = document.createElement("button");
+      choice.type = "button";
+      choice.className = "caravan-biome";
+      choice.dataset.testid = `caravan-biome-${biome.id}`;
+      choice.textContent = biome.name;
+      choice.setAttribute("aria-pressed", String(biome.id === currentBiome));
+      choice.classList.toggle("is-active", biome.id === currentBiome);
+      choice.addEventListener("click", () => {
+        options.onBiomeChange?.(biome.id);
+        for (const button of buttons) {
+          const active = button.dataset.testid === `caravan-biome-${biome.id}`;
+          button.setAttribute("aria-pressed", String(active));
+          button.classList.toggle("is-active", active);
+        }
+      });
+      buttons.push(choice);
+      choices.appendChild(choice);
+    }
+    appendAll(scenery, label, choices);
+    return scenery;
+  }
+
+  /** A signed-out create/join asks for a sign-in before touching the network. */
+  function requireSignIn(): boolean {
+    if (signedIn) return false;
+    close();
+    options.onRequireSignIn?.();
+    return true;
+  }
+
   /** Route a join result into the one shared set of sheet views. */
   function applyJoinOutcome(
     outcome: JoinOutcome,
@@ -231,6 +297,8 @@ export function createCaravanSheets(
     const fragment = document.createDocumentFragment();
     fragment.appendChild(header(CARAVAN_COPY.startJoinTitle));
     fragment.appendChild(hint(CARAVAN_COPY.startJoinHint));
+    fragment.appendChild(demoEntry(CARAVAN_COPY.demoHint));
+    fragment.appendChild(sceneryPicker());
 
     const createForm = document.createElement("form");
     createForm.className = "caravan-form";
@@ -241,6 +309,7 @@ export function createCaravanSheets(
     const createSubmit = button("caravan-create-submit", CARAVAN_COPY.createAction);
     createSubmit.type = "submit";
     createSubmit.addEventListener("click", async () => {
+      if (requireSignIn()) return;
       createError.textContent = "";
       const name = create.input.value.trim();
       if (!name) {
@@ -268,6 +337,7 @@ export function createCaravanSheets(
     const joinSubmit = button("caravan-join-submit", CARAVAN_COPY.joinAction, "caravan-submit caravan-submit--quiet");
     joinSubmit.type = "submit";
     joinSubmit.addEventListener("click", async () => {
+      if (requireSignIn()) return;
       joinError.textContent = "";
       const code = parseInviteInput(join.input.value);
       if (!code) {
@@ -286,7 +356,15 @@ export function createCaravanSheets(
 
     appendAll(fragment, createForm, joinForm);
     sheet.replaceChildren(fragment);
-    create.input.focus();
+    // A signed-out visitor's primary action is the 1-Tap Demo Caravan; only a
+    // signed-in visitor is ready to type a Caravan name first.
+    if (signedIn) {
+      create.input.focus();
+    } else {
+      sheet
+        .querySelector<HTMLButtonElement>('[data-testid="caravan-demo-start"]')
+        ?.focus({ preventScroll: true });
+    }
   }
 
   function applySnapshot(next: CaravanSnapshot): void {
@@ -501,36 +579,6 @@ export function createCaravanSheets(
     const revoked = caravan.inviteCode.length === 0;
     let linkInput: HTMLInputElement | null = null;
 
-    const scenery = document.createElement("div");
-    scenery.className = "caravan-scenery";
-    const sceneryLabel = document.createElement("span");
-    sceneryLabel.className = "caravan-scenery__label";
-    sceneryLabel.textContent = "Scenery";
-    const sceneryChoices = document.createElement("div");
-    sceneryChoices.className = "caravan-scenery__choices";
-    const biomeButtons: HTMLButtonElement[] = [];
-    const currentBiome = options.getBiomeId?.() ?? "dunes";
-    for (const biome of CARAVAN_BIOME_LIST) {
-      const choice = document.createElement("button");
-      choice.type = "button";
-      choice.className = "caravan-biome";
-      choice.dataset.testid = `caravan-biome-${biome.id}`;
-      choice.textContent = biome.name;
-      choice.setAttribute("aria-pressed", String(biome.id === currentBiome));
-      choice.classList.toggle("is-active", biome.id === currentBiome);
-      choice.addEventListener("click", () => {
-        options.onBiomeChange?.(biome.id);
-        for (const button of biomeButtons) {
-          const active = button.dataset.testid === `caravan-biome-${biome.id}`;
-          button.setAttribute("aria-pressed", String(active));
-          button.classList.toggle("is-active", active);
-        }
-      });
-      biomeButtons.push(choice);
-      sceneryChoices.appendChild(choice);
-    }
-    appendAll(scenery, sceneryLabel, sceneryChoices);
-
     if (revoked) {
       // Explicit revoke stays closed; the Keeper reopens it from governance.
       fragment.appendChild(hint(CARAVAN_COPY.inviteRevokedHint));
@@ -571,7 +619,8 @@ export function createCaravanSheets(
       fragment.appendChild(renderGovernance(caravan));
     }
 
-    fragment.appendChild(scenery);
+    fragment.appendChild(sceneryPicker());
+    fragment.appendChild(demoEntry(CARAVAN_COPY.demoInviteHint));
     sheet.replaceChildren(fragment);
     if (focusInviteOnRender) {
       focusInviteOnRender = false;
