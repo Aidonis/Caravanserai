@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#08070e" />
+    <meta name="color-scheme" content="dark" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='6' fill='%23f5b963'/></svg>"
+    />
+    <title>Project: Caravan</title>
+  </head>
+  <body>
+    <main class="stage">
+      <canvas
+        id="scene-canvas"
+        class="stage__canvas"
+        data-testid="scene-canvas"
+        role="img"
+        aria-label="A candlelit Courtyard at twilight"
+      ></canvas>
+
+      <canvas
+        id="caravan-canvas"
+        class="stage__canvas stage__canvas--caravan"
+        data-testid="caravan-canvas"
+        role="img"
+        aria-label="The Caravan travels On the Road through a painted desert"
+        hidden
+      ></canvas>
+
+      <div class="stage__warmth" data-testid="warmth-ripple" aria-hidden="true"></div>
+      <div class="stage__grain" aria-hidden="true"></div>
+      <div id="hud-root"></div>
+      <div id="dock-root"></div>
+      <div id="diegetic-root"></div>
+      <div id="sheet-root"></div>
+      <div id="ameen-root"></div>
+    </main>
+
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
