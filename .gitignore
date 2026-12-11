@@ -11,3 +11,12 @@ coverage/
 .DS_Store
 Thumbs.db
 .references/
+
+# Blender
+*.blend1
+blender/previews/*.png
+blender/tmp/
+
+# Python
+__pycache__/
+*.pyc
