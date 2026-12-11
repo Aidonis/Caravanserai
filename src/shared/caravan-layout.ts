@@ -120,6 +120,30 @@ export const CARAVAN_STAGE = { width: 390, height: 693 } as const;
  */
 export const CARAVAN_HUD_SAFE_BOTTOM = 596;
 
+/**
+ * The one projection from the 390 x 693 final-frame stage into stage world
+ * units. The scale fits the whole 9:16 composition instead of stretching it, so
+ * a taller phone keeps every silhouette in proportion, and the stage rests on
+ * the bottom edge: extra height becomes sky above the same ground-first
+ * framing rather than an empty foreground under the procession. A 9:16
+ * viewport reproduces the hand-authored coordinates exactly.
+ *
+ * `viewWidth` / `viewHeight` are the orthographic camera's world extent
+ * (`StageRenderer.viewWidth`, `VIEW_HEIGHT`); `nx` / `ny` are stage pixels.
+ */
+export function caravanStageToWorld(
+  nx: number,
+  ny: number,
+  viewWidth: number,
+  viewHeight: number,
+): { x: number; y: number } {
+  const scale = Math.min(viewWidth / CARAVAN_STAGE.width, viewHeight / CARAVAN_STAGE.height);
+  return {
+    x: (nx - CARAVAN_STAGE.width / 2) * scale,
+    y: -viewHeight / 2 + (CARAVAN_STAGE.height - ny) * scale,
+  };
+}
+
 export interface CaravanRoadLane {
   nx: number;
   ny: number;

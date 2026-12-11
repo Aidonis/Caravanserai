@@ -662,6 +662,18 @@ function syncAmeenLayout(): void {
   document.body.classList.toggle("inspect-open", inspectOpen);
   // The scene pill and dock are one thumb-zone unit and recede together.
   document.body.classList.toggle("dock-receded", sheetOpen || wheelOpen);
+  syncDirectorVisibility();
+}
+
+/**
+ * The Director is a recording instrument, not part of the app: it folds away
+ * with the HUD and whenever a sheet or the wheel owns the screen, because its
+ * corner would otherwise sit on a sheet's own close button.
+ */
+function syncDirectorVisibility(): void {
+  directorDrawer?.setHidden(
+    hud?.isHidden() === true || isAnySheetOpen() || wheel?.isOpen() === true,
+  );
 }
 
 /**
@@ -1341,7 +1353,7 @@ hud = createTopHud(hudRoot, {
     updateGlint();
     updateCaravanLabels();
     updateWelcomeKettlePillVisibility();
-    directorDrawer?.setHidden(hidden);
+    syncDirectorVisibility();
   },
   onPlaceClick() {
     if (mode === "caravan") {

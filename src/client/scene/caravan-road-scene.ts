@@ -13,6 +13,7 @@ import {
   CARAVAN_ROAD_FIXTURES,
   CARAVAN_STAGE,
   CARAVAN_TARGET_HORIZON,
+  caravanStageToWorld,
   campsiteMemberPosition,
   campsiteNookPosition,
   campsitePlateFrame,
@@ -750,13 +751,15 @@ export function createCaravanRoadScene(
   const lanternEntries = new Map<string, LanternEntry>();
   const ROAD_LANTERN_MODEL_SCALE = 1.8;
 
+  // One shared, undistorted projection: the 390 x 693 stage keeps its shape on
+  // any viewport and rests on the bottom edge, so a tall phone adds sky above
+  // the caravan instead of stretching it (see caravanStageToWorld).
   const toWorld = (
     nx: number,
     ny: number,
     z: number,
   ): { x: number; y: number; z: number } => ({
-    x: ((nx - CARAVAN_STAGE.width / 2) / CARAVAN_STAGE.width) * stage.viewWidth,
-    y: ((CARAVAN_STAGE.height / 2 - ny) / CARAVAN_STAGE.height) * stage.viewHeight,
+    ...caravanStageToWorld(nx, ny, stage.viewWidth, stage.viewHeight),
     z,
   });
 
@@ -1202,7 +1205,7 @@ export function createCaravanRoadScene(
       x: center.x,
       y: center.y,
       labelY: foot.y,
-      radius: Math.max(30, viewportSpan() * (entry.member.online ? 0.085 : 0.07)),
+      radius: Math.min(52, Math.max(30, viewportSpan() * (entry.member.online ? 0.085 : 0.07))),
       scale: entry.group.scale.y / ROAD_AVATAR_SCALE,
     };
   };
@@ -1298,7 +1301,7 @@ export function createCaravanRoadScene(
         howdah.position.x,
         howdah.position.y + 4.4 * howdah.scale.y,
         howdah.position.z,
-        Math.max(42, span * 0.135),
+        Math.min(64, Math.max(42, span * 0.135)),
       );
     } else {
       howdahTargetCache = null;

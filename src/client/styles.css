@@ -7,6 +7,8 @@
   --text-muted: #a9a198;
   --accent-gold: #f5b963;
   --safe-top: max(12px, env(safe-area-inset-top));
+  /* Smallest touch target any control may offer a thumb. */
+  --tap-min: 44px;
   --safe-right: max(12px, env(safe-area-inset-right));
   --safe-bottom: max(12px, env(safe-area-inset-bottom));
   --safe-left: max(12px, env(safe-area-inset-left));
@@ -131,6 +133,8 @@ body {
 }
 
 .place-pill {
+  /* A primary route into the Caravan sheet: a real 44px thumb target. */
+  min-height: var(--tap-min);
   padding: 9px 14px;
 }
 
@@ -240,7 +244,9 @@ body.hud-hidden .hud * {
 .hud__actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  /* Wide enough that each 44px hit area meets its neighbour without stealing
+     taps from it. */
+  gap: 10px;
   pointer-events: auto;
 }
 
@@ -593,6 +599,9 @@ body.hud-hidden .bottom-dock {
   z-index: 19;
   width: var(--glint-size, 56px);
   height: var(--glint-size, 56px);
+  /* The ring is round, so its pointer area is round too: a neighbouring
+     fixture's square box must not steal a corner tap. */
+  border-radius: 50%;
   transform: translate(-50%, -50%);
   border: none;
   padding: 0;
@@ -898,7 +907,9 @@ button.place-pill:active {
     padding: 9px 11px;
   }
   .hud__actions {
-    gap: 4px;
+    /* Three 38px chips plus 4px gaps sink under a thumb; 10px keeps every
+       44px hit area from stealing its neighbour's taps. */
+    gap: 10px;
   }
   .hud__button {
     padding: 9px 10px;
@@ -1492,6 +1503,12 @@ body.wheel-open .bottom-dock {
 
 .mode-switcher__button {
   pointer-events: auto;
+  /* Station / Caravan is the primary switch, so it is a real thumb target
+     rather than a slim label with an invisible extension. */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--tap-min);
   border: none;
   background: transparent;
   color: var(--text-muted);
@@ -2005,7 +2022,10 @@ body.hud-hidden .caravan-presence {
 .caravan-presence__invite {
   pointer-events: auto;
   align-self: flex-start;
-  padding: 9px 14px;
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap-min);
+  padding: 9px 16px;
   border-radius: 999px;
   border: 1px solid rgba(245, 185, 99, 0.45);
   background: rgba(245, 185, 99, 0.18);
@@ -3036,7 +3056,12 @@ body.ameen-active.inspect-open .lantern-inspect {
 }
 
 .scene-switch__button {
-  padding: 6px 12px;
+  /* A real 44px thumb target: this pill sits in the one-handed zone. */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--tap-min);
+  padding: 0 14px;
   border: none;
   border-radius: 999px;
   background: transparent;
@@ -3074,6 +3099,7 @@ body.dock-receded .bottom-dock {
 .welcome-kettle-pill {
   position: fixed;
   top: calc(var(--safe-top) + 76px);
+  min-height: var(--tap-min);
   left: 50%;
   z-index: 24;
   display: inline-flex;
@@ -3155,7 +3181,9 @@ body.dock-receded .bottom-dock {
 
 @media (max-width: 820px) {
   .welcome-kettle-pill {
-    top: calc(var(--safe-top) + 132px);
+    /* Below the wrapped three-row HUD (place pill, Station/Caravan, actions),
+       so it never covers a chip's thumb target. */
+    top: calc(var(--safe-top) + 152px);
     max-width: calc(100vw - 28px);
     font-size: 11.5px;
     padding: 8px 12px 8px 9px;
@@ -3280,14 +3308,19 @@ body.dock-receded .bottom-dock {
 }
 
 .director-drawer-root {
+  /* Tracks the bottom HUD it must stay clear of: the scene pill, and, while an
+     Ameen Window is on screen, that window too. */
+  --director-bottom: 120px;
   position: fixed;
   right: max(10px, var(--safe-right, 0px));
-  /* The wrapper's top edge is fixed, so the trigger stays put while the panel
-     expands downwards. No translateY on this expanding wrapper. */
-  top: 50%;
+  /* The wrapper is anchored on the bottom edge, so the open panel grows upward
+     and can never cover the dock. The bottom edge is fixed, so the trigger
+     never moves under a finger while the panel opens. */
+  bottom: calc(var(--safe-bottom) + var(--director-bottom));
+  top: auto;
   z-index: 20;
   display: flex;
-  flex-direction: column;
+  flex-direction: column-reverse;
   align-items: flex-end;
   gap: 8px;
 }
@@ -3297,7 +3330,10 @@ body.dock-receded .bottom-dock {
 }
 
 .director-drawer__trigger {
-  padding: 8px 11px;
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap-min);
+  padding: 8px 13px;
   border-radius: 999px;
   border: 1px solid rgba(255, 232, 198, 0.22);
   background: rgba(24, 18, 30, 0.62);
@@ -3323,7 +3359,10 @@ body.dock-receded .bottom-dock {
   flex-direction: column;
   gap: 8px;
   width: min(224px, calc(100vw - 24px));
-  max-height: calc(50vh - 40px);
+  /* Everything the drawer needs, never a scrolled-off cue or a covered dock:
+     the panel stops short of the HUD above and the scene pill below, and
+     scrolls its own cues if a short phone cannot show them all at once. */
+  max-height: min(52dvh, calc(100dvh - var(--safe-top) - var(--safe-bottom) - var(--director-bottom) - 64px));
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 12px;
@@ -3360,8 +3399,12 @@ body.dock-receded .bottom-dock {
 }
 
 .director-drawer__close {
-  width: 26px;
-  height: 26px;
+  width: var(--tap-min);
+  height: var(--tap-min);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
   border-radius: 999px;
   border: 1px solid rgba(255, 232, 198, 0.16);
   background: rgba(255, 255, 255, 0.04);
@@ -3387,7 +3430,7 @@ body.dock-receded .bottom-dock {
 }
 
 .director-drawer__cue {
-  min-height: 38px;
+  min-height: var(--tap-min);
   padding: 9px 11px;
   text-align: left;
   border-radius: 12px;
@@ -3403,4 +3446,32 @@ body.dock-receded .bottom-dock {
 .director-drawer__cue:hover {
   border-color: rgba(245, 185, 99, 0.42);
   background: rgba(245, 185, 99, 0.13);
+}
+
+/* ---------------------------------------------------------------- */
+/* Thumb-sized touch targets on the slim floating chrome             */
+/* ---------------------------------------------------------------- */
+
+/* The HUD keeps the final-frame prototype's slim pills. No control may ask a
+   thumb for less than --tap-min of glass, so each small chip carries an
+   invisible hit area that extends the pointer region without moving a pixel of
+   the visual design. */
+.hud__button {
+  position: relative;
+}
+
+.hud__button::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, var(--tap-min));
+  height: max(100%, var(--tap-min));
+  transform: translate(-50%, -50%);
+  border-radius: inherit;
+}
+
+/* A live Ameen Window owns the bottom thumb zone: the Director steps above it. */
+body.ameen-active .director-drawer-root {
+  --director-bottom: 188px;
 }

@@ -15,6 +15,7 @@ import {
   CARAVAN_SCENE_MODES,
   CARAVAN_STAGE,
   CARAVAN_TARGET_HORIZON,
+  caravanStageToWorld,
   campsiteMemberPosition,
   campsiteNookPosition,
   campsitePlateFrame,
@@ -28,6 +29,11 @@ import {
 
 const HORIZON_STAGE_Y = CARAVAN_STAGE.height * CARAVAN_TARGET_HORIZON;
 const HUD_SAFE_STAGE_BOTTOM = CARAVAN_HUD_SAFE_BOTTOM;
+
+/** The orthographic camera always shows 100 world units of height. */
+const VIEW_HEIGHT = 100;
+const viewWidthFor = (designWidth: number, designHeight: number): number =>
+  (VIEW_HEIGHT * designWidth) / designHeight;
 
 describe("Caravan local biomes", () => {
   it("exposes Golden Erg Dunes and Moonlit Wadi & Palms as local-only scenery", () => {
@@ -276,3 +282,47 @@ describe("Caravan Campsite", () => {
   });
 });
 
+describe("Caravan stage projection", () => {
+  it("reproduces the hand-authored 9:16 stage exactly", () => {
+    const viewWidth = viewWidthFor(CARAVAN_STAGE.width, CARAVAN_STAGE.height);
+    const topPoint = caravanStageToWorld(0, 0, viewWidth, VIEW_HEIGHT);
+    const bottomPoint = caravanStageToWorld(CARAVAN_STAGE.width, CARAVAN_STAGE.height, viewWidth, VIEW_HEIGHT);
+
+    expect(topPoint.x).toBeCloseTo(-viewWidth / 2, 5);
+    expect(topPoint.y).toBeCloseTo(VIEW_HEIGHT / 2, 5);
+    expect(bottomPoint.y).toBeCloseTo(-VIEW_HEIGHT / 2, 5);
+
+    const horizon = caravanStageToWorld(0, HORIZON_STAGE_Y, viewWidth, VIEW_HEIGHT);
+    expect(horizon.y).toBeCloseTo(VIEW_HEIGHT / 2 - VIEW_HEIGHT * CARAVAN_TARGET_HORIZON, 5);
+  });
+
+  it("never stretches a silhouette on a taller phone", () => {
+    // A 390 x 844 phone is a 9:19.5 portrait: taller than the 9:16 stage.
+    const tall = viewWidthFor(390, 844);
+    const wide = viewWidthFor(CARAVAN_STAGE.width, CARAVAN_STAGE.height);
+
+    for (const viewWidth of [tall, wide]) {
+      const a = caravanStageToWorld(100, 400, viewWidth, VIEW_HEIGHT);
+      const b = caravanStageToWorld(120, 420, viewWidth, VIEW_HEIGHT);
+      // 20 stage px horizontally and vertically span the same world distance,
+      // so nothing is squashed or lengthened by the viewport aspect.
+      expect(b.x - a.x).toBeCloseTo(a.y - b.y, 5);
+    }
+  });
+
+  it("rests the stage on the bottom edge so the procession clears the dock", () => {
+    for (const [width, height] of [
+      [390, 844],
+      [360, 800],
+      [390, 693],
+    ] as const) {
+      const viewWidth = viewWidthFor(width, height);
+      const stageBottom = caravanStageToWorld(0, CARAVAN_STAGE.height, viewWidth, VIEW_HEIGHT);
+      expect(stageBottom.y).toBeCloseTo(-VIEW_HEIGHT / 2, 5);
+
+      // The last tappable row stays above the bottom HUD band.
+      const safeRow = caravanStageToWorld(0, HUD_SAFE_STAGE_BOTTOM, viewWidth, VIEW_HEIGHT);
+      expect(safeRow.y).toBeGreaterThan(-VIEW_HEIGHT / 2);
+    }
+  });
+});

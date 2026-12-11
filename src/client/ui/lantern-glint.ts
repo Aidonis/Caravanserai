@@ -60,7 +60,9 @@ export function createLanternGlint(
       hookIndex = target.hookIndex;
       glint.dataset.hookIndex = String(target.hookIndex);
 
-      const size = Math.max(40, target.radius * 1.4);
+      // A glint is one fixture's ring, never a wall: capping it keeps a
+      // neighbouring fixture's ring tappable on a wide screen.
+      const size = Math.min(56, Math.max(40, target.radius * 1.4));
       if (
         Math.abs(target.x - lastX) < 0.5 &&
         Math.abs(target.y - lastY) < 0.5 &&
