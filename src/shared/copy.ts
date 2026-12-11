@@ -207,7 +207,7 @@ export const DIRECTOR_COPY = {
   hint: "Cue the signature moments.",
   ameen: "Ameen Window",
   tea: "Pass Tea & Dates",
-  kettle: "Refill Kettle",
+  kettle: "Refill the Welcome Kettle",
   hopsLabel: "Go to",
   station: "Station",
   road: "On the Road",

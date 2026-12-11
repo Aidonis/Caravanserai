@@ -356,7 +356,15 @@ export function createCaravanSheets(
 
     appendAll(fragment, createForm, joinForm);
     sheet.replaceChildren(fragment);
-    create.input.focus();
+    // A signed-out visitor's primary action is the 1-Tap Demo Caravan; only a
+    // signed-in visitor is ready to type a Caravan name first.
+    if (signedIn) {
+      create.input.focus();
+    } else {
+      sheet
+        .querySelector<HTMLButtonElement>('[data-testid="caravan-demo-start"]')
+        ?.focus({ preventScroll: true });
+    }
   }
 
   function applySnapshot(next: CaravanSnapshot): void {

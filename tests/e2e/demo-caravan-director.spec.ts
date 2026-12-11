@@ -13,10 +13,8 @@ async function expectCourtyard(page: Page): Promise<void> {
   });
 }
 
-async function enterDemoCaravan(page: Page): Promise<void> {
+async function enterDemoFromStation(page: Page): Promise<void> {
   const body = page.locator("body");
-  await page.goto("/?bots=0");
-  await expectCourtyard(page);
   await page.getByTestId("mode-caravan").click();
   await expect(page.getByTestId("caravan-sheet")).toBeVisible();
   await expect(page.getByTestId("caravan-sheet")).toContainText("1-Tap Demo Caravan");
@@ -25,6 +23,12 @@ async function enterDemoCaravan(page: Page): Promise<void> {
   await expect(body).toHaveAttribute("data-caravan-demo", "true");
   await expect(body).toHaveAttribute("data-caravan-state", "demo");
   await expect(body).toHaveAttribute("data-ws-connections", "0");
+}
+
+async function enterDemoCaravan(page: Page): Promise<void> {
+  await page.goto("/?bots=0");
+  await expectCourtyard(page);
+  await enterDemoFromStation(page);
 }
 
 async function readLanternPoints(page: Page): Promise<LanternPoint[]> {
@@ -94,6 +98,7 @@ function expectNoNumericCounters(text: string): void {
     /\b\d+\s*(visitors?|people|online|members?|lanterns?|days?|streak|hosts?|cups?|guests?|kettles?)\b/i,
   );
   expect(text).not.toMatch(/\b\d+\s*\/\s*\d+\b/);
+  expect(text).not.toMatch(/\b(?:just now|moments? ago|minutes? ago|hours? ago)\b/i);
   const withoutGlowCountdown = text.replace(/\b(?:Suhoor|Iftar) in \d+m\b/gi, "");
   expect(withoutGlowCountdown).not.toMatch(
     /\b\d+\s*(s|sec|secs|seconds?|m|min|mins|minutes?|h|hours?)\b/i,
@@ -269,8 +274,14 @@ test.describe("1-Tap Demo Caravan & ?demo=1 Director Drawer", () => {
     await expect(body).toHaveAttribute("data-ws-connections", "1", { timeout: 20_000 });
     await expectCourtyard(page);
 
-    // The Caravan switcher returns to the same in-memory Demo session.
+    // The switcher never traps them in Demo: it offers Start or Join, whose
+    // 1-Tap Demo option returns to the same warm, already-poured session.
     await page.getByTestId("mode-caravan").click();
+    const startSheet = page.getByTestId("caravan-sheet");
+    await expect(startSheet).toBeVisible();
+    await expect(startSheet).toContainText("Start or Join a Caravan");
+    await expect(page.getByTestId("caravan-demo-start")).toBeVisible();
+    await page.getByTestId("caravan-demo-start").click();
     await expect(body).toHaveAttribute("data-mode", "caravan", { timeout: 20_000 });
     await expect(body).toHaveAttribute("data-caravan-demo", "true");
     await expect(body).toHaveAttribute("data-kettle-tier", "idle");
@@ -337,7 +348,7 @@ test.describe("1-Tap Demo Caravan & ?demo=1 Director Drawer", () => {
     trackErrors(page, "real", errors);
     const body = page.locator("body");
 
-    await page.goto("/?bots=0");
+    await page.goto("/?demo=1&bots=0");
     await expectCourtyard(page);
     await signIn(page, "Amina");
     await createCaravan(page, "Lantern Circle");
@@ -368,6 +379,23 @@ test.describe("1-Tap Demo Caravan & ?demo=1 Director Drawer", () => {
     await expect(body).toHaveAttribute("data-caravan-demo", "false");
     await expect(body).toHaveAttribute("data-caravan-lantern-count", "0");
 
+    // A Director refill from the real Caravan hops into Demo (stashing the real
+    // one) instead of surfacing synthetic hosts in live members' UI.
+    await page.getByTestId("director-drawer-trigger").click();
+    await page.getByTestId("director-kettle").click();
+    await expect(body).toHaveAttribute("data-caravan-demo", "true", { timeout: 20_000 });
+    await expect(body).toHaveAttribute("data-caravan-name", "Demo Caravan");
+    await expect(body).toHaveAttribute("data-ws-connections", "0");
+
+    // Station leaves Demo and the real Caravan is still untouched.
+    await page.getByTestId("mode-station").click();
+    await expect(body).toHaveAttribute("data-caravan-demo", "false");
+    await page.getByTestId("mode-caravan").click();
+    await expect(body).toHaveAttribute("data-caravan-state", "connected", { timeout: 20_000 });
+    await expect(body).toHaveAttribute("data-caravan-id", realCaravanId!);
+    await expect(body).toHaveAttribute("data-caravan-name", "Lantern Circle");
+    await expect(body).toHaveAttribute("data-caravan-lantern-count", "0");
+
     expect(errors).toEqual([]);
   });
 
@@ -381,11 +409,35 @@ test.describe("1-Tap Demo Caravan & ?demo=1 Director Drawer", () => {
 
     const trigger = page.getByTestId("director-drawer-trigger");
     await expect(trigger).toBeVisible();
+    const drawer = page.getByTestId("director-drawer");
+    await expect(drawer).toBeHidden();
+
+    // Opening the panel must never shift the trigger pill under the cursor.
+    const triggerBefore = await trigger.boundingBox();
+    await trigger.click();
+    await expect(drawer).toBeVisible();
+    const triggerAfter = await trigger.boundingBox();
+    expect(Math.abs((triggerAfter?.y ?? 0) - (triggerBefore?.y ?? 0))).toBeLessThanOrEqual(1);
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expectNoNumericCounters(await drawer.innerText());
+
+    // Clicking outside dismisses it, so it cannot block the scene fixtures.
+    await page.mouse.click(8, Math.round((page.viewportSize()?.height ?? 800) / 3));
+    await expect(drawer).toBeHidden();
+    await trigger.click();
+    await expect(drawer).toBeVisible();
+
+    // Hide UI folds the Director away with every other overlay; Show UI brings
+    // its trigger back without leaving the panel open.
+    await page.getByTestId("hide-ui").click();
+    await expect(body).toHaveAttribute("data-hide-ui", "true");
+    await expect(page.getByTestId("director-drawer-root")).toBeHidden();
+    await page.getByTestId("show-ui").click();
+    await expect(body).toHaveAttribute("data-hide-ui", "false");
+    await expect(trigger).toBeVisible();
     await expect(page.getByTestId("director-drawer")).toBeHidden();
     await trigger.click();
     await expect(page.getByTestId("director-drawer")).toBeVisible();
-    await expect(trigger).toHaveAttribute("aria-expanded", "true");
-    expectNoNumericCounters(await page.getByTestId("director-drawer").innerText());
 
     // On-cue Ameen Window: visible, answerable, with chimes and warm hum.
     await page.getByTestId("director-ameen").click();
@@ -397,8 +449,10 @@ test.describe("1-Tap Demo Caravan & ?demo=1 Director Drawer", () => {
     await expect(page.getByTestId("say-ameen")).toContainText("Intention held");
     await expect(ameen).toBeHidden({ timeout: 10_000 });
 
-    // On-cue Pass Tea & Dates warmth ripple.
+    // On-cue Pass Tea & Dates warmth ripple. Every cue folds the drawer away,
+    // so reopen it for the next one.
     const pulses = Number((await body.getAttribute("data-warmth-pulses")) ?? "0");
+    await trigger.click();
     await page.getByTestId("director-tea").click();
     await expect(body).toHaveAttribute("data-hospitality", "Tea is shared");
     await expect
@@ -406,6 +460,7 @@ test.describe("1-Tap Demo Caravan & ?demo=1 Director Drawer", () => {
       .toBeGreaterThan(pulses);
 
     // Refilling from the Station hops cleanly into the Demo Caravan.
+    await trigger.click();
     await page.getByTestId("director-kettle").click();
     await expect(body).toHaveAttribute("data-mode", "caravan", { timeout: 20_000 });
     await expect(body).toHaveAttribute("data-caravan-demo", "true");
@@ -419,27 +474,32 @@ test.describe("1-Tap Demo Caravan & ?demo=1 Director Drawer", () => {
     await page.getByTestId("kettle-pour").click();
     await expect(body).toHaveAttribute("data-kettle-tier", "idle");
     await expect(pill).toBeHidden();
+    await trigger.click();
     await page.getByTestId("director-kettle").click();
     await expect(pill).toBeVisible();
     const refilledTier = await body.getAttribute("data-kettle-tier");
     expect(isWarmKettleTier(refilledTier)).toBe(true);
 
     // Instant hops across Station, On the Road and Campsite.
+    await trigger.click();
     await page.getByTestId("director-hop-station").click();
     await expect(body).toHaveAttribute("data-mode", "station");
     await expect(body).toHaveAttribute("data-caravan-demo", "false");
     await expectCourtyard(page);
 
+    await trigger.click();
     await page.getByTestId("director-hop-road").click();
     await expect(body).toHaveAttribute("data-mode", "caravan", { timeout: 20_000 });
     await expect(body).toHaveAttribute("data-caravan-demo", "true");
     await expect(body).toHaveAttribute("data-caravan-scene", "on_the_road");
 
+    await trigger.click();
     await page.getByTestId("director-hop-campsite").click();
     await expect(body).toHaveAttribute("data-mode", "caravan");
     await expect(body).toHaveAttribute("data-caravan-scene", "campsite");
 
     // The collapsible corner drawer stays clear and keyboard-operable.
+    await trigger.click();
     await page.getByTestId("director-drawer-close").click();
     await expect(page.getByTestId("director-drawer")).toBeHidden();
     await expect(trigger).toHaveAttribute("aria-expanded", "false");
@@ -447,6 +507,96 @@ test.describe("1-Tap Demo Caravan & ?demo=1 Director Drawer", () => {
     await expect(page.getByTestId("director-drawer")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("director-drawer")).toBeHidden();
+
+    expectNoNumericCounters(await body.innerText());
+    expect(errors).toEqual([]);
+  });
+
+  test("Director cues inside Demo stay live across a full reload with fresh ids", async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    trackErrors(page, "reload", errors);
+    const body = page.locator("body");
+    const trigger = page.getByTestId("director-drawer-trigger");
+    const ameen = page.getByTestId("ameen-window");
+    const pill = page.getByTestId("welcome-kettle-pill");
+
+    await page.goto("/?demo=1&bots=0");
+    await expectCourtyard(page);
+    await enterDemoFromStation(page);
+
+    const firstLanternIds = new Set(
+      ((await body.getAttribute("data-caravan-lantern-ids")) ?? "").split(" ").filter(Boolean),
+    );
+    expect(firstLanternIds.size).toBeGreaterThan(0);
+
+    // Every cue works from inside the Demo Caravan itself.
+    await trigger.click();
+    await page.getByTestId("director-ameen").click();
+    await expect(ameen).toBeVisible({ timeout: 10_000 });
+    const firstWindowId = await body.getAttribute("data-ameen-window-id");
+    const firstCueLanternId = await body.getAttribute("data-ameen-lantern-id");
+    expect(firstWindowId).toBeTruthy();
+    expect(firstCueLanternId).toContain("demo-lantern-cue-");
+    await page.getByTestId("say-ameen").click();
+    await expect(page.getByTestId("say-ameen")).toContainText("Intention held");
+    await expect(ameen).toBeHidden({ timeout: 10_000 });
+
+    const demoPulses = Number((await body.getAttribute("data-warmth-pulses")) ?? "0");
+    await trigger.click();
+    await page.getByTestId("director-tea").click();
+    await expect(body).toHaveAttribute("data-hospitality", "Tea is shared");
+    await expect
+      .poll(async () => Number((await body.getAttribute("data-warmth-pulses")) ?? "0"))
+      .toBeGreaterThan(demoPulses);
+
+    await expect(pill).toBeVisible();
+    await pill.click();
+    await page.getByTestId("kettle-pour").click();
+    await expect(body).toHaveAttribute("data-kettle-tier", "idle");
+    await trigger.click();
+    await page.getByTestId("director-kettle").click();
+    await expect(pill).toBeVisible();
+    expect(isWarmKettleTier(await body.getAttribute("data-kettle-tier"))).toBe(true);
+
+    // A reload keeps the visitor's ledger, so without a fresh session nonce the
+    // next Demo lantern and Ameen Window would be silently suppressed.
+    await page.reload();
+    await expectCourtyard(page);
+    await enterDemoFromStation(page);
+
+    const secondLanternIds = ((await body.getAttribute("data-caravan-lantern-ids")) ?? "")
+      .split(" ")
+      .filter(Boolean);
+    expect(secondLanternIds.length).toBeGreaterThan(0);
+    expect(secondLanternIds.some((id) => firstLanternIds.has(id))).toBe(false);
+
+    await trigger.click();
+    await page.getByTestId("director-ameen").click();
+    await expect(ameen).toBeVisible({ timeout: 10_000 });
+    const secondWindowId = await body.getAttribute("data-ameen-window-id");
+    const secondCueLanternId = await body.getAttribute("data-ameen-lantern-id");
+    expect(secondWindowId).not.toBe(firstWindowId);
+    expect(secondCueLanternId).not.toBe(firstCueLanternId);
+    expect(firstLanternIds.has(secondCueLanternId!)).toBe(false);
+    await page.getByTestId("say-ameen").click();
+    await expect(page.getByTestId("say-ameen")).toContainText("Intention held");
+
+    const reloadedPulses = Number((await body.getAttribute("data-warmth-pulses")) ?? "0");
+    await trigger.click();
+    await page.getByTestId("director-tea").click();
+    await expect
+      .poll(async () => Number((await body.getAttribute("data-warmth-pulses")) ?? "0"))
+      .toBeGreaterThan(reloadedPulses);
+
+    await pill.click();
+    await page.getByTestId("kettle-pour").click();
+    await expect(body).toHaveAttribute("data-kettle-tier", "idle");
+    await trigger.click();
+    await page.getByTestId("director-kettle").click();
+    await expect(pill).toBeVisible();
+    expect(isWarmKettleTier(await body.getAttribute("data-kettle-tier"))).toBe(true);
 
     expectNoNumericCounters(await body.innerText());
     expect(errors).toEqual([]);

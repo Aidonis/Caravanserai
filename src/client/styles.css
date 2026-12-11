@@ -3282,13 +3282,14 @@ body.dock-receded .bottom-dock {
 .director-drawer-root {
   position: fixed;
   right: max(10px, var(--safe-right, 0px));
-  top: 48%;
+  /* The wrapper's top edge is fixed, so the trigger stays put while the panel
+     expands downwards. No translateY on this expanding wrapper. */
+  top: 50%;
   z-index: 20;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
   gap: 8px;
-  transform: translateY(-50%);
 }
 
 .director-drawer-root[hidden] {
@@ -3322,6 +3323,9 @@ body.dock-receded .bottom-dock {
   flex-direction: column;
   gap: 8px;
   width: min(224px, calc(100vw - 24px));
+  max-height: calc(50vh - 40px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 12px;
   border-radius: 18px;
   border: 1px solid rgba(245, 185, 99, 0.32);

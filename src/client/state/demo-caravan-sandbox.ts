@@ -13,6 +13,8 @@ import type { AvatarState, AvatarStyle, CaravanLantern, IntentionId } from "../.
 
 export interface DemoCaravanControllerInit {
   visitorSeed: string;
+  /** Fresh per-session suffix so ledgable ids never repeat across reloads. */
+  identityNonce?: string;
   now: number;
   selfDisplayName: string;
   selfStyle: AvatarStyle;
@@ -54,6 +56,7 @@ export function createDemoCaravanController(
 ): DemoCaravanController {
   let sandbox = createDemoCaravanSandbox({
     visitorSeed: init.visitorSeed,
+    identityNonce: init.identityNonce,
     now: init.now,
     selfDisplayName: init.selfDisplayName,
     selfStyle: init.selfStyle,

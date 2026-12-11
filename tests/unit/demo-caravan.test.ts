@@ -5,6 +5,9 @@ import { CARAVAN_MAX_MEMBERS, AMEEN_WINDOW_MS } from "../../src/shared/constants
 import {
   DEMO_COMPANION_MAX,
   DEMO_COMPANION_MIN,
+  DEMO_COMPANION_NAMES,
+  DEMO_KETTLE_HOST_NAMES,
+  buildDemoAmeenWindow,
   buildDemoKettleState,
   createDemoCaravanSandbox,
   cueDemoCompanionLantern,
@@ -23,19 +26,16 @@ const NOW = 1_760_000_000_000;
 
 const SELF_STYLE: AvatarStyle = { headwearId: 6, garmentId: 2, scarfId: 3, paletteId: 5 };
 
-function sandbox(seed = "judge-alpha"): DemoCaravanSandbox {
+function sandbox(seed = "judge-alpha", identityNonce?: string): DemoCaravanSandbox {
   return createDemoCaravanSandbox({
     visitorSeed: seed,
+    identityNonce,
     now: NOW,
     selfDisplayName: "Layla",
     selfStyle: SELF_STYLE,
     selfState: "travelling",
     quietMode: false,
   });
-}
-
-function clone<T>(value: T): T {
-  return JSON.parse(JSON.stringify(value)) as T;
 }
 
 describe("?demo=1 query detection", () => {
@@ -122,19 +122,69 @@ describe("Demo Caravan seeding", () => {
     expect(buildDemoKettleState(state.seed, NOW, "Layla")).toEqual(state.kettle);
   });
 
-  it("never mutates another visitor's sandbox", () => {
+  it("never mutates a sandbox in place and leaves another visitor untouched", () => {
     const alpha = sandbox("judge-alpha");
+    // Snapshot the original BEFORE any transition so an in-place mutation is
+    // caught even when the same object is passed back out.
+    const alphaBefore = structuredClone(alpha);
     const beta = sandbox("judge-beta");
-    const betaBefore = clone(beta);
+    const betaBefore = structuredClone(beta);
 
-    lightDemoSelfLantern(alpha, "family", "Iftar Glow", NOW);
-    cueDemoCompanionLantern(alpha, NOW);
+    const lit = lightDemoSelfLantern(alpha, "family", "Iftar Glow", NOW);
+    cueDemoCompanionLantern(lit.sandbox, NOW);
     pourDemoKettle(alpha);
     refillDemoKettle(alpha, NOW + 1_000);
+    updateDemoSelf(alpha, SELF_STYLE, "reading", true, "Mariam");
 
+    expect(alpha).toEqual(alphaBefore);
+    expect(lit.sandbox).not.toBe(alpha);
     expect(beta).toEqual(betaBefore);
     expect(alpha.snapshot.lanterns).not.toEqual(beta.snapshot.lanterns);
     expect(alpha.kettle).not.toEqual(betaBefore.kettle);
+  });
+
+  it("keeps kettle hosts strictly disjoint from online companions", () => {
+    const companions = new Set<string>(DEMO_COMPANION_NAMES);
+    expect(new Set(DEMO_KETTLE_HOST_NAMES).size).toBe(DEMO_KETTLE_HOST_NAMES.length);
+    for (const host of DEMO_KETTLE_HOST_NAMES) {
+      expect(companions.has(host)).toBe(false);
+    }
+  });
+
+  it("keeps the warm layout deterministic while identity ids are fresh per session", () => {
+    const first = sandbox("judge-alpha", "session-a");
+    const second = sandbox("judge-alpha", "session-b");
+
+    // The visual circle and every lit moment stay exactly the same.
+    expect(first.snapshot.members.map((member) => member.displayName)).toEqual(
+      second.snapshot.members.map((member) => member.displayName),
+    );
+    const view = (state: DemoCaravanSandbox) =>
+      state.snapshot.lanterns.map((lantern) => ({
+        displayName: lantern.displayName,
+        intentionId: lantern.intentionId,
+        prayerWindow: lantern.prayerWindow,
+        litAt: lantern.litAt,
+      }));
+    expect(view(first)).toEqual(view(second));
+
+    // But no ledgable id is reused across sessions.
+    expect(first.selfUserId).not.toBe(second.selfUserId);
+    expect(first.snapshot.lanterns.map((lantern) => lantern.id)).not.toEqual(
+      second.snapshot.lanterns.map((lantern) => lantern.id),
+    );
+    expect(first.snapshot.caravanId).not.toBe(second.snapshot.caravanId);
+
+    const window = (identityNonce: string) =>
+      buildDemoAmeenWindow({
+        seed: "director",
+        sequence: 1,
+        lanternId: `director-lantern-${identityNonce}-1`,
+        intentionId: "family",
+        now: NOW,
+        identityNonce,
+      });
+    expect(window("session-a").id).not.toBe(window("session-b").id);
   });
 });
 

@@ -142,27 +142,42 @@ export function createDirectorDrawer(
 
   trigger.addEventListener("click", () => setOpen(!open, true));
   closeButton.addEventListener("click", () => setOpen(false, false));
+  // Every cue folds the panel away after it fires, so the moment it triggered
+  // stays unobstructed while recording or judging.
+  panel.addEventListener("click", (event) => {
+    if (!(event.target instanceof Element)) return;
+    if (event.target.closest(".director-drawer__cue") !== null) setOpen(false, false);
+  });
 
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.key === "Escape" && open) setOpen(false, false);
   };
+  // Clicking anywhere outside the panel dismisses it, so the open drawer never
+  // blocks Campsite or Road fixtures during a recording session.
+  const onPointerDown = (event: PointerEvent): void => {
+    if (!open) return;
+    if (event.target instanceof Node && root.contains(event.target)) return;
+    setOpen(false, false);
+  };
   document.addEventListener("keydown", onKeyDown);
+  document.addEventListener("pointerdown", onPointerDown, true);
 
   syncChrome();
 
   return {
     setHidden(next) {
+      // Close before hiding so focus restoration and onOpenChange still run.
+      if (next && open) setOpen(false, false);
       hidden = next;
       root.hidden = hidden;
-      if (hidden && open) setOpen(false, false);
     },
     isOpen() {
       return open;
     },
     destroy() {
+      if (open) setOpen(false, false);
       document.removeEventListener("keydown", onKeyDown);
-      open = false;
-      syncChrome();
+      document.removeEventListener("pointerdown", onPointerDown, true);
       root.remove();
     },
   };

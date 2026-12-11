@@ -39,13 +39,16 @@ export const DEMO_COMPANION_NAMES = [
   "Safiya",
 ] as const;
 
-/** Separate warm hosts for the pre-warmed kettle, never the online companions. */
+/**
+ * Separate warm hosts for the pre-warmed kettle. Every name here is strictly
+ * disjoint from DEMO_COMPANION_NAMES, so a host can never be an online companion.
+ */
 export const DEMO_KETTLE_HOST_NAMES = [
   "Maryam",
   "Hamza",
-  "Safiya",
   "Omar",
   "Khadija",
+  "Ruqayya",
 ] as const;
 
 export const DEMO_COMPANION_MIN = 6;
@@ -69,12 +72,28 @@ export const DEMO_PRAYER_WINDOWS = [
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
 
+/**
+ * Identity ids carry a per-session nonce while the visual seed still comes from
+ * the visitor token, so a reload never reuses an id the localStorage Ameen
+ * ledger already recorded.
+ */
+function identitySuffix(identityNonce: string | undefined): string {
+  const trimmed = identityNonce?.trim() ?? "";
+  return trimmed.length > 0 ? `-${trimmed}` : "";
+}
+
 /** Offsets chosen so a demo circle always shows radiant, warm and soft ember. */
 const DEMO_LANTERN_AGES_MS = [10 * MINUTE, 45 * MINUTE, 80 * MINUTE, 150 * MINUTE, 5 * HOUR, 9 * HOUR, 30 * MINUTE] as const;
 
 export interface DemoCaravanInit {
   /** Per-visitor seed (the anonymous token) so two judges never share a circle. */
   visitorSeed: string;
+  /**
+   * Fresh per-session identity suffix. It never changes the deterministic
+   * visual seed, but it keeps every lantern and Ameen Window id unique across
+   * reloads so the local ledger cannot suppress a new session's moment.
+   */
+  identityNonce?: string;
   /** Injected wall-clock time; the domain never reads Date.now() itself. */
   now: number;
   selfDisplayName: string;
@@ -86,6 +105,8 @@ export interface DemoCaravanInit {
 export interface DemoCaravanSandbox {
   /** Stable numeric seed derived from the visitor seed. */
   seed: number;
+  /** Per-session identity suffix woven into every ledgable id. */
+  identityNonce: string;
   selfUserId: string;
   snapshot: CaravanSnapshot;
   kettle: WelcomeKettleState;
@@ -185,6 +206,7 @@ export function demoVisitorDisplayName(savedDisplayName: string | null | undefin
 
 function buildCompanions(
   seed: number,
+  identity: string,
   selfStyle: AvatarStyle,
   selfDisplayName: string,
 ): CaravanMemberView[] {
@@ -201,7 +223,7 @@ function buildCompanions(
   return Array.from({ length: count }, (_, index) => {
     const name = availableNames[(nameStart + index) % availableNames.length]!;
     return {
-      userId: `demo-companion-${seed}-${index}`,
+      userId: `demo-companion-${seed}${identity}-${index}`,
       displayName: name,
       avatarStyle: styles[index]!,
       slotIndex: index + 1,
@@ -215,6 +237,7 @@ function buildCompanions(
 
 function buildLanterns(
   seed: number,
+  identity: string,
   companions: readonly CaravanMemberView[],
   now: number,
 ): CaravanLantern[] {
@@ -222,7 +245,7 @@ function buildLanterns(
   const windowStart = Math.abs(Math.trunc(seed) >>> 5) % DEMO_PRAYER_WINDOWS.length;
 
   return companions.map((member, index) => ({
-    id: `demo-lantern-${seed}-${index}`,
+    id: `demo-lantern-${seed}${identity}-${index}`,
     userId: member.userId,
     displayName: member.displayName,
     avatarStyle: member.avatarStyle,
@@ -235,7 +258,8 @@ function buildLanterns(
 /** Build one isolated, pre-populated Demo Caravan for a single visitor. */
 export function createDemoCaravanSandbox(init: DemoCaravanInit): DemoCaravanSandbox {
   const seed = hashDemoVisitorSeed(init.visitorSeed);
-  const selfUserId = `demo-self-${seed}`;
+  const identity = identitySuffix(init.identityNonce);
+  const selfUserId = `demo-self-${seed}${identity}`;
   const selfDisplayName = demoVisitorDisplayName(init.selfDisplayName);
   const self: CaravanMemberView = {
     userId: selfUserId,
@@ -247,21 +271,22 @@ export function createDemoCaravanSandbox(init: DemoCaravanInit): DemoCaravanSand
     quietMode: init.quietMode === true,
     isKeeper: true,
   };
-  const companions = buildCompanions(seed, init.selfStyle, selfDisplayName);
+  const companions = buildCompanions(seed, identity, init.selfStyle, selfDisplayName);
   const members = [self, ...companions].slice(0, CARAVAN_MAX_MEMBERS);
   const snapshot: CaravanSnapshot = {
-    caravanId: `demo-caravan-${seed}`,
+    caravanId: `demo-caravan-${seed}${identity}`,
     name: CARAVAN_COPY.demoCaravanName,
     inviteCode: "",
     inviteExpiresAt: 0,
     keeperUserId: selfUserId,
     pendingKeeperHandoff: null,
     members,
-    lanterns: buildLanterns(seed, companions, init.now),
+    lanterns: buildLanterns(seed, identity, companions, init.now),
   };
 
   return {
     seed,
+    identityNonce: init.identityNonce?.trim() ?? "",
     selfUserId,
     snapshot,
     kettle: buildDemoKettleState(seed, init.now, selfDisplayName),
@@ -276,9 +301,10 @@ export function buildDemoAmeenWindow(options: {
   lanternId: string;
   intentionId: IntentionId;
   now: number;
+  identityNonce?: string;
 }): AmeenWindowState {
   return {
-    id: `demo-ameen-${options.seed}-${options.sequence}`,
+    id: `demo-ameen-${options.seed}${identitySuffix(options.identityNonce)}-${options.sequence}`,
     lanternId: options.lanternId,
     intentionId: options.intentionId,
     startedAt: options.now,
@@ -311,7 +337,7 @@ export function lightDemoSelfLantern(
   if (!self) throw new Error("Demo Caravan is missing its visitor");
   const sequence = sandbox.sequence + 1;
   const lantern: CaravanLantern = {
-    id: `demo-lantern-self-${sandbox.seed}-${sequence}`,
+    id: `demo-lantern-self-${sandbox.seed}${identitySuffix(sandbox.identityNonce)}-${sequence}`,
     userId: self.userId,
     displayName: self.displayName,
     avatarStyle: self.avatarStyle,
@@ -332,6 +358,7 @@ export function lightDemoSelfLantern(
       lanternId: lantern.id,
       intentionId,
       now,
+      identityNonce: sandbox.identityNonce,
     }),
   };
 }
@@ -354,7 +381,7 @@ export function cueDemoCompanionLantern(
   const prayerWindow =
     DEMO_PRAYER_WINDOWS[(Math.abs(sandbox.seed >>> 3) + sequence) % DEMO_PRAYER_WINDOWS.length]!;
   const lantern: CaravanLantern = {
-    id: `demo-lantern-cue-${sandbox.seed}-${sequence}`,
+    id: `demo-lantern-cue-${sandbox.seed}${identitySuffix(sandbox.identityNonce)}-${sequence}`,
     userId: companion.userId,
     displayName: companion.displayName,
     avatarStyle: companion.avatarStyle,
@@ -375,6 +402,7 @@ export function cueDemoCompanionLantern(
       lanternId: lantern.id,
       intentionId: intention,
       now,
+      identityNonce: sandbox.identityNonce,
     }),
   };
 }

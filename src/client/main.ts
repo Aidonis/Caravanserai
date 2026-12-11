@@ -31,9 +31,7 @@ import {
 import { CARAVAN_COPY, COPY, caravanDepartureCopy } from "../shared/copy";
 import {
   buildDemoAmeenWindow,
-  buildDemoKettleState,
   demoVisitorDisplayName,
-  hashDemoVisitorSeed,
   isDirectorDrawerEnabled,
   type DemoCaravanSandbox,
 } from "../shared/demo-caravan";
@@ -158,6 +156,10 @@ let showCaravanNames = loadShowCaravanNames();
 let audioPreferences: AudioPreferences = loadAudioPreferences();
 let audioCueEvents = 0;
 const anonToken = ensureAnonToken();
+// A fresh identity suffix for this page session: the visual demo seed stays
+// stable, but every Demo and Director id is new, so the localStorage Ameen
+// ledger can never suppress a repeat visit's lantern or window.
+const demoSessionNonce = crypto.randomUUID().slice(0, 8);
 
 const soundscape = createSoundscape({
   preferences: audioPreferences,
@@ -417,6 +419,13 @@ function hookIndexForLantern(lanternId: string): number | null {
   return index >= 0 ? index : null;
 }
 
+/** One writer for the local re-kindling ledger and its calm state attributes. */
+function recordRekindle(lanternId: string): void {
+  rekindledEvents += 1;
+  document.body.dataset.rekindledEvents = String(rekindledEvents);
+  document.body.dataset.rekindledLanternId = lanternId;
+}
+
 /**
  * A quiet once-per-lantern Say Ameen from the inspect card or a board row.
  * It marks the local ledger, plays one re-kindling shimmer and never opens a
@@ -436,9 +445,7 @@ function rekindleLantern(lantern: StationLantern): void {
   } else {
     stationScene.rekindleLantern(hookIndexForLantern(lantern.id));
   }
-  rekindledEvents += 1;
-  document.body.dataset.rekindledEvents = String(rekindledEvents);
-  document.body.dataset.rekindledLanternId = lantern.id;
+  recordRekindle(lantern.id);
   inspectUi?.markGiven(lantern.id);
   boardUi?.markGiven(lantern.id);
 }
@@ -450,9 +457,7 @@ function applyRemoteRekindle(lanternId: string): void {
     stationScene.rekindleLantern(hookIndexForLantern(lanternId));
   }
   inspectUi?.pulseRekindle(lanternId);
-  rekindledEvents += 1;
-  document.body.dataset.rekindledEvents = String(rekindledEvents);
-  document.body.dataset.rekindledLanternId = lanternId;
+  recordRekindle(lanternId);
 }
 
 function openLanternBoard(): void {
@@ -655,9 +660,6 @@ function syncAmeenLayout(): void {
   document.body.classList.toggle("ameen-sheet-open", sheetOpen);
   document.body.classList.toggle("ameen-wheel-open", wheelOpen);
   document.body.classList.toggle("inspect-open", inspectOpen);
-  // The Director is a corner panel, not a sheet; the class only records that
-  // layout was recomputed with it open so future overlays can avoid it.
-  document.body.classList.toggle("director-open", directorDrawer?.isOpen() === true);
   // The scene pill and dock are one thumb-zone unit and recede together.
   document.body.classList.toggle("dock-receded", sheetOpen || wheelOpen);
 }
@@ -755,12 +757,17 @@ function pulseWarmth(label?: string): void {
   if (label) showHospitality(label);
 }
 
-function passTea(): void {
-  // One tap, no target-picking: fire-and-forget to the Courtyard or Caravan.
+/** The purely local tea moment: chime and warmth, no room broadcast. */
+function passTeaLocally(): void {
   lastLocalTeaAt = performance.now();
-  wsClient.send({ type: "pass_tea" });
   soundscape.playTeaTriad("local");
   pulseWarmth(COPY.teaShared);
+}
+
+function passTea(): void {
+  // One tap, no target-picking: fire-and-forget to the Courtyard or Caravan.
+  passTeaLocally();
+  wsClient.send({ type: "pass_tea" });
 }
 
 /**
@@ -1212,11 +1219,11 @@ function renderCaravanPresence(snapshot: CaravanSnapshot): void {
 }
 
 /** Commit a snapshot that the drawer already rendered itself. */
-function commitCaravanSnapshot(next: CaravanSnapshot): void {
+function commitCaravanSnapshot(next: CaravanSnapshot, litLanternId: string | null = null): void {
   caravan = next;
   if (mode === "caravan") hud?.setPlace(next.name, COPY.caravanMode);
   renderCaravanPresence(next);
-  syncCaravanLanterns(next.lanterns);
+  syncCaravanLanterns(next.lanterns, litLanternId);
 }
 
 /** Live snapshot: update the scene chrome and any open drawer together. */
@@ -1464,6 +1471,16 @@ ameen = createAmeenWindow(ameenRoot, {
   onSayAmeen(next) {
     // One visitor answers each lantern once; the local ledger survives reloads.
     if (!ameenLedger.mark(next.lanternId)) return;
+    if (demoMode) {
+      // A Demo Caravan has no socket, so the collective response is simulated
+      // locally: warmth, a re-kindling shimmer and the same key-locked wave.
+      roadScene?.pulseAmeen(2);
+      roadScene?.rekindleLantern(next.lanternId);
+      soundscape.playAmeenWave(next.intentionId, 2);
+      recordRekindle(next.lanternId);
+      inspectUi?.markGiven(next.lanternId);
+      return;
+    }
     wsClient.send({ type: "say_ameen", windowId: next.id, lanternId: next.lanternId });
   },
 });
@@ -1729,7 +1746,9 @@ if (isDirectorDrawerEnabled(window.location.search)) {
       directorCueAmeen();
     },
     onPassTea() {
-      passTea();
+      // The Director is a recording instrument: cue the local warmth ripple
+      // without broadcasting tea or warming real members' kettles.
+      passTeaLocally();
     },
     onRefillKettle() {
       directorRefillKettle();
@@ -2102,11 +2121,9 @@ function syncDemoChrome(): void {
  * touches the Worker: the snapshot, lanterns and kettle stay on this device.
  */
 function applyDemoSandbox(sandbox: DemoCaravanSandbox, litLanternId: string | null = null): void {
-  caravan = sandbox.snapshot;
   if (mode !== "caravan") return;
+  commitCaravanSnapshot(sandbox.snapshot, litLanternId);
   roadScene?.applyCaravan(sandbox.snapshot, caravanSelfId);
-  syncCaravanLanterns(sandbox.snapshot.lanterns, litLanternId);
-  renderCaravanPresence(sandbox.snapshot);
   caravans?.refresh(sandbox.snapshot);
   applyWelcomeKettle(sandbox.kettle);
 }
@@ -2135,6 +2152,7 @@ function enterDemoCaravan(): void {
   if (!demoController) {
     demoController = createDemoCaravanController({
       visitorSeed: anonToken,
+      identityNonce: demoSessionNonce,
       now: Date.now(),
       selfDisplayName: demoVisitorDisplayName(signedInUser?.displayName),
       selfStyle: avatarStyle,
@@ -2159,7 +2177,6 @@ function enterDemoCaravan(): void {
   syncDemoChrome();
   const sandbox = demoController.state();
   caravanSelfId = sandbox.selfUserId;
-  caravan = sandbox.snapshot;
 
   applyModeChrome("caravan");
   applyStationChrome();
@@ -2194,26 +2211,27 @@ function directorCueAmeen(): void {
   const ameenWindow = buildDemoAmeenWindow({
     seed: "director",
     sequence: directorCueSequence,
-    lanternId: `director-lantern-${directorCueSequence}`,
+    lanternId: `director-lantern-${demoSessionNonce}-${directorCueSequence}`,
     intentionId,
     now,
+    identityNonce: demoSessionNonce,
   });
   selfLitLanternId = null;
   applyAmeenWindow(ameenWindow);
   soundscape.playWarmHum();
 }
 
-/** The Director's refill warms the active Caravan kettle, or hops into Demo. */
+/**
+ * The Director's refill warms the Demo kettle. From Station, or from a real
+ * signed-in Caravan, it hops cleanly into the isolated Demo sandbox (stashing
+ * the real Caravan) rather than injecting synthetic hosts into live members.
+ */
 function directorRefillKettle(): void {
   const now = Date.now();
-  if (mode !== "caravan" || !caravan) {
-    enterDemoCaravan();
-  }
+  if (!demoMode) enterDemoCaravan();
   if (demoMode && demoController) {
     applyDemoSandbox(demoController.refillKettle(now));
-    return;
   }
-  applyWelcomeKettle(buildDemoKettleState(hashDemoVisitorSeed(anonToken), now));
 }
 
 /** Instant hops: Station leaves Demo cleanly; the two Caravan scenes enter it. */
@@ -2376,12 +2394,8 @@ function switchMode(next: ModeId): void {
   if (demoMode) return;
 
   if (!signedInUser) {
-    // A visitor who already tasted a Demo Caravan can step straight back in;
-    // otherwise the Start or Join sheet (with the 1-Tap Demo option) opens.
-    if (demoController) {
-      enterDemoCaravan();
-      return;
-    }
+    // Never trap a visitor inside Demo: the switcher opens Start or Join, whose
+    // 1-Tap Demo option returns to the warm in-memory sandbox when they want it.
     caravans?.openStartOrJoin();
     return;
   }
@@ -2389,10 +2403,6 @@ function switchMode(next: ModeId): void {
   if (!caravan) {
     if (signedInUser.caravanId) {
       void loadCaravanAndEnter();
-      return;
-    }
-    if (demoController) {
-      enterDemoCaravan();
       return;
     }
     caravans?.openStartOrJoin();
