@@ -58,6 +58,7 @@ import type {
   VisitorSnapshot,
 } from "../shared/types";
 import {
+  type AvatarArtMode,
   createCaravanRoadScene,
   type CaravanRoadMemberTarget,
   type CaravanRoadScene,
@@ -262,6 +263,15 @@ const browserTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const autoResolution = resolveStationFromTimeZone(browserTimeZone);
 /** BuildGood judges may append ?bots=0 for a completely clean Courtyard. */
 const ambientBotsParam = new URLSearchParams(window.location.search).get("bots");
+
+/**
+ * ?art=sprites swaps the faceted silhouettes for Paper Mario style cutout
+ * sheets. It is an art-direction experiment, so the mesh look stays the
+ * default and every existing scene keeps its current behaviour.
+ */
+const avatarArtParam: AvatarArtMode =
+  new URLSearchParams(window.location.search).get("art") === "sprites" ? "sprite" : "mesh";
+document.body.dataset.avatarArt = avatarArtParam;
 
 let preferredStationId: StationId | null = loadPreferredStationId();
 let horizonPillMode = loadHorizonPillMode();
@@ -1026,6 +1036,7 @@ function openCaravanLanternAt(
 function ensureRoadScene(): CaravanRoadScene {
   if (roadScene) return roadScene;
   roadScene = createCaravanRoadScene(caravanCanvas, {
+    artMode: avatarArtParam,
     onSelfTarget(target) {
       lastRoadSelfTarget = target;
       updateGlint();

@@ -37,6 +37,7 @@ import type {
   CaravanSnapshot,
 } from "../../shared/types";
 import { AVATAR_NATURAL_HEIGHT, createAvatarMesh, disposeAvatar, setAvatarAtmosphere } from "./avatar-mesh";
+import { createAvatarSprite } from "./avatar-sprite";
 import type { DiegeticHitTarget } from "./diegetic-hit";
 import { createCampsiteStaging, type CampsiteStaging } from "./campsite-scene";
 import { createDuaLanternMesh, type DuaLanternMesh } from "./lantern-mesh";
@@ -120,7 +121,15 @@ export interface CaravanLanternHit {
   distance: number;
 }
 
+/**
+ * Which traveler sheet the scene draws. "mesh" is the faceted 3D silhouette,
+ * "sprite" the Paper Mario style cutout experiment behind ?art=sprites.
+ */
+export type AvatarArtMode = "mesh" | "sprite";
+
 export interface CaravanRoadSceneOptions {
+  /** Defaults to "mesh"; the paper cutout experiment opts in explicitly. */
+  artMode?: AvatarArtMode;
   onSelfTarget?(target: DiegeticHitTarget | null): void;
   onTeaTarget?(target: DiegeticHitTarget | null): void;
   onLanternTarget?(target: DiegeticHitTarget | null): void;
@@ -267,6 +276,7 @@ export function createCaravanRoadScene(
 ): CaravanRoadScene {
   const stage: StageRenderer = createStageRenderer(canvas);
   const { renderer, scene } = stage;
+  const artMode: AvatarArtMode = options.artMode ?? "mesh";
 
   // ---------- Live sky + painted plate ----------
   const skyMaterial = createSkyMaterial();
@@ -820,6 +830,20 @@ export function createCaravanRoadScene(
     return nx < CARAVAN_STAGE.width / 2 ? 0.32 : -0.32;
   };
 
+  /**
+   * A faceted mesh can take a full yaw; a flat paper sheet would disappear edge
+   * on, so the sprite turns a yaw into a shallow card twist plus a mirror.
+   */
+  const applyFacing = (group: THREE.Group, nx: number, resting: boolean): void => {
+    const angle = facingFor(nx, resting);
+    const setFacing = group.userData.setFacing as ((next: number) => void) | undefined;
+    if (setFacing) {
+      setFacing(angle);
+      return;
+    }
+    group.rotation.y = angle;
+  };
+
   interface MemberPlacement {
     x: number;
     y: number;
@@ -908,6 +932,19 @@ export function createCaravanRoadScene(
     });
   };
 
+  /**
+   * Cutout sheets are flat and unlit, so the additive companion aura reads as a
+   * ghost glow around the paper. Mesh silhouettes keep it; sprites do not.
+   */
+  const auraFor = (member: CaravanMemberView): number => {
+    if (!member.online) return 0;
+    return artMode === "sprite" ? 0 : 0.34;
+  };
+
+  /** Wide cutouts crowd the procession, so they stand a little smaller. */
+  const avatarScaleFor = (scale: number): number =>
+    ROAD_AVATAR_SCALE * scale * (artMode === "sprite" ? 0.9 : 1);
+
   const buildAvatar = (
     member: CaravanMemberView,
     position: {
@@ -923,20 +960,27 @@ export function createCaravanRoadScene(
     isSelf: boolean,
     phase: number,
   ): AvatarEntry => {
-    const group = createAvatarMesh(member.avatarStyle, isSelf, {
-      avatarState: member.avatarState,
-      quietMode: member.quietMode,
-    });
+    const group =
+      artMode === "sprite"
+        ? createAvatarSprite(member.avatarStyle, isSelf, {
+            avatarState: member.avatarState,
+            quietMode: member.quietMode,
+          })
+        : createAvatarMesh(member.avatarStyle, isSelf, {
+            avatarState: member.avatarState,
+            quietMode: member.quietMode,
+          });
     group.position.set(position.x, position.y, position.z);
-    group.scale.setScalar(ROAD_AVATAR_SCALE * position.scale);
-    group.rotation.y = facingFor(position.nx, resting);
+    group.scale.setScalar(avatarScaleFor(position.scale));
+    applyFacing(group, position.nx, resting);
+    group.userData.walkPhase = phase;
 
     const aura = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: glowTexture,
         color: member.quietMode ? 0xa8c8ff : 0xffc478,
         transparent: true,
-        opacity: member.online ? 0.34 : 0,
+        opacity: auraFor(member),
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       }),
@@ -1024,12 +1068,11 @@ export function createCaravanRoadScene(
         entry.targetX = position.x;
         entry.targetY = position.y;
         entry.targetZ = position.z;
-        const targetScale = ROAD_AVATAR_SCALE * position.scale;
-        entry.group.scale.setScalar(targetScale);
-        entry.group.rotation.y = facingFor(position.nx, resting);
+        entry.group.scale.setScalar(avatarScaleFor(position.scale));
+        applyFacing(entry.group, position.nx, resting);
         const auraMaterial = entry.aura.material as THREE.SpriteMaterial;
         auraMaterial.color.setHex(effective.quietMode ? 0xa8c8ff : 0xffc478);
-        auraMaterial.opacity = effective.online ? 0.34 : 0;
+        auraMaterial.opacity = auraFor(effective);
       }
     });
 
@@ -1426,8 +1469,14 @@ export function createCaravanRoadScene(
         entry.group.position.y = baseY + Math.sin(elapsed * 1.05 + entry.phase) * 0.045;
         entry.group.rotation.z = Math.sin(elapsed * 1.2 + entry.phase) * (entry.resting ? 0.015 : 0.025);
       }
+      // Paper sheets step through baked stride frames instead of tweening.
+      const animateSheet = entry.group.userData.animate as
+        | ((now: number, moving: boolean) => void)
+        | undefined;
+      animateSheet?.(elapsed, walking);
+
       const aura = entry.aura.material as THREE.SpriteMaterial;
-      if (entry.member.online) {
+      if (entry.member.online && artMode !== "sprite") {
         aura.opacity = 0.28 + 0.08 * Math.sin(elapsed * 2 + entry.phase);
       }
     }
