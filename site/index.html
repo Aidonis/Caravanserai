@@ -1,0 +1,516 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Project: Caravan — Zero-Guilt Ramadan Social Presence</title>
+  <meta name="description" content="A cozy, zero-guilt Ramadan social presence game where private Caravans travel together and gather at regional Stations across a live five-prayer sky." />
+  <meta name="theme-color" content="#08070e" />
+  <link rel="canonical" href="https://aidonis.github.io/Caravanserai/" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2308070e'/%3E%3Cg transform='translate(16 16)' fill='none' stroke='%23f5b963' stroke-width='1.8'%3E%3Crect x='-7' y='-7' width='14' height='14' rx='1'/%3E%3Crect x='-7' y='-7' width='14' height='14' rx='1' transform='rotate(45)'/%3E%3Ccircle r='2.5' fill='%23f5b963' stroke='none'/%3E%3C/g%3E%3C/svg%3E" />
+
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Project: Caravan — Zero-Guilt Ramadan Social Presence" />
+  <meta property="og:description" content="A cozy, zero-guilt Ramadan social presence game where private Caravans travel together and gather at regional Stations across a live five-prayer sky." />
+  <meta property="og:url" content="https://aidonis.github.io/Caravanserai/" />
+  <meta property="og:image" content="https://aidonis.github.io/Caravanserai/assets/og-card.jpg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Project: Caravan — Zero-Guilt Ramadan Social Presence" />
+  <meta name="twitter:description" content="A cozy, zero-guilt Ramadan social presence game where private Caravans travel together and gather at regional Stations across a live five-prayer sky." />
+  <meta name="twitter:image" content="https://aidonis.github.io/Caravanserai/assets/og-card.jpg" />
+
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top">
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+          <g transform="translate(16 16)" fill="none" stroke="#f5b963" stroke-width="1.8">
+            <rect x="-7" y="-7" width="14" height="14" rx="1" />
+            <rect x="-7" y="-7" width="14" height="14" rx="1" transform="rotate(45)" />
+            <circle r="2.6" fill="#f5b963" stroke="none" />
+          </g>
+        </svg>
+        <span>Project: Caravan</span>
+        <span class="brand-tag">Working Title</span>
+      </a>
+
+      <nav class="site-nav" aria-label="Primary">
+        <a class="nav-link" href="#live-frame">Live Frame</a>
+        <a class="nav-link" href="#ethos">Ethos</a>
+        <a class="nav-link" href="#modes">Two Modes</a>
+        <a class="nav-link" href="#prototypes">Prototypes</a>
+        <a class="nav-link" href="#roadmap">Roadmap</a>
+        <a class="nav-link nav-link--github" href="https://github.com/Aidonis/Caravanserai" target="_blank" rel="noreferrer">GitHub ↗</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero & Live Interactive Frame -->
+    <section class="hero" id="live-frame">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <p class="eyebrow">BuildGood Vertical Slice · Ramadan Co-Presence</p>
+          <h1>Companionship across Ramadan, without streaks or guilt.</h1>
+          <p class="hero-lead">
+            <strong>Project: Caravan</strong> is a cozy, zero-guilt Ramadan social presence game for mobile browsers. Small private <strong>Caravans</strong> travel together across twilight dunes while regional <strong>Stations</strong> gather neighbors under a live five-prayer sky.
+          </p>
+          <p class="hero-sub">
+            Open it from an invite link in seconds — whether for a 10-second check-in to warm the kettle and say Ameen, or an hour of quiet companionship beside the hearth.
+          </p>
+
+          <div class="hero-actions">
+            <button type="button" class="btn btn-primary" id="hero-light-btn">Light a Lantern in the Frame</button>
+            <a class="btn btn-secondary" href="./prototypes/courtyard-final-frame.html?variant=B" target="_blank" rel="noreferrer">Open Full Lab ↗</a>
+            <a class="btn btn-ghost" href="#roadmap">Read the Roadmap</a>
+          </div>
+
+          <ul class="highlight-grid">
+            <li class="highlight-card">
+              <span class="highlight-title">Zero-Install 9:16 Web App</span>
+              <p class="highlight-desc">Built mobile-first for instant QR sharing, with 1-tap hospitality and diegetic world fixtures even with the HUD hidden.</p>
+            </li>
+            <li class="highlight-card">
+              <span class="highlight-title">Live 5-Prayer &amp; Hijri Sky</span>
+              <p class="highlight-desc">12 Oklab atmosphere keyframes blend across Suhoor Glow, Fajr, Duha, Dhuhr, Asr, Iftar Glow, Maghrib, and lunar nights.</p>
+            </li>
+            <li class="highlight-card">
+              <span class="highlight-title">0 KB Procedural Web Audio</span>
+              <p class="highlight-desc">Scene Ambience beds, key-locked D4–E5 chimes, and a wordless vocal-formant Warm Hum synthesized live on device.</p>
+            </li>
+            <li class="highlight-card">
+              <span class="highlight-title">Cloudflare Workers + DOs</span>
+              <p class="highlight-desc">Real-time presence across regional Courtyards and persistent private Caravans powered by Durable Objects and D1.</p>
+            </li>
+          </ul>
+        </div>
+
+        <div class="stage-column">
+          <div class="proto-tabs" role="tablist" aria-label="Interactive prototype selector">
+            <button type="button" class="proto-tab" role="tab" aria-selected="true" data-proto="courtyard">
+              Courtyard #14
+            </button>
+            <button type="button" class="proto-tab" role="tab" aria-selected="false" data-proto="caravan">
+              Caravan #18
+            </button>
+            <button type="button" class="proto-tab" role="tab" aria-selected="false" data-proto="lanterns">
+              Lanterns #13
+            </button>
+          </div>
+
+          <div class="phone-bezel">
+            <iframe
+              id="live-proto-frame"
+              title="Interactive Project: Caravan Final Frame Prototype"
+              src="./prototypes/courtyard-final-frame.html?variant=B&amp;embed=1"
+              loading="eager"
+            ></iframe>
+          </div>
+
+          <div class="stage-controls">
+            <div class="sky-bar" id="sky-controls-bar">
+              <span class="sky-bar-label">Shift the Courtyard sky</span>
+              <div class="sky-pills" role="group" aria-label="Time of day presets">
+                <button type="button" class="sky-pill" data-hour="4.55">Suhoor</button>
+                <button type="button" class="sky-pill" data-hour="5.55">Fajr</button>
+                <button type="button" class="sky-pill" data-hour="12.6">Dhuhr</button>
+                <button type="button" class="sky-pill is-active" data-hour="18.72">Iftar</button>
+                <button type="button" class="sky-pill" data-hour="19.25">Maghrib</button>
+                <button type="button" class="sky-pill" data-hour="21.8">Isha</button>
+              </div>
+            </div>
+
+            <div class="stage-meta">
+              <p class="stage-hint" id="stage-hint">
+                Tap a glowing wall lantern, open the Light wheel, pass Tea &amp; Dates, or toggle Quiet Mode right inside the frame.
+              </p>
+              <a class="full-lab-link" id="full-lab-link" href="./prototypes/courtyard-final-frame.html?variant=B" target="_blank" rel="noreferrer">
+                Full Controls ↗
+              </a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Problem & Zero-Guilt Ethos -->
+    <section class="section" id="ethos">
+      <div class="container">
+        <div class="section-header">
+          <p class="eyebrow">The Pitch · Zero-Guilt Ethos</p>
+          <h2>Designed so nobody ever feels behind.</h2>
+          <p class="section-lead">
+            Ramadan is deeply communal, yet many Muslims experience much of the month physically alone across time zones or between prayers. Existing apps turn worship into solitary checklists and fragile streak chains; general feeds add noise and performative pressure. Project: Caravan keeps the warmth and leaves the guilt behind.
+          </p>
+        </div>
+
+        <div class="ethos-grid">
+          <article class="ethos-card">
+            <span class="ethos-index">01 · Hospitality</span>
+            <h3>Present-Tense Warmth</h3>
+            <p>Every gesture lands in the moment with calm, immediate feedback — never a backlog of obligations.</p>
+            <div class="ethos-example">“Tea is shared” · “The kettle is steaming warmly”</div>
+          </article>
+
+          <article class="ethos-card">
+            <span class="ethos-index">02 · Presence</span>
+            <h3>No Absence Shaming</h3>
+            <p>Travelers who step out keep their full warm cloak in the midground. Nobody is ever greyed out or stamped with elapsed time.</p>
+            <div class="ethos-example">Never “Welcome back!” · Never “last seen”</div>
+          </article>
+
+          <article class="ethos-card">
+            <span class="ethos-index">03 · Quiet Care</span>
+            <h3>Zero Numeric Counters</h3>
+            <p>No streaks, no tallies, and no red timers. The Welcome Kettle speaks in qualitative tiers and lanterns soften gently over hours.</p>
+            <div class="ethos-example">Gently Warm · Steaming · Brimming</div>
+          </article>
+
+          <article class="ethos-card">
+            <span class="ethos-index">04 · Equal Seating</span>
+            <h3>Activity, Never Disclosure</h3>
+            <p>Choose from six equal Avatar States — Travelling, Resting, Reading, Reflecting, Cooking, or Working. Resting in the Howdah asks no questions.</p>
+            <div class="ethos-example">“Resting in the howdah” — open to anyone</div>
+          </article>
+
+          <article class="ethos-card">
+            <span class="ethos-index">05 · Focus</span>
+            <h3>Quiet Mode &amp; Diegetic World</h3>
+            <p>Quiet Mode mutes incoming Social Resonance while keeping local Scene Ambience alive, and every interaction works with the HUD completely hidden.</p>
+            <div class="ethos-example">Pure 2.5D courtyard &amp; dunes with zero chrome</div>
+          </article>
+
+          <article class="ethos-card">
+            <span class="ethos-index">06 · Momentum</span>
+            <h3>Always Moving Forward</h3>
+            <p>A Caravan never stalls or slips backward. Whether a circle gathers every night or checks in briefly, the road keeps opening ahead.</p>
+            <div class="ethos-example">10-second check-in = full emotional weight</div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Two Seamless Modes -->
+    <section class="section" id="modes">
+      <div class="container">
+        <div class="section-header">
+          <p class="eyebrow">Two Seamless Modes</p>
+          <h2>Gather with your region, or travel with your circle.</h2>
+          <p class="section-lead">
+            Switch freely at any time between the public regional <strong>Station</strong> and your private <strong>Caravan</strong>. Both mirror the same 1-tap rituals while serving different rhythms of companionship.
+          </p>
+        </div>
+
+        <div class="modes-grid">
+          <article class="mode-card">
+            <div class="mode-head">
+              <h3>Station &amp; Courtyard</h3>
+              <span class="mode-badge">Public · Up to 30 per Courtyard</span>
+            </div>
+            <p class="mode-desc">
+              Twelve regional hubs from Los Angeles to Sydney bring neighbors sharing the same daylight and prayer rhythm into open-front hexagonal <strong>Majlis</strong> clusters — completely anonymous and free of text chat.
+            </p>
+            <ul class="mode-list">
+              <li><strong>Suhoor Glow &amp; Iftar Glow:</strong> Heightened pre-dawn and sunset warmth paired with an AlAdhan prayer clock and real Hijri lunar phase.</li>
+              <li><strong>Wall of 16 Dua Lanterns:</strong> Curated intentions hang along the arches and softly fade across a rolling 24-hour Station ledger.</li>
+              <li><strong>Collective Ameen Window:</strong> Lighting a lantern opens a brief, pressure-free window where neighbors tap <em>Say Ameen</em> together.</li>
+            </ul>
+            <div class="plate-strip plate-strip--single">
+              <button
+                type="button"
+                class="plate-btn"
+                data-lightbox-src="./prototypes/prototype-assets/station-asym.jpg"
+                data-lightbox-title="Station Asymmetric Courtyard Plate"
+                data-lightbox-alt="Illustrated dusk courtyard with open-front Majlis seating, central fountain, and hanging brass lanterns"
+              >
+                <img src="./prototypes/prototype-assets/station-asym.jpg" alt="Station Courtyard painted plate with Majlis seating and lanterns" loading="lazy" />
+                <span class="plate-caption">Station Courtyard plate (click to inspect)</span>
+              </button>
+            </div>
+          </article>
+
+          <article class="mode-card">
+            <div class="mode-head">
+              <h3>Caravan</h3>
+              <span class="mode-badge">Private · 1 to 8 Travelers</span>
+            </div>
+            <p class="mode-desc">
+              An invite-only circle usable solo from day one. Each member views the Caravan either <strong>On the Road</strong> across sunlit dunes or gathered around the fire at the <strong>Campsite</strong>.
+            </p>
+            <ul class="mode-list">
+              <li><strong>On the Road &amp; Campsite:</strong> Local scene switching lets one friend sit by the kettle while another walks the dunes or rides in the Howdah.</li>
+              <li><strong>Welcome Kettle:</strong> Passing Tea &amp; Dates warms the kettle for travelers who are elsewhere, greeting them on pour with recent hosts and qualitative warmth.</li>
+              <li><strong>Named Dua Lanterns &amp; Keeper Links:</strong> Share intentions beside companions and invite close friends with 7-day expiring QR codes managed by a single Caravan Keeper.</li>
+            </ul>
+            <div class="plate-strip">
+              <button
+                type="button"
+                class="plate-btn"
+                data-lightbox-src="./prototypes/prototype-assets/caravan-road-dunes.jpg"
+                data-lightbox-title="Caravan On the Road — Dunes Plate"
+                data-lightbox-alt="Painted twilight desert dunes under a crescent moon for Caravan On the Road"
+              >
+                <img src="./prototypes/prototype-assets/caravan-road-dunes.jpg" alt="Caravan On the Road dunes plate" loading="lazy" />
+                <span class="plate-caption">On the Road · Dunes</span>
+              </button>
+              <button
+                type="button"
+                class="plate-btn"
+                data-lightbox-src="./prototypes/prototype-assets/caravan-campsite.jpg"
+                data-lightbox-title="Caravan Campsite — Hearth Plate"
+                data-lightbox-alt="Desert campsite tent, woven carpets, and stone hearth at dusk"
+              >
+                <img src="./prototypes/prototype-assets/caravan-campsite.jpg" alt="Caravan Campsite hearth plate" loading="lazy" />
+                <span class="plate-caption">Campsite · Hearth</span>
+              </button>
+            </div>
+          </article>
+        </div>
+
+        <div class="intentions-panel">
+          <div class="intentions-head">
+            <h3>Eight Icon-First Dua Lantern Intentions</h3>
+            <p>Each intention carries its own glass hue and consonant D4–E5 chime note — warm, curated, and moderation-free.</p>
+          </div>
+          <div class="intentions-grid">
+            <div class="intention-chip"><span class="intention-dot" style="background:#f7a072"></span><span>Health &amp; Healing</span></div>
+            <div class="intention-chip"><span class="intention-dot" style="background:#f8cc70"></span><span>Guidance &amp; Clarity</span></div>
+            <div class="intention-chip"><span class="intention-dot" style="background:#8cd6c7"></span><span>Peace &amp; Ease</span></div>
+            <div class="intention-chip"><span class="intention-dot" style="background:#f5b963"></span><span>Family &amp; Loved Ones</span></div>
+            <div class="intention-chip"><span class="intention-dot" style="background:#d9b5f2"></span><span>Those in Hardship</span></div>
+            <div class="intention-chip"><span class="intention-dot" style="background:#ffd77a"></span><span>Gratitude &amp; Barakah</span></div>
+            <div class="intention-chip"><span class="intention-dot" style="background:#94c5f8"></span><span>Knowledge &amp; Growth</span></div>
+            <div class="intention-chip"><span class="intention-dot" style="background:#ffe6b8"></span><span>A Quiet Dua</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Prototypes & Art Direction Evolution -->
+    <section class="section" id="prototypes">
+      <div class="container">
+        <div class="section-header">
+          <p class="eyebrow">Design Evolution · Wayfinder Prototypes</p>
+          <h2>From layout spikes to the final interactive frame.</h2>
+          <p class="section-lead">
+            Before building the Cloudflare Worker vertical slice, every core interaction was tested in standalone throwaway HTML prototypes to verify 9:16 thumb ergonomics, lantern feel, and art direction.
+          </p>
+        </div>
+
+        <div class="proto-timeline">
+          <article class="proto-card">
+            <div class="proto-card-top">
+              <span class="proto-ticket">Ticket #4</span>
+              <span class="proto-status">Wayfinder Spike</span>
+            </div>
+            <h3>Mobile 9:16 Layout</h3>
+            <p>Tested full-bleed translucent HUD pills against split decks and thumb-arc compasses. Full-bleed floating pills preserved the sky and courtyard.</p>
+          </article>
+
+          <article class="proto-card">
+            <div class="proto-card-top">
+              <span class="proto-ticket">Ticket #8</span>
+              <span class="proto-status">Wayfinder Spike</span>
+            </div>
+            <h3>2D Rendering &amp; Art Direction</h3>
+            <p>Compared hi-bit pixel art, abstract silhouettes, and cel-shaded illustrations across Canvas 2D, PixiJS WebGL2, and DOM layers.</p>
+          </article>
+
+          <article class="proto-card">
+            <div class="proto-card-top">
+              <span class="proto-ticket">Ticket #10</span>
+              <span class="proto-status">Wayfinder Spike</span>
+            </div>
+            <h3>Courtyard Majlis &amp; Sky</h3>
+            <p>Validated the 30-visitor 6×5 open-front hexagonal Majlis density and built the 12-keyframe Oklab GLSL3 sky with Hijri lunar lighting.</p>
+          </article>
+
+          <article class="proto-card">
+            <div class="proto-card-top">
+              <span class="proto-ticket">Ticket #13</span>
+              <span class="proto-status proto-status--live">Interactive</span>
+            </div>
+            <h3>Dua Lanterns &amp; Wall Physics</h3>
+            <p>Explored the 8-petal Rub-el-Hizb intention wheel, thumb-arc fan, chain-swing pendulum physics on 16 hooks, and the 24-hour Station Scroll Board.</p>
+            <div class="proto-card-actions">
+              <button type="button" class="proto-load-btn" data-load-proto="lanterns">Load in Live Frame</button>
+              <a class="proto-open-link" href="./prototypes/dua-lanterns.html?variant=A" target="_blank" rel="noreferrer">Open Lab ↗</a>
+            </div>
+          </article>
+
+          <article class="proto-card proto-card--featured">
+            <div class="proto-card-top">
+              <span class="proto-ticket">Ticket #14 · Variant B</span>
+              <span class="proto-status proto-status--live">Featured Live</span>
+            </div>
+            <h3>Courtyard Final Frame</h3>
+            <p>Paired the painted <em>Station-Asym</em> courtyard plate with a live GLSL3 sky cutout, interactive glowing lanterns, Ameen Window bloom, and procedural audio.</p>
+            <div class="proto-card-actions">
+              <button type="button" class="proto-load-btn" data-load-proto="courtyard">Load in Live Frame</button>
+              <a class="proto-open-link" href="./prototypes/courtyard-final-frame.html?variant=B" target="_blank" rel="noreferrer">Open Lab ↗</a>
+            </div>
+          </article>
+
+          <article class="proto-card">
+            <div class="proto-card-top">
+              <span class="proto-ticket">Ticket #18</span>
+              <span class="proto-status proto-status--live">Interactive</span>
+            </div>
+            <h3>Caravan Final Frame</h3>
+            <p>Staged the private Caravan across On the Road dunes and oasis plus the Campsite hearth, complete with Avatar States, Welcome Kettle pour, and QR invites.</p>
+            <div class="proto-card-actions">
+              <button type="button" class="proto-load-btn" data-load-proto="caravan">Load in Live Frame</button>
+              <a class="proto-open-link" href="./prototypes/caravan-final-frame.html?variant=A" target="_blank" rel="noreferrer">Open Lab ↗</a>
+            </div>
+          </article>
+        </div>
+
+        <div class="art-study">
+          <div class="art-study-copy">
+            <p class="eyebrow">Active Art Experiment · ?art=sprites</p>
+            <h3>Paper-Cutout Travelers vs. Faceted Silhouettes</h3>
+            <p>
+              Alongside the 3D faceted robes in the vertical slice, we tested slicing a hand-drawn 8-pose traveler sheet into flat Paper Mario–style sprite cutouts over the orthographic scene.
+            </p>
+            <ul class="art-study-notes">
+              <li><strong>Clear silhouette &amp; posture:</strong> Flat cutouts match the painted plates immediately at mobile phone scale.</li>
+              <li><strong>Next art passes:</strong> Draw additional traveler designs and cloak palettes, space 8 wide cutouts cleanly along procession columns, and layer hearth glow behind figures.</li>
+            </ul>
+          </div>
+
+          <div class="art-study-media">
+            <button
+              type="button"
+              class="plate-btn"
+              data-lightbox-src="./assets/paper-caravan-mesh-crop.jpg"
+              data-lightbox-title="3D Faceted Silhouette Travelers (Baseline)"
+              data-lightbox-alt="3D faceted silhouette travelers walking across desert dunes in Project: Caravan"
+            >
+              <img src="./assets/paper-caravan-mesh-crop.jpg" alt="3D faceted silhouette travelers baseline crop" loading="lazy" />
+              <span class="plate-caption">3D Faceted Mesh (Baseline)</span>
+            </button>
+            <button
+              type="button"
+              class="plate-btn"
+              data-lightbox-src="./assets/paper-caravan-sprites-crop.jpg"
+              data-lightbox-title="2D Paper-Cutout Sprites (?art=sprites)"
+              data-lightbox-alt="2D hand-drawn paper-cutout chibi travelers walking across desert dunes"
+            >
+              <img src="./assets/paper-caravan-sprites-crop.jpg" alt="2D paper-cutout sprite travelers crop" loading="lazy" />
+              <span class="plate-caption">Paper-Cutout Sprites (?art=sprites)</span>
+            </button>
+            <button
+              type="button"
+              class="plate-btn"
+              data-lightbox-src="./assets/paper-caravan-sprites.jpg"
+              data-lightbox-title="Full Mobile Frame — Paper-Cutout Road View"
+              data-lightbox-alt="Full 9:16 mobile frame showing Demo Caravan On the Road with paper-cutout travelers"
+            >
+              <img src="./assets/paper-caravan-sprites.jpg" alt="Full mobile frame with paper-cutout travelers On the Road" loading="lazy" />
+              <span class="plate-caption">Full 9:16 Road Frame</span>
+            </button>
+            <button
+              type="button"
+              class="plate-btn"
+              data-lightbox-src="./assets/paper-caravan-campsite.jpg"
+              data-lightbox-title="Paper-Cutout Travelers at the Campsite"
+              data-lightbox-alt="Paper-cutout travelers resting around the desert campsite hearth"
+            >
+              <img src="./assets/paper-caravan-campsite.jpg" alt="Paper-cutout travelers gathered at the Campsite hearth" loading="lazy" />
+              <span class="plate-caption">Campsite Hearth Study</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Architecture & Roadmap -->
+    <section class="section" id="roadmap">
+      <div class="container">
+        <div class="section-header">
+          <p class="eyebrow">Architecture &amp; Plans Ahead</p>
+          <h2>Built for lightweight live presence, ready to grow beyond the slice.</h2>
+          <p class="section-lead">
+            All 19 vertical-slice feature tickets are implemented on <code>feat/spec-22-caravan</code>. One lightweight deploy ticket remains before expanding into post-Ramadan journeys and richer Caravan rituals.
+          </p>
+        </div>
+
+        <div class="arch-strip">
+          <article class="arch-card">
+            <h3>Edge Presence Topology</h3>
+            <p>Single Cloudflare Worker routing to <code>StationDO</code>, capped <code>CourtyardDO</code> instances, and persistent <code>CaravanDO</code> rooms via WebSocket Hibernation and D1.</p>
+          </article>
+          <article class="arch-card">
+            <h3>Single-Pass WebGL2 + GLSL3</h3>
+            <p>Three.js orthographic camera with <code>AgXToneMapping</code>, procedural solar &amp; Hijri lunar sky shader, and 0 KB Web Audio synthesis.</p>
+          </article>
+          <article class="arch-card">
+            <h3>Demo &amp; Verification Harness</h3>
+            <p>Automated Vitest unit, workerd Worker, and Playwright E2E suites plus a 1-Tap Demo Caravan and <code>?demo=1</code> director drawer.</p>
+          </article>
+        </div>
+
+        <div class="roadmap-grid">
+          <article class="roadmap-col">
+            <span class="roadmap-phase">Now · Vertical Slice Ship</span>
+            <h3>Production Deploy &amp; Art Pass</h3>
+            <ul class="roadmap-list">
+              <li><strong>Live Cloudflare Deploy (#42):</strong> Provision production D1 migrations, deploy Worker + Durable Objects, and verify cold-start and mobile WebSocket flows.</li>
+              <li><strong>Character Art Direction:</strong> Finalize the paper-cutout sprite sheet pipeline with varied silhouettes, cleaner column spacing, and hearth glow layering.</li>
+            </ul>
+          </article>
+
+          <article class="roadmap-col">
+            <span class="roadmap-phase">Next · Deeper Companionship</span>
+            <h3>Shared Rituals &amp; Journeys</h3>
+            <ul class="roadmap-list">
+              <li><strong>Sit Together:</strong> Opt-in shared sessions inside a Caravan for reading, quiet work, or shared reflection side by side.</li>
+              <li><strong>Caravan Divergence:</strong> Shared Caravan intentions, richer On the Road biomes, and distinct long-haul rituals separating Caravans from public Stations.</li>
+            </ul>
+          </article>
+
+          <article class="roadmap-col">
+            <span class="roadmap-phase">Future · Beyond Ramadan</span>
+            <h3>Year-Round &amp; Ecosystem</h3>
+            <ul class="roadmap-list">
+              <li><strong>30-Day &amp; Seasonal Arcs:</strong> Evolving route milestones across Ramadan plus year-round co-presence modes.</li>
+              <li><strong>Ecosystem &amp; Wrappers:</strong> Public Caravan discovery, curated Quran Foundation / UmmahAPI / PayGood integrations, native mobile wrappers, and final product naming.</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <p class="footer-note">
+        <strong>Project: Caravan</strong> (working title · final name TBD) — Built for LaunchGood BuildGood.
+      </p>
+      <div class="footer-links">
+        <a href="https://github.com/Aidonis/Caravanserai" target="_blank" rel="noreferrer">Repository ↗</a>
+        <a href="./prototypes/courtyard-final-frame.html?variant=B" target="_blank" rel="noreferrer">Courtyard Lab (#14) ↗</a>
+        <a href="./prototypes/caravan-final-frame.html?variant=A" target="_blank" rel="noreferrer">Caravan Lab (#18) ↗</a>
+        <a href="./prototypes/dua-lanterns.html?variant=A" target="_blank" rel="noreferrer">Lanterns Lab (#13) ↗</a>
+      </div>
+    </div>
+  </footer>
+
+  <dialog class="plate-dialog" id="plate-dialog" aria-labelledby="dialog-title">
+    <div class="dialog-head">
+      <p class="dialog-title" id="dialog-title">Scene Plate</p>
+      <button type="button" class="dialog-close" id="dialog-close" aria-label="Close preview">✕</button>
+    </div>
+    <div class="dialog-body">
+      <img id="dialog-img" src="" alt="" />
+    </div>
+  </dialog>
+
+  <script src="./main.js"></script>
+</body>
+</html>

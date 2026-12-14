@@ -1,0 +1,2981 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>PROTOTYPE — Dua Lantern 8-Icon Wheel & Wall Chain-Swing Feel (#13)</title>
+  <!--
+    THROWAWAY UI PROTOTYPE — Wayfinder Ticket #13 (HITL)
+    Three structurally distinct variants of the 8-icon Dua Lantern selection wheel,
+    16-hook Courtyard lantern wall, tap-to-inspect card, and 24h Station Scroll Board,
+    switchable via ?variant=A|B|C, the floating bottom bar, or Left/Right arrow keys:
+
+      ?variant=A  Center Rub-el-Hizb Halo & Twin-Tier Arched Wall
+                  Center-screen 8-petal geometric wheel (center medallion hold-tooltip),
+                  twin-tier arched colonnade hooks (8 upper + 8 lower), anchored inspect popover,
+                  and bottom-sheet Station Scroll Board.
+
+      ?variant=B  Lower-Middle Thumb Wheel & Catenary Garland Wall
+                  Lower-middle thumb-zone radial wheel (above-wheel pill hold-tooltip so thumb
+                  never obscures it), staggered catenary garland hooks, lower thumb-zone docked
+                  inspect card, and slide-over translucent Station Scroll Board.
+
+      ?variant=C  Thumb-Arc Fan & Recessed Alcove Wall
+                  Bottom-right 4+4 curved thumb-arc fan fanning from the Light Lantern button
+                  (leaves the entire Courtyard wall uncovered live!), 2x8 recessed stone wall
+                  alcoves, compact mid-bottom inspect pill, and full-height grouped Scroll Board.
+  -->
+  <style>
+    :root {
+      --bg-stage: #090a10;
+      --panel-bg: rgba(15, 17, 27, 0.9);
+      --panel-border: rgba(255, 224, 178, 0.16);
+      --text-main: #f6efe6;
+      --text-muted: #a9a198;
+      --accent-gold: #f5b963;
+      --accent-ember: #e2783c;
+      --accent-teal: #62c4b8;
+      --plum-glass: rgba(18, 15, 29, 0.72);
+      --plum-glass-strong: rgba(18, 15, 30, 0.88);
+      --plum-border: rgba(255, 232, 198, 0.18);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: var(--bg-stage);
+      color: var(--text-main);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      overflow: hidden;
+    }
+
+    /* Outer workspace: centered mobile phone frame + compact right control drawer */
+    .workspace {
+      display: flex;
+      width: 100%;
+      height: 100%;
+      align-items: center;
+      justify-content: center;
+      gap: 20px;
+      padding: 14px 16px 76px 16px;
+    }
+
+    /* Phone Viewport Frame */
+    .viewport-frame {
+      position: relative;
+      width: 390px;
+      height: min(844px, calc(100vh - 94px));
+      aspect-ratio: 390 / 844;
+      border-radius: 34px;
+      overflow: hidden;
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255, 232, 198, 0.16);
+      background: #080912;
+      flex-shrink: 0;
+      transition: width 0.25s ease, height 0.25s ease, border-radius 0.25s ease;
+    }
+
+    .viewport-frame.desktop-mode {
+      width: min(920px, calc(100vw - 380px));
+      height: min(640px, calc(100vh - 96px));
+      aspect-ratio: auto;
+      border-radius: 18px;
+    }
+
+    #scene-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+
+    /* ============================================================
+       IN-GAME MOBILE HUD
+       ============================================================ */
+    .game-hud {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 14px 14px 16px 14px;
+      z-index: 10;
+    }
+
+    .hud-top {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      pointer-events: none;
+    }
+
+    .hud-top-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      pointer-events: auto;
+    }
+
+    .hud-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 9px;
+      border-radius: 999px;
+      background: var(--plum-glass);
+      border: 1px solid var(--plum-border);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      color: var(--text-main);
+      font-size: 11px;
+      font-weight: 500;
+      letter-spacing: 0.01em;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.18s ease, border-color 0.18s ease, transform 0.12s ease;
+    }
+
+    .hud-pill:hover {
+      background: rgba(28, 24, 44, 0.85);
+      border-color: rgba(245, 185, 99, 0.45);
+    }
+
+    .hud-pill:active { transform: scale(0.96); }
+
+    .hud-pill.active {
+      background: rgba(98, 196, 184, 0.22);
+      border-color: rgba(98, 196, 184, 0.55);
+      color: #c8f5ee;
+    }
+
+    .hud-pill .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--accent-gold);
+      box-shadow: 0 0 8px var(--accent-gold);
+    }
+
+    .hud-pill-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    /* Wall hint chip (subtle) */
+    .wall-hint {
+      align-self: center;
+      font-size: 10.5px;
+      color: rgba(246, 239, 230, 0.62);
+      background: rgba(14, 12, 24, 0.48);
+      padding: 3px 10px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 232, 198, 0.1);
+      pointer-events: none;
+      transition: opacity 0.3s ease;
+    }
+
+    /* Ameen Window Resonance Banner (softly dimming, zero numeric countdown) */
+    .ameen-window {
+      pointer-events: auto;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 12px;
+      border-radius: 16px;
+      background: linear-gradient(135deg, rgba(36, 26, 48, 0.88), rgba(22, 17, 34, 0.88));
+      border: 1px solid rgba(245, 185, 99, 0.42);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45), 0 0 18px rgba(245, 185, 99, 0.14);
+      backdrop-filter: blur(14px);
+      overflow: hidden;
+      opacity: 0;
+      transform: translateY(-8px) scale(0.98);
+      transition: opacity 0.32s ease, transform 0.32s ease;
+      pointer-events: none;
+    }
+
+    .ameen-window.visible {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+      pointer-events: auto;
+    }
+
+    .ameen-progress {
+      position: absolute;
+      left: 0;
+      bottom: 0;
+      height: 2.5px;
+      background: linear-gradient(90deg, var(--accent-gold), #ffe2a8);
+      box-shadow: 0 0 8px var(--accent-gold);
+      width: 100%;
+      transform-origin: left center;
+    }
+
+    .ameen-left {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+    }
+
+    .ameen-avatar {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      background: rgba(245, 185, 99, 0.14);
+      border: 1px solid rgba(245, 185, 99, 0.38);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+
+    .ameen-text {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      min-width: 0;
+    }
+
+    .ameen-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: #fff3dd;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .ameen-sub {
+      font-size: 10.5px;
+      color: var(--text-muted);
+    }
+
+    .ameen-btn {
+      flex-shrink: 0;
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid rgba(245, 185, 99, 0.65);
+      background: rgba(245, 185, 99, 0.2);
+      color: #ffebc7;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.12s ease, background 0.18s ease;
+    }
+
+    .ameen-btn:hover { background: rgba(245, 185, 99, 0.32); }
+    .ameen-btn:active { transform: scale(0.94); }
+    .ameen-btn.said {
+      background: rgba(98, 196, 184, 0.22);
+      border-color: rgba(98, 196, 184, 0.55);
+      color: #c8f5ee;
+    }
+
+    /* Gentle zero-guilt toast (e.g. cooldown / tea / board notice) */
+    .cozy-toast {
+      position: absolute;
+      left: 50%;
+      bottom: 92px;
+      transform: translateX(-50%) translateY(10px);
+      background: rgba(24, 19, 36, 0.92);
+      border: 1px solid rgba(245, 185, 99, 0.35);
+      color: #fbead0;
+      font-size: 12px;
+      padding: 8px 14px;
+      border-radius: 999px;
+      white-space: nowrap;
+      max-width: 90%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      opacity: 0;
+      pointer-events: none;
+      z-index: 45;
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
+      transition: opacity 0.25s ease, transform 0.25s ease;
+    }
+
+    .cozy-toast.visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* Bottom 4-Action Station Dock (Locked Ticket #5) */
+    .hud-dock {
+      pointer-events: auto;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 7px;
+      padding: 8px;
+      border-radius: 22px;
+      background: var(--plum-glass-strong);
+      border: 1px solid var(--plum-border);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+      z-index: 20;
+    }
+
+    .dock-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      padding: 8px 4px;
+      border-radius: 15px;
+      border: 1px solid transparent;
+      background: rgba(255, 255, 255, 0.03);
+      color: var(--text-main);
+      font-size: 10.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+    }
+
+    .dock-btn:hover {
+      background: rgba(255, 232, 198, 0.1);
+      border-color: rgba(255, 232, 198, 0.18);
+    }
+
+    .dock-btn:active { transform: scale(0.95); }
+
+    .dock-btn.primary-lantern {
+      background: linear-gradient(180deg, rgba(245, 185, 99, 0.24), rgba(226, 120, 60, 0.16));
+      border-color: rgba(245, 185, 99, 0.48);
+      color: #ffebc7;
+      box-shadow: 0 0 16px rgba(245, 185, 99, 0.15);
+    }
+
+    .dock-btn.primary-lantern.open {
+      background: rgba(245, 185, 99, 0.34);
+      border-color: rgba(255, 224, 166, 0.85);
+    }
+
+    .dock-btn svg {
+      width: 19px;
+      height: 19px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.75;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    /* ============================================================
+       8-ICON DUA LANTERN SELECTION WHEEL OVERLAYS (3 VARIANTS)
+       ============================================================ */
+    .wheel-backdrop {
+      position: absolute;
+      inset: 0;
+      z-index: 25;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.22s ease;
+    }
+
+    .wheel-backdrop.open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    /* Variant A dims backdrop more; Variant B light dim; Variant C minimal scrim so wall stays live */
+    .wheel-backdrop.var-A {
+      background: radial-gradient(circle at 50% 48%, rgba(12, 10, 22, 0.72), rgba(8, 7, 15, 0.84));
+      backdrop-filter: blur(3px);
+    }
+
+    .wheel-backdrop.var-B {
+      background: linear-gradient(180deg, rgba(8, 7, 16, 0.14) 0%, rgba(10, 9, 20, 0.68) 65%, rgba(8, 7, 16, 0.82) 100%);
+    }
+
+    .wheel-backdrop.var-C {
+      background: linear-gradient(180deg, rgba(8, 7, 16, 0.0) 0%, rgba(8, 7, 16, 0.18) 55%, rgba(8, 7, 16, 0.68) 100%);
+    }
+
+    /* Shared wheel container */
+    .wheel-stage {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+    }
+
+    /* Variant A: Center-screen Rub el Hizb 8-petal wheel */
+    .wheel-ring {
+      position: absolute;
+      width: 266px;
+      height: 266px;
+      left: 50%;
+      top: 47%;
+      transform: translate(-50%, -50%) scale(0.86);
+      opacity: 0;
+      pointer-events: none;
+      transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+    }
+
+    .wheel-backdrop.open .wheel-ring {
+      transform: translate(-50%, -50%) scale(1);
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    /* Variant B: Lower-middle thumb zone */
+    .wheel-backdrop.var-B .wheel-ring {
+      width: 244px;
+      height: 244px;
+      top: auto;
+      bottom: 98px;
+      transform: translate(-50%, 16px) scale(0.88);
+    }
+
+    .wheel-backdrop.var-B.open .wheel-ring {
+      transform: translate(-50%, 0) scale(1);
+    }
+
+    /* Variant C: Bottom thumb-arc fan (anchored above Light Lantern button) */
+    .wheel-backdrop.var-C .wheel-ring {
+      width: 344px;
+      height: 205px;
+      left: 50%;
+      top: auto;
+      bottom: 86px;
+      transform: translate(-50%, 18px) scale(0.92);
+    }
+
+    .wheel-backdrop.var-C.open .wheel-ring {
+      transform: translate(-50%, 0) scale(1);
+    }
+
+    .wheel-geo-svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+
+    /* Center Medallion (Variant A) / Subtle Hub (Variant B) */
+    .wheel-center {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      width: 106px;
+      height: 106px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(32, 24, 46, 0.94), rgba(16, 13, 28, 0.96));
+      border: 1px solid rgba(245, 185, 99, 0.42);
+      box-shadow: 0 0 26px rgba(245, 185, 99, 0.18), inset 0 0 14px rgba(245, 185, 99, 0.12);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 8px;
+      pointer-events: auto;
+      cursor: pointer;
+    }
+
+    .wheel-backdrop.var-B .wheel-center {
+      width: 78px;
+      height: 78px;
+      background: rgba(16, 13, 28, 0.84);
+      border-color: rgba(245, 185, 99, 0.3);
+    }
+
+    .wheel-backdrop.var-C .wheel-center {
+      display: none;
+    }
+
+    .wheel-center-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: #ffebc7;
+      line-height: 1.25;
+    }
+
+    .wheel-center-sub {
+      font-size: 9.5px;
+      color: var(--text-muted);
+      margin-top: 3px;
+      line-height: 1.2;
+    }
+
+    /* Floating Hold Tooltip above wheel (Variant B & Variant C) */
+    .wheel-tooltip-pill {
+      position: absolute;
+      left: 50%;
+      transform: translateX(-50%) translateY(6px);
+      background: rgba(20, 16, 34, 0.94);
+      border: 1px solid rgba(245, 185, 99, 0.52);
+      border-radius: 16px;
+      padding: 8px 14px;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55), 0 0 18px rgba(245, 185, 99, 0.16);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.16s ease, transform 0.16s ease;
+      max-width: 88%;
+      white-space: nowrap;
+      z-index: 30;
+    }
+
+    .wheel-backdrop.var-A .wheel-tooltip-pill {
+      display: none; /* Variant A renders hold tooltip inside center medallion */
+    }
+
+    .wheel-backdrop.var-B .wheel-tooltip-pill {
+      bottom: 356px;
+    }
+
+    .wheel-backdrop.var-C .wheel-tooltip-pill {
+      bottom: 302px;
+    }
+
+    .wheel-tooltip-pill.visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    .wheel-tooltip-title {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: #fff2db;
+    }
+
+    .wheel-tooltip-hint {
+      font-size: 10px;
+      color: var(--text-muted);
+    }
+
+    /* 8 Icon Nodes */
+    .wheel-node {
+      position: absolute;
+      width: 52px;
+      height: 52px;
+      border-radius: 50%;
+      transform: translate(-50%, -50%);
+      background: radial-gradient(circle at 35% 30%, rgba(44, 34, 62, 0.95), rgba(18, 15, 31, 0.96));
+      border: 1.5px solid rgba(245, 185, 99, 0.38);
+      color: #ffebc7;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5), inset 0 0 12px rgba(245, 185, 99, 0.08);
+      transition: transform 0.15s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+      touch-action: none;
+    }
+
+    .wheel-node:hover {
+      border-color: rgba(255, 224, 166, 0.85);
+      box-shadow: 0 0 22px rgba(245, 185, 99, 0.38), 0 8px 20px rgba(0, 0, 0, 0.5);
+      transform: translate(-50%, -50%) scale(1.09);
+    }
+
+    .wheel-node.holding {
+      border-color: #ffe3aa;
+      background: radial-gradient(circle at 35% 30%, rgba(245, 185, 99, 0.38), rgba(40, 28, 52, 0.96));
+      box-shadow: 0 0 26px rgba(245, 185, 99, 0.65);
+      transform: translate(-50%, -50%) scale(1.16);
+    }
+
+    .wheel-node svg {
+      width: 23px;
+      height: 23px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      pointer-events: none;
+    }
+
+    .wheel-micro-hint {
+      position: absolute;
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 10.5px;
+      color: rgba(246, 239, 230, 0.7);
+      background: rgba(12, 10, 22, 0.72);
+      border: 1px solid rgba(255, 232, 198, 0.14);
+      padding: 4px 11px;
+      border-radius: 999px;
+      white-space: nowrap;
+      pointer-events: none;
+    }
+
+    .wheel-backdrop.var-A .wheel-micro-hint { top: calc(47% + 148px); }
+    .wheel-backdrop.var-B .wheel-micro-hint { bottom: 354px; opacity: 0.85; }
+    .wheel-backdrop.var-C .wheel-micro-hint { bottom: 300px; opacity: 0.85; }
+
+    /* ============================================================
+       TAP-TO-INSPECT LANTERN CARD (3 STRUCTURAL VARIANTS)
+       ============================================================ */
+    .inspect-card {
+      position: absolute;
+      z-index: 30;
+      background: linear-gradient(160deg, rgba(28, 22, 42, 0.94), rgba(16, 13, 27, 0.96));
+      border: 1px solid rgba(245, 185, 99, 0.42);
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65), 0 0 22px rgba(245, 185, 99, 0.14);
+      backdrop-filter: blur(16px);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .inspect-card.open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    /* Variant A: Floating anchored card near tapped lantern */
+    .inspect-card.var-A {
+      width: 248px;
+      border-radius: 18px;
+      padding: 13px 14px;
+      transform: translate(-50%, 6px) scale(0.95);
+    }
+    .inspect-card.var-A.open {
+      transform: translate(-50%, 0) scale(1);
+    }
+
+    /* Variant B: Lower thumb-zone docked card right above the 4-action dock */
+    .inspect-card.var-B {
+      left: 14px !important;
+      right: 14px !important;
+      top: auto !important;
+      bottom: 88px;
+      border-radius: 20px;
+      padding: 14px 15px;
+      transform: translateY(14px);
+    }
+    .inspect-card.var-B.open {
+      transform: translateY(0);
+    }
+
+    /* Variant C: Compact mid-bottom pill card with direct Station Board link */
+    .inspect-card.var-C {
+      left: 18px !important;
+      right: 18px !important;
+      top: auto !important;
+      bottom: 90px;
+      border-radius: 22px;
+      padding: 11px 14px;
+      transform: translateY(12px) scale(0.97);
+    }
+    .inspect-card.var-C.open {
+      transform: translateY(0) scale(1);
+    }
+
+    .inspect-header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .inspect-sil {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      background: rgba(245, 185, 99, 0.14);
+      border: 1px solid rgba(245, 185, 99, 0.36);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+
+    .inspect-meta {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .inspect-intention {
+      font-size: 13px;
+      font-weight: 600;
+      color: #fff3de;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .inspect-window {
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    .inspect-close {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      border: none;
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text-muted);
+      font-size: 14px;
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+    }
+    .inspect-close:hover { color: #fff; background: rgba(255, 255, 255, 0.16); }
+
+    .inspect-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: 11px;
+      padding-top: 10px;
+      border-top: 1px solid rgba(255, 232, 198, 0.12);
+    }
+
+    .inspect-glow-tag {
+      font-size: 10.5px;
+      color: rgba(245, 185, 99, 0.85);
+    }
+
+    .inspect-ameen-btn {
+      padding: 7px 14px;
+      border-radius: 999px;
+      border: 1px solid rgba(245, 185, 99, 0.65);
+      background: linear-gradient(180deg, rgba(245, 185, 99, 0.28), rgba(226, 120, 60, 0.18));
+      color: #ffefd2;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.12s ease, background 0.16s ease;
+    }
+
+    .inspect-ameen-btn:hover { background: rgba(245, 185, 99, 0.38); }
+    .inspect-ameen-btn:active { transform: scale(0.94); }
+
+    .inspect-board-link {
+      background: none;
+      border: none;
+      color: var(--accent-teal);
+      font-size: 11px;
+      font-weight: 500;
+      cursor: pointer;
+      padding: 4px 2px;
+    }
+    .inspect-board-link:hover { text-decoration: underline; }
+
+    /* ============================================================
+       STATION SCROLL BOARD (24H ROLLING OVERFLOW, CAP 50)
+       ============================================================ */
+    .board-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 38;
+      background: rgba(7, 6, 14, 0.62);
+      backdrop-filter: blur(4px);
+      opacity: 0;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      transition: opacity 0.24s ease;
+    }
+
+    .board-overlay.open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .board-sheet {
+      background: linear-gradient(180deg, rgba(24, 20, 38, 0.97), rgba(14, 12, 24, 0.98));
+      border-top: 1px solid rgba(245, 185, 99, 0.35);
+      border-radius: 24px 24px 0 0;
+      height: 74%;
+      display: flex;
+      flex-direction: column;
+      transform: translateY(100%);
+      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+      box-shadow: 0 -16px 48px rgba(0, 0, 0, 0.7);
+    }
+
+    .board-overlay.var-C .board-sheet {
+      height: 88%;
+      border-radius: 20px 20px 0 0;
+    }
+
+    .board-overlay.open .board-sheet {
+      transform: translateY(0);
+    }
+
+    .board-handle {
+      width: 38px;
+      height: 4px;
+      border-radius: 99px;
+      background: rgba(255, 232, 198, 0.24);
+      margin: 10px auto 6px auto;
+    }
+
+    .board-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 16px 12px 16px;
+      border-bottom: 1px solid rgba(255, 232, 198, 0.1);
+    }
+
+    .board-head h3 {
+      font-size: 14.5px;
+      font-weight: 600;
+      color: #fff3de;
+    }
+
+    .board-head p {
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    .board-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 10px 14px 18px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .board-list::-webkit-scrollbar { width: 4px; }
+    .board-list::-webkit-scrollbar-thumb {
+      background: rgba(255, 232, 198, 0.2);
+      border-radius: 99px;
+    }
+
+    .board-group-header {
+      font-size: 10.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--accent-gold);
+      padding: 8px 4px 2px 4px;
+      opacity: 0.85;
+    }
+
+    .board-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 11px;
+      border-radius: 15px;
+      background: rgba(255, 255, 255, 0.035);
+      border: 1px solid rgba(255, 232, 198, 0.1);
+      transition: background 0.16s ease, border-color 0.16s ease;
+    }
+
+    .board-row.on-wall {
+      border-color: rgba(245, 185, 99, 0.28);
+      background: rgba(245, 185, 99, 0.06);
+    }
+
+    .board-row.rekindled {
+      border-color: rgba(255, 224, 166, 0.72);
+      background: rgba(245, 185, 99, 0.18);
+    }
+
+    .board-row-sil {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      background: rgba(245, 185, 99, 0.12);
+      border: 1px solid rgba(245, 185, 99, 0.26);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+
+    .board-row-info {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .board-row-title {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: #fff2db;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .board-row-sub {
+      font-size: 10.5px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    .board-row-btn {
+      flex-shrink: 0;
+      padding: 5px 10px;
+      border-radius: 999px;
+      border: 1px solid rgba(245, 185, 99, 0.45);
+      background: rgba(245, 185, 99, 0.14);
+      color: #ffebc7;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .board-row-btn:hover { background: rgba(245, 185, 99, 0.28); }
+    .board-row-btn:active { transform: scale(0.94); }
+
+    /* ============================================================
+       RIGHT-SIDE PROTOTYPE CONTROL & STATE DRAWER
+       ============================================================ */
+    .dev-drawer {
+      width: 320px;
+      max-height: calc(100vh - 96px);
+      overflow-y: auto;
+      background: var(--panel-bg);
+      border: 1px solid var(--panel-border);
+      border-radius: 20px;
+      padding: 15px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 13px;
+      backdrop-filter: blur(16px);
+      flex-shrink: 0;
+    }
+
+    .dev-drawer::-webkit-scrollbar { width: 4px; }
+    .dev-drawer::-webkit-scrollbar-thumb { background: rgba(255, 224, 178, 0.2); border-radius: 99px; }
+
+    @media (max-width: 780px) {
+      .dev-drawer { display: none; }
+      .workspace { padding: 8px 8px 66px 8px; }
+      .viewport-frame {
+        width: min(390px, calc(100vw - 16px));
+        height: calc(100vh - 78px);
+      }
+    }
+
+    .drawer-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--accent-gold);
+    }
+
+    .drawer-title {
+      font-size: 14.5px;
+      font-weight: 700;
+      color: var(--text-main);
+      margin-top: 2px;
+    }
+
+    .drawer-desc {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      line-height: 1.45;
+      margin-top: 4px;
+    }
+
+    .ctrl-group {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-top: 10px;
+      border-top: 1px solid rgba(255, 224, 178, 0.1);
+    }
+
+    .ctrl-label {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      font-weight: 600;
+      color: #e9dfd2;
+    }
+
+    .ctrl-val {
+      font-size: 10.5px;
+      color: var(--accent-gold);
+      font-weight: 500;
+    }
+
+    .btn-row {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 6px;
+    }
+
+    .btn-row.cols-3 { grid-template-columns: repeat(3, 1fr); }
+    .btn-row.cols-4 { grid-template-columns: repeat(4, 1fr); }
+
+    .ctrl-btn {
+      padding: 6px 8px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 224, 178, 0.16);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text-main);
+      font-size: 11px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.14s ease, border-color 0.14s ease;
+      text-align: center;
+    }
+
+    .ctrl-btn:hover {
+      background: rgba(245, 185, 99, 0.15);
+      border-color: rgba(245, 185, 99, 0.4);
+    }
+
+    .ctrl-btn.active {
+      background: rgba(245, 185, 99, 0.25);
+      border-color: rgba(245, 185, 99, 0.7);
+      color: #ffefd2;
+    }
+
+    .ctrl-btn.teal.active {
+      background: rgba(98, 196, 184, 0.24);
+      border-color: rgba(98, 196, 184, 0.65);
+      color: #c8f5ee;
+    }
+
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent-gold);
+      cursor: pointer;
+    }
+
+    /* Live State Readout (Prototype SKILL rule #5) */
+    .state-box {
+      background: rgba(8, 9, 16, 0.72);
+      border: 1px solid rgba(255, 224, 178, 0.12);
+      border-radius: 12px;
+      padding: 9px 10px;
+      font-size: 11px;
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 4px 8px;
+    }
+
+    .state-k { color: var(--text-muted); }
+    .state-v { color: #ffebc7; font-weight: 600; text-align: right; }
+    .state-log {
+      grid-column: 1 / -1;
+      margin-top: 4px;
+      padding-top: 6px;
+      border-top: 1px dashed rgba(255, 224, 178, 0.14);
+      color: var(--accent-teal);
+      font-size: 10.5px;
+      line-height: 1.35;
+    }
+
+    /* ============================================================
+       FLOATING BOTTOM VARIANT SWITCHER BAR (Prototype UI.md Spec)
+       ============================================================ */
+    .proto-switcher {
+      position: fixed;
+      left: 50%;
+      bottom: 14px;
+      transform: translateX(-50%);
+      z-index: 999;
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 8px;
+      border-radius: 999px;
+      background: #141622;
+      border: 1px solid rgba(245, 185, 99, 0.45);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.06);
+      color: #fff3de;
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+
+    .proto-arrow {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      border: 1px solid rgba(255, 224, 178, 0.22);
+      background: rgba(255, 255, 255, 0.06);
+      color: #fff3de;
+      font-size: 14px;
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+      transition: background 0.14s ease, transform 0.1s ease;
+    }
+
+    .proto-arrow:hover { background: rgba(245, 185, 99, 0.25); }
+    .proto-arrow:active { transform: scale(0.92); }
+
+    .proto-label {
+      padding: 0 6px;
+      white-space: nowrap;
+      letter-spacing: 0.01em;
+    }
+
+    body.embed-mode { background: #080912; }
+    body.embed-mode .workspace { padding: 0; gap: 0; background: #080912; }
+    body.embed-mode #viewport-frame,
+    body.embed-mode #viewport-frame.desktop-mode {
+      width: 100vw;
+      height: 100dvh;
+      max-height: 100dvh;
+      aspect-ratio: auto;
+      border-radius: 0;
+      box-shadow: none;
+    }
+    body.embed-mode .dev-drawer,
+    body.embed-mode .proto-switcher { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="workspace">
+    <!-- Vertical Mobile 2.5D Courtyard Frame -->
+    <div class="viewport-frame" id="viewport-frame">
+      <canvas id="scene-canvas"></canvas>
+
+      <!-- In-Game Mobile HUD -->
+      <div class="game-hud" id="game-hud">
+        <div class="hud-top">
+          <div class="hud-top-row">
+            <button class="hud-pill" id="hud-station-pill" title="Cycle prayer atmosphere">
+              <span class="dot"></span>
+              <span id="hud-atmosphere-text">Station · Iftar Glow</span>
+            </button>
+            <div class="hud-pill-group">
+              <button class="hud-pill" id="hud-board-pill" title="Open 24h Station Scroll Board">
+                <span>Lanterns</span>
+                <strong id="hud-wall-count">10/16</strong>
+              </button>
+              <button class="hud-pill" id="hud-quiet-pill" title="Toggle Quiet Mode">
+                <span id="hud-quiet-icon">☾</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Active Courtyard Ameen Window (FIFO queued, zero numeric countdown) -->
+          <div class="ameen-window" id="ameen-window">
+            <div class="ameen-left">
+              <div class="ameen-avatar" id="ameen-avatar"></div>
+              <div class="ameen-text">
+                <div class="ameen-title" id="ameen-title">For Health &amp; Healing</div>
+                <div class="ameen-sub" id="ameen-sub">A lantern was just lit on the wall</div>
+              </div>
+            </div>
+            <button class="ameen-btn" id="ameen-window-btn">Say Ameen</button>
+            <div class="ameen-progress" id="ameen-progress"></div>
+          </div>
+
+          <div class="wall-hint" id="wall-hint">Tap any lantern to inspect · Tap empty wall to light</div>
+        </div>
+
+        <!-- Bottom 4-Action Station Dock (Locked Ticket #5) -->
+        <div class="hud-dock" id="hud-dock">
+          <button class="dock-btn" id="dock-state">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5.5 20c.8-3.8 3.2-5.5 6.5-5.5s5.7 1.7 6.5 5.5"/></svg>
+            <span>State</span>
+          </button>
+          <button class="dock-btn" id="dock-tea">
+            <svg viewBox="0 0 24 24"><path d="M4 11h11v4a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5v-4Z"/><path d="M15 12h2.5a2.5 2.5 0 0 1 0 5H15"/><path d="M7.5 6.5c0-1.2 1-1.5 1-2.5M11 6.5c0-1.2 1-1.5 1-2.5"/></svg>
+            <span>Tea &amp; Dates</span>
+          </button>
+          <button class="dock-btn primary-lantern" id="dock-lantern">
+            <svg viewBox="0 0 24 24"><path d="M9 4h6"/><path d="M12 2v2"/><path d="M8 7h8l1.5 5.5L15 19H9l-2.5-6.5L8 7Z"/><path d="M12 10.5c.9 1.1 1.2 2 .5 3-.6.8-1.4.8-1.8 0-.4-.8.1-1.9 1.3-3Z"/></svg>
+            <span>Light Lantern</span>
+          </button>
+          <button class="dock-btn" id="dock-ameen">
+            <svg viewBox="0 0 24 24"><path d="M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6L12 3Z"/><path d="M5 18c2.2-1.2 4.6-1.2 7 0 2.4-1.2 4.8-1.2 7 0"/></svg>
+            <span>Say Ameen</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 8-Icon Dua Lantern Selection Wheel Overlay -->
+      <div class="wheel-backdrop var-A" id="wheel-backdrop">
+        <div class="wheel-stage" id="wheel-stage">
+          <!-- Floating Hold Tooltip (used in Variants B & C so thumb never covers label) -->
+          <div class="wheel-tooltip-pill" id="wheel-tooltip-pill">
+            <span id="wheel-tooltip-icon"></span>
+            <div>
+              <div class="wheel-tooltip-title" id="wheel-tooltip-title">For Health &amp; Healing</div>
+              <div class="wheel-tooltip-hint" id="wheel-tooltip-hint">Tap icon to light immediately</div>
+            </div>
+          </div>
+
+          <div class="wheel-ring" id="wheel-ring">
+            <svg class="wheel-geo-svg" id="wheel-geo-svg" viewBox="0 0 266 266"></svg>
+            <div class="wheel-center" id="wheel-center" title="Tap to close">
+              <div class="wheel-center-label" id="wheel-center-label">Light a Lantern</div>
+              <div class="wheel-center-sub" id="wheel-center-sub">Tap to light · Hold for label</div>
+            </div>
+            <!-- 8 icon nodes injected by JS -->
+          </div>
+
+          <div class="wheel-micro-hint" id="wheel-micro-hint">Tap to light immediately · Press &amp; hold for label</div>
+        </div>
+      </div>
+
+      <!-- Tap-to-Inspect Wall Lantern Card -->
+      <div class="inspect-card var-A" id="inspect-card">
+        <div class="inspect-header">
+          <div class="inspect-sil" id="inspect-sil"></div>
+          <div class="inspect-meta">
+            <div class="inspect-intention" id="inspect-intention">For Health &amp; Healing</div>
+            <div class="inspect-window" id="inspect-window">Lit during Iftar Glow</div>
+          </div>
+          <button class="inspect-close" id="inspect-close" aria-label="Close">×</button>
+        </div>
+        <div class="inspect-actions">
+          <span class="inspect-glow-tag" id="inspect-glow-tag">Glowing softly</span>
+          <div style="display:flex; align-items:center; gap:6px;">
+            <button class="inspect-board-link" id="inspect-board-link" style="display:none;">All Lanterns →</button>
+            <button class="inspect-ameen-btn" id="inspect-ameen-btn">Say Ameen</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 24h Station Scroll Board Overlay -->
+      <div class="board-overlay var-A" id="board-overlay">
+        <div class="board-sheet" id="board-sheet">
+          <div class="board-handle"></div>
+          <div class="board-head">
+            <div>
+              <h3>Station Lantern Board</h3>
+              <p id="board-subtitle">Anonymous community duas · rolling 24h (max 50)</p>
+            </div>
+            <button class="inspect-close" id="board-close" aria-label="Close board">×</button>
+          </div>
+          <div class="board-list" id="board-list"></div>
+        </div>
+      </div>
+
+      <!-- Gentle Zero-Guilt Toast -->
+      <div class="cozy-toast" id="cozy-toast"></div>
+    </div>
+
+    <!-- Right-Hand Dev Feel & State Drawer -->
+    <aside class="dev-drawer" aria-label="Prototype Feel Controls">
+      <div>
+        <div class="drawer-badge">Throwaway UI Prototype · Ticket #13</div>
+        <div class="drawer-title" id="drawer-variant-title">Variant A · Center Rub-el-Hizb Halo</div>
+        <div class="drawer-desc" id="drawer-variant-desc"></div>
+      </div>
+
+      <!-- Atmosphere Preset -->
+      <div class="ctrl-group">
+        <div class="ctrl-label">
+          <span>Courtyard Atmosphere</span>
+          <span class="ctrl-val" id="val-atmo">Iftar Glow</span>
+        </div>
+        <div class="btn-row cols-4">
+          <button class="ctrl-btn active" data-atmo="iftar">Iftar</button>
+          <button class="ctrl-btn" data-atmo="isha">Isha</button>
+          <button class="ctrl-btn" data-atmo="suhoor">Suhoor</button>
+          <button class="ctrl-btn" data-atmo="fajr">Fajr</button>
+        </div>
+      </div>
+
+      <!-- 3-Hour Glow-to-Ember Fade Simulation -->
+      <div class="ctrl-group">
+        <div class="ctrl-label">
+          <span>Wall Age &amp; 3h Ember Fade</span>
+          <span class="ctrl-val" id="val-timelapse">Real-time</span>
+        </div>
+        <div class="btn-row cols-3">
+          <button class="ctrl-btn" id="btn-age-30">+30m</button>
+          <button class="ctrl-btn" id="btn-age-90">+1h 30m</button>
+          <button class="ctrl-btn teal" id="btn-timelapse">Time-lapse</button>
+        </div>
+      </div>
+
+      <!-- Short-Chain Pendulum Feel -->
+      <div class="ctrl-group">
+        <div class="ctrl-label">
+          <span>Chain Pendulum Physics</span>
+          <span class="ctrl-val" id="val-physics">Cozy Brass</span>
+        </div>
+        <div class="btn-row cols-3">
+          <button class="ctrl-btn" data-phys="gentle">Gentle</button>
+          <button class="ctrl-btn active" data-phys="cozy">Cozy</button>
+          <button class="ctrl-btn" data-phys="lively">Lively</button>
+        </div>
+        <button class="ctrl-btn" id="btn-nudge-all">Nudge All Wall Chains</button>
+      </div>
+
+      <!-- Wall Population & Sync Edge Cases -->
+      <div class="ctrl-group">
+        <div class="ctrl-label">
+          <span>Wall Population &amp; Burst Sync</span>
+        </div>
+        <div class="btn-row cols-3">
+          <button class="ctrl-btn" id="btn-fill-6">Quiet (6)</button>
+          <button class="ctrl-btn" id="btn-fill-14">Warm (14)</button>
+          <button class="ctrl-btn" id="btn-fill-16">Full (16)</button>
+        </div>
+        <div class="btn-row">
+          <button class="ctrl-btn" id="btn-burst">Burst +4 (FIFO)</button>
+          <button class="ctrl-btn" id="btn-cross">Other Courtyard +1</button>
+        </div>
+      </div>
+
+      <!-- Cooldown, Audio, Viewport -->
+      <div class="ctrl-group">
+        <div class="ctrl-label">
+          <span>Rules &amp; Viewport</span>
+        </div>
+        <div class="btn-row">
+          <button class="ctrl-btn teal" id="btn-cooldown">15m Cooldown: Off</button>
+          <button class="ctrl-btn teal active" id="btn-sound">Chimes: On</button>
+        </div>
+        <div class="btn-row">
+          <button class="ctrl-btn" id="btn-viewport">Desktop View</button>
+          <button class="ctrl-btn" id="btn-open-wheel">Toggle Wheel</button>
+        </div>
+      </div>
+
+      <!-- Live State Readout -->
+      <div class="ctrl-group">
+        <div class="ctrl-label"><span>Live State Surface</span></div>
+        <div class="state-box">
+          <span class="state-k">Active Variant</span>
+          <span class="state-v" id="st-variant">A</span>
+          <span class="state-k">Lit Wall Hooks</span>
+          <span class="state-v" id="st-hooks">10 / 16</span>
+          <span class="state-k">24h Station Board</span>
+          <span class="state-v" id="st-board">22 / 50</span>
+          <span class="state-k">Ameen FIFO Queue</span>
+          <span class="state-v" id="st-queue">0 waiting</span>
+          <span class="state-k">Personal Cooldown</span>
+          <span class="state-v" id="st-cooldown">Ready</span>
+          <div class="state-log" id="st-log">Ready — tap Light Lantern or the Courtyard wall.</div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Floating Bottom Variant Switcher (Prototype UI.md) -->
+  <nav class="proto-switcher" aria-label="Prototype Variant Switcher">
+    <button class="proto-arrow" id="proto-prev" title="Previous variant (Left Arrow)">←</button>
+    <span class="proto-label" id="proto-label">A (Center Rub-el-Hizb Halo)</span>
+    <button class="proto-arrow" id="proto-next" title="Next variant (Right Arrow)">→</button>
+  </nav>
+
+  <script>
+    (() => {
+      // ============================================================
+      // 1. LOCKED DOMAIN DATA (Ticket #11 + GLOSSARY.md)
+      // ============================================================
+      const INTENTIONS = [
+        {
+          id: 'health',
+          label: 'For Health & Healing',
+          short: 'Health & Healing',
+          tint: '#f7a072',
+          glow: 'rgba(247, 160, 114, 0.9)',
+          noteHz: 293.66, // D4
+          svg: '<path d="M12 20s-7-4.4-8.8-8.6C2 8.6 3.7 5.5 6.8 5.5c1.9 0 3.3 1 5.2 2.9 1.9-1.9 3.3-2.9 5.2-2.9 3.1 0 4.8 3.1 3.6 5.9C19 15.6 12 20 12 20Z"/>'
+        },
+        {
+          id: 'guidance',
+          label: 'For Guidance & Clarity',
+          short: 'Guidance & Clarity',
+          tint: '#f8cc70',
+          glow: 'rgba(248, 204, 112, 0.92)',
+          noteHz: 329.63, // E4
+          svg: '<polygon points="12 2.8 14.4 9.6 21.2 12 14.4 14.4 12 21.2 9.6 14.4 2.8 12 9.6 9.6 12 2.8"/><circle cx="12" cy="12" r="1.5"/>'
+        },
+        {
+          id: 'peace',
+          label: 'For Peace & Ease',
+          short: 'Peace & Ease',
+          tint: '#8cd6c7',
+          glow: 'rgba(140, 214, 199, 0.85)',
+          noteHz: 392.00, // G4
+          svg: '<path d="M5 19c2-6 7-11 14-13-1 7-6 12-13 13Z"/><path d="M5 19c3-3 7-6 11-9"/>'
+        },
+        {
+          id: 'family',
+          label: 'For Family & Loved Ones',
+          short: 'Family & Loved Ones',
+          tint: '#f5b963',
+          glow: 'rgba(245, 185, 99, 0.92)',
+          noteHz: 440.00, // A4
+          svg: '<path d="M4 11.5 12 5l8 6.5"/><path d="M6.5 10v8.5h11V10"/><path d="M10.2 18.5v-4.2a1.8 1.8 0 0 1 3.6 0v4.2"/>'
+        },
+        {
+          id: 'hardship',
+          label: 'For Those in Hardship',
+          short: 'Those in Hardship',
+          tint: '#d9b5f2',
+          glow: 'rgba(217, 181, 242, 0.85)',
+          noteHz: 493.88, // B4
+          svg: '<path d="M15.8 4.8a7.4 7.4 0 1 0 3.4 12.8 6 6 0 1 1-3.4-12.8Z"/><path d="M16.5 9.5l.8 1.7 1.7.8-1.7.8-.8 1.7-.8-1.7-1.7-.8 1.7-.8.8-1.7Z"/>'
+        },
+        {
+          id: 'gratitude',
+          label: 'For Gratitude & Barakah',
+          short: 'Gratitude & Barakah',
+          tint: '#ffd77a',
+          glow: 'rgba(255, 215, 122, 0.95)',
+          noteHz: 523.25, // C5
+          svg: '<circle cx="12" cy="12" r="3.6"/><path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.9 1.9M16.6 16.6l1.9 1.9M18.5 5.5l-1.9 1.9M7.4 16.6l-1.9 1.9"/>'
+        },
+        {
+          id: 'knowledge',
+          label: 'For Knowledge & Growth',
+          short: 'Knowledge & Growth',
+          tint: '#94c5f8',
+          glow: 'rgba(148, 197, 248, 0.86)',
+          noteHz: 587.33, // D5
+          svg: '<path d="M4 6.5c2.8-.8 5.6-.4 8 1.5 2.4-1.9 5.2-2.3 8-1.5v11.8c-2.8-.8-5.6-.4-8 1.5-2.4-1.9-5.2-2.3-8-1.5V6.5Z"/><path d="M12 8v11.8"/>'
+        },
+        {
+          id: 'quiet',
+          label: 'A Quiet Dua',
+          short: 'A Quiet Dua',
+          subtitle: 'Unspoken, in the heart',
+          tint: '#ffe6b8',
+          glow: 'rgba(255, 230, 184, 0.92)',
+          noteHz: 659.25, // E5
+          svg: '<path d="M12 3.5c2.8 3.6 5.2 6.5 5.2 10a5.2 5.2 0 1 1-10.4 0c0-3.5 2.4-6.4 5.2-10Z"/><path d="M12 11.2c1.1 1.4 1.8 2.4 1.8 3.5a1.8 1.8 0 1 1-3.6 0c0-1.1.7-2.1 1.8-3.5Z"/>'
+        }
+      ];
+
+      // Nameless silhouette avatar styles (no displayName, no userId)
+      const AVATAR_STYLES = [
+        { id: 'cloak', color: '#f3d19c', svg: '<circle cx="12" cy="7.5" r="3"/><path d="M6.5 20c.8-4.5 2.4-8.2 5.5-8.2s4.7 3.7 5.5 8.2Z"/>' },
+        { id: 'hood', color: '#9ed8cf', svg: '<path d="M12 4.5c2.6 0 4.2 2 4.2 4.5 0 1.4-.5 2.4-1.2 3.1 1.7 1.3 2.8 4.1 3.2 7.9H5.8c.4-3.8 1.5-6.6 3.2-7.9-.7-.7-1.2-1.7-1.2-3.1C7.8 6.5 9.4 4.5 12 4.5Z"/>' },
+        { id: 'scarf', color: '#f2b199', svg: '<circle cx="12" cy="7.5" r="3"/><path d="M7.5 19.5 9.5 12h5l2 7.5Z"/><path d="M14.2 12.2c2 .4 3.4 1.6 4.1 3.3"/>' },
+        { id: 'turban', color: '#d8c2f0', svg: '<ellipse cx="12" cy="7.2" rx="3.8" ry="3.1"/><path d="M6.5 20c.7-4.4 2.5-7.6 5.5-7.6s4.8 3.2 5.5 7.6Z"/>' },
+        { id: 'shawl', color: '#ffd996', svg: '<circle cx="12" cy="7.5" r="2.9"/><path d="M5.5 19.5c1-4.8 3.1-8 6.5-8s5.5 3.2 6.5 8Z"/>' }
+      ];
+
+      const PRAYER_WINDOWS = ['Fajr', 'Duha', 'Dhuhr', 'Asr', 'Iftar Glow', 'Maghrib', 'Isha', 'Suhoor Glow'];
+
+      const ATMOSPHERES = {
+        iftar: {
+          label: 'Iftar Glow',
+          prayerWindow: 'Iftar Glow',
+          skyTop: '#16112b',
+          skyMid: '#3a2244',
+          skyHor: '#d47447',
+          wallBase: '#20182d',
+          wallTrim: '#392848',
+          floorTop: '#191426',
+          floorBot: '#100c1a',
+          moonAlpha: 0.35,
+          starAlpha: 0.35,
+          glowBoost: 1.05
+        },
+        isha: {
+          label: 'Isha Night',
+          prayerWindow: 'Isha',
+          skyTop: '#080b18',
+          skyMid: '#121933',
+          skyHor: '#1e2745',
+          wallBase: '#131626',
+          wallTrim: '#232842',
+          floorTop: '#101322',
+          floorBot: '#090b14',
+          moonAlpha: 0.95,
+          starAlpha: 0.92,
+          glowBoost: 1.25
+        },
+        suhoor: {
+          label: 'Suhoor Glow',
+          prayerWindow: 'Suhoor Glow',
+          skyTop: '#0b1024',
+          skyMid: '#1b2345',
+          skyHor: '#5a4a6e',
+          wallBase: '#15182c',
+          wallTrim: '#2a2e4a',
+          floorTop: '#121526',
+          floorBot: '#0a0d18',
+          moonAlpha: 0.72,
+          starAlpha: 0.75,
+          glowBoost: 1.18
+        },
+        fajr: {
+          label: 'Fajr Dawn',
+          prayerWindow: 'Fajr',
+          skyTop: '#171f3b',
+          skyMid: '#3c3b63',
+          skyHor: '#c9937e',
+          wallBase: '#212036',
+          wallTrim: '#393554',
+          floorTop: '#1a192c',
+          floorBot: '#11101d',
+          moonAlpha: 0.28,
+          starAlpha: 0.25,
+          glowBoost: 0.92
+        }
+      };
+
+      const PHYSICS_PRESETS = {
+        gentle: { label: 'Gentle Breeze', gravity: 11.5, damping: 1.45, hangImpulse: 2.1, nudgeImpulse: 1.2, breezeAmp: 0.025 },
+        cozy:   { label: 'Cozy Brass',    gravity: 16.5, damping: 1.12, hangImpulse: 3.6, nudgeImpulse: 2.0, breezeAmp: 0.042 },
+        lively: { label: 'Lively Sway',   gravity: 21.0, damping: 0.78, hangImpulse: 5.2, nudgeImpulse: 3.1, breezeAmp: 0.068 }
+      };
+
+      // ============================================================
+      // 2. THREE STRUCTURALLY DIFFERENT VARIANTS (?variant=A|B|C)
+      // ============================================================
+      const VARIANTS = {
+        A: {
+          key: 'A',
+          name: 'Center Rub-el-Hizb Halo',
+          desc: 'Center-screen 8-petal Rub-el-Hizb wheel with center-medallion hold tooltip, twin-tier arched colonnade hooks (8+8), floating anchored inspect card, and bottom-sheet Station Board.'
+        },
+        B: {
+          key: 'B',
+          name: 'Lower-Middle Thumb Wheel',
+          desc: 'One-handed lower-middle radial wheel with above-wheel hold tooltip (never blocked by your thumb), staggered catenary garland hooks, lower thumb-zone docked inspect card, and slide-up Board.'
+        },
+        C: {
+          key: 'C',
+          name: 'Thumb-Arc Fan & Alcove Wall',
+          desc: 'Curved 4+4 thumb-arc fan fanning up from Light Lantern so the Courtyard wall stays 100% visible live, 2×8 recessed stone wall alcoves, compact inspect pill, and prayer-grouped full-height Board.'
+        }
+      };
+      const VARIANT_ORDER = ['A', 'B', 'C'];
+
+      // ============================================================
+      // 3. APP STATE (In-Memory, URL-Synced ?variant=A|B|C)
+      // ============================================================
+      const urlParams = new URLSearchParams(window.location.search);
+      if (urlParams.get('embed') === '1') {
+        document.body.classList.add('embed-mode');
+      }
+      const rawVar = (urlParams.get('variant') || 'A').toUpperCase();
+      const state = {
+        variant: VARIANTS[rawVar] ? rawVar : 'A',
+        atmo: 'iftar',
+        physics: 'cozy',
+        quietMode: false,
+        soundOn: true,
+        enforceCooldown: false,
+        lastPersonalLitAtMs: 0,
+        timelapse: false,
+        desktopMode: false,
+        wheelOpen: false,
+        boardOpen: false,
+        inspectedHookIndex: null,
+        // 16 wall hooks: null or lantern object
+        hooks: Array(16).fill(null),
+        // Rolling 24h Station scroll board (max 50)
+        board: [],
+        // Ameen Window FIFO queue (cap 6)
+        ameenQueue: [],
+        activeAmeen: null, // { lantern, startedAt, durationMs, said }
+        // Visual effects
+        flyingSparks: [],
+        ripples: [],
+        teaPulses: [],
+        nextId: 1,
+        lastLog: 'Ready — tap Light Lantern or the Courtyard wall.'
+      };
+
+      const WALL_TTL_MIN = 180; // 3 hours glow-to-ember fade
+      const BOARD_CAP = 50;
+      const AMEEN_DURATION_MS = 6800;
+      const AMEEN_QUEUE_CAP = 6;
+      const COOLDOWN_MS = 15 * 60 * 1000;
+
+      // ============================================================
+      // 4. WEB AUDIO KEY-LOCKED HARMONIC CHIMES (Ticket #12)
+      // ============================================================
+      let audioCtx = null;
+      function ensureAudio() {
+        if (!state.soundOn || state.quietMode) return null;
+        if (!audioCtx) {
+          const Ctx = window.AudioContext || window.webkitAudioContext;
+          if (Ctx) audioCtx = new Ctx();
+        }
+        if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+        return audioCtx;
+      }
+
+      function playChime(freq, duration = 1.4, gainPeak = 0.08, type = 'sine') {
+        const ctx = ensureAudio();
+        if (!ctx) return;
+        const now = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const overtone = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, now);
+        overtone.type = 'triangle';
+        overtone.frequency.setValueAtTime(freq * 2, now);
+
+        const overGain = ctx.createGain();
+        overGain.gain.setValueAtTime(0.18, now);
+
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(gainPeak, now + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+        osc.connect(gain);
+        overtone.connect(overGain);
+        overGain.connect(gain);
+        gain.connect(ctx.destination);
+
+        osc.start(now);
+        overtone.start(now);
+        osc.stop(now + duration + 0.05);
+        overtone.stop(now + duration + 0.05);
+      }
+
+      function playAmeenChord(baseHz = 392) {
+        playChime(baseHz, 1.8, 0.075, 'sine');
+        setTimeout(() => playChime(baseHz * 1.25, 1.7, 0.055, 'sine'), 65);
+        setTimeout(() => playChime(baseHz * 1.5, 2.0, 0.05, 'triangle'), 135);
+      }
+
+      // ============================================================
+      // 5. HOOK LAYOUT GEOMETRY PER VARIANT (16 PRESET HOOKS)
+      // ============================================================
+      function getHookLayout(w, h, variant) {
+        const hooks = [];
+        if (variant === 'A') {
+          // Twin-tier arched colonnade: 8 hooks along upper arch arcade, 8 along lower parapet
+          const left = w * 0.10;
+          const right = w * 0.90;
+          for (let i = 0; i < 8; i++) {
+            const t = i / 7;
+            const x = left + (right - left) * t;
+            const archLift = Math.sin(t * Math.PI) * 14;
+            hooks.push({ x, y: h * 0.255 - archLift, chainLen: 22, tier: 0 });
+          }
+          for (let i = 0; i < 8; i++) {
+            const t = i / 7;
+            const x = left + (right - left) * t;
+            const archLift = Math.sin(t * Math.PI) * 8;
+            hooks.push({ x, y: h * 0.385 - archLift, chainLen: 20, tier: 1 });
+          }
+        } else if (variant === 'B') {
+          // Staggered organic catenary garland (two gently dipping rows of 8)
+          const left = w * 0.095;
+          const right = w * 0.905;
+          for (let i = 0; i < 8; i++) {
+            const t = i / 7;
+            const x = left + (right - left) * t;
+            const dip = Math.sin(t * Math.PI) * 20;
+            hooks.push({ x, y: h * 0.245 + dip, chainLen: 18 + (i % 3) * 5, tier: 0 });
+          }
+          for (let i = 0; i < 8; i++) {
+            const t = (i + 0.35) / 7.7;
+            const x = left + (right - left) * t;
+            const dip = Math.sin(t * Math.PI) * 16;
+            hooks.push({ x, y: h * 0.375 + dip, chainLen: 16 + ((i + 1) % 3) * 5, tier: 1 });
+          }
+        } else {
+          // Variant C: 2x8 recessed architectural stone wall alcoves / niches
+          const padX = w * 0.105;
+          const spanX = w - padX * 2;
+          for (let row = 0; row < 2; row++) {
+            for (let col = 0; col < 8; col++) {
+              const x = padX + (spanX * col) / 7;
+              const y = row === 0 ? h * 0.25 : h * 0.385;
+              hooks.push({ x, y, chainLen: 18, tier: row, isAlcove: true });
+            }
+          }
+        }
+        return hooks;
+      }
+
+      // ============================================================
+      // 6. LANTERN LIFECYCLE & STATE ACTIONS
+      // ============================================================
+      function createLantern({ intentionId, ageMin = 0, prayerWindow, isSelf = false }) {
+        const intention = INTENTIONS.find(i => i.id === intentionId) || INTENTIONS[0];
+        const avatar = AVATAR_STYLES[Math.floor(Math.random() * AVATAR_STYLES.length)];
+        const phys = PHYSICS_PRESETS[state.physics];
+        return {
+          id: state.nextId++,
+          intentionId: intention.id,
+          intention,
+          avatar,
+          prayerWindow: prayerWindow || ATMOSPHERES[state.atmo].prayerWindow,
+          ageMin,
+          isSelf,
+          // Short-chain pendulum state
+          angle: (Math.random() > 0.5 ? 1 : -1) * 0.08,
+          angVel: (Math.random() > 0.5 ? 1 : -1) * phys.hangImpulse,
+          phaseOffset: Math.random() * Math.PI * 2,
+          rekindleGlow: 0, // 0..1 temporary shimmer when someone says Ameen
+          hookIndex: -1
+        };
+      }
+
+      function pickTargetHook() {
+        const empty = [];
+        for (let i = 0; i < 16; i++) {
+          if (!state.hooks[i]) empty.push(i);
+        }
+        if (empty.length > 0) {
+          return { index: empty[Math.floor(Math.random() * empty.length)], replaced: false };
+        }
+        // All 16 full: replace oldest lit hook (highest ageMin)
+        let oldestIdx = 0;
+        let maxAge = -1;
+        for (let i = 0; i < 16; i++) {
+          if (state.hooks[i] && state.hooks[i].ageMin > maxAge) {
+            maxAge = state.hooks[i].ageMin;
+            oldestIdx = i;
+          }
+        }
+        return { index: oldestIdx, replaced: true };
+      }
+
+      function enqueueAmeenWindow(lantern) {
+        if (state.quietMode) return;
+        if (!state.activeAmeen) {
+          state.activeAmeen = { lantern, startedAt: performance.now(), durationMs: AMEEN_DURATION_MS, said: false };
+          updateAmeenUI();
+        } else if (state.ameenQueue.length < AMEEN_QUEUE_CAP) {
+          state.ameenQueue.push(lantern);
+          updateAmeenUI();
+        }
+      }
+
+      function hangLantern({ intentionId, fromPoint = null, isSelf = false, silentCrossCourtyard = false, ageMin = 0, prayerWindow = null }) {
+        if (isSelf && state.enforceCooldown && Date.now() - state.lastPersonalLitAtMs < COOLDOWN_MS) {
+          showToast('Your lantern is already glowing on the wall');
+          setLog('Cooldown active (15m) — zero-guilt message shown.');
+          return false;
+        }
+
+        const { index, replaced } = pickTargetHook();
+        const lantern = createLantern({ intentionId, ageMin, prayerWindow, isSelf });
+        lantern.hookIndex = index;
+
+        if (isSelf) state.lastPersonalLitAtMs = Date.now();
+
+        const commitHang = () => {
+          state.hooks[index] = lantern;
+          state.board.unshift(lantern);
+          if (state.board.length > BOARD_CAP) state.board.pop();
+
+          const rect = canvas.getBoundingClientRect();
+          const layout = getHookLayout(rect.width, rect.height, state.variant);
+          const pos = layout[index];
+          state.ripples.push({
+            x: pos.x,
+            y: pos.y + pos.chainLen + 14,
+            r: 8,
+            maxR: 62,
+            alpha: 0.9,
+            color: lantern.intention.tint
+          });
+
+          if (!silentCrossCourtyard) {
+            playChime(lantern.intention.noteHz, 1.5, 0.08);
+            enqueueAmeenWindow(lantern);
+          }
+
+          const actionWord = replaced ? 're-ignited oldest hook' : `hung on hook #${index + 1}`;
+          const sourceWord = silentCrossCourtyard ? ' (silent cross-Courtyard sync)' : '';
+          setLog(`${lantern.intention.short} ${actionWord}${sourceWord}.`);
+          updateHUDAndState();
+          if (state.boardOpen) renderBoardList();
+        };
+
+        if (fromPoint) {
+          const rect = canvas.getBoundingClientRect();
+          const layout = getHookLayout(rect.width, rect.height, state.variant);
+          const target = layout[index];
+          state.flyingSparks.push({
+            sx: fromPoint.x,
+            sy: fromPoint.y,
+            tx: target.x,
+            ty: target.y + target.chainLen + 14,
+            t: 0,
+            color: lantern.intention.tint,
+            onArrive: commitHang
+          });
+        } else {
+          commitHang();
+        }
+        return true;
+      }
+
+      function rekindleLantern(lantern, playSound = true) {
+        const phys = PHYSICS_PRESETS[state.physics];
+        lantern.rekindleGlow = 1.0;
+        lantern.angVel += (Math.random() > 0.5 ? 1 : -1) * phys.nudgeImpulse;
+
+        const wallIdx = state.hooks.findIndex(h => h && h.id === lantern.id);
+        if (wallIdx >= 0) {
+          const rect = canvas.getBoundingClientRect();
+          const layout = getHookLayout(rect.width, rect.height, state.variant);
+          const pos = layout[wallIdx];
+          state.ripples.push({
+            x: pos.x,
+            y: pos.y + pos.chainLen + 14,
+            r: 6,
+            maxR: 70,
+            alpha: 0.95,
+            color: '#ffe2a6'
+          });
+        }
+        if (playSound) playChime(lantern.intention.noteHz * 1.25, 1.2, 0.065, 'sine');
+        setLog(`Said Ameen on "${lantern.intention.short}" — gentle re-kindling shimmer.`);
+      }
+
+      function seedCourtyard(wallCount = 10) {
+        state.hooks = Array(16).fill(null);
+        state.board = [];
+        state.inspectedHookIndex = null;
+        closeInspectCard();
+
+        // Fill wallCount random hooks with realistic ages across 0..165 min
+        const indices = Array.from({ length: 16 }, (_, i) => i).sort(() => Math.random() - 0.5);
+        for (let i = 0; i < wallCount; i++) {
+          const idx = indices[i];
+          const ageMin = Math.round((i / Math.max(1, wallCount)) * 162);
+          const intention = INTENTIONS[Math.floor(Math.random() * INTENTIONS.length)];
+          const pw = ageMin < 45 ? ATMOSPHERES[state.atmo].prayerWindow : PRAYER_WINDOWS[Math.floor(Math.random() * PRAYER_WINDOWS.length)];
+          const lantern = createLantern({ intentionId: intention.id, ageMin, prayerWindow: pw });
+          lantern.angVel = (Math.random() - 0.5) * 0.4;
+          lantern.hookIndex = idx;
+          state.hooks[idx] = lantern;
+          state.board.push(lantern);
+        }
+
+        // Also seed 12 older lanterns on the 24h Station Scroll Board (already faded off wall > 180m)
+        for (let i = 0; i < 12; i++) {
+          const intention = INTENTIONS[Math.floor(Math.random() * INTENTIONS.length)];
+          const pw = PRAYER_WINDOWS[(i + 2) % PRAYER_WINDOWS.length];
+          const lantern = createLantern({ intentionId: intention.id, ageMin: 210 + i * 85, prayerWindow: pw });
+          lantern.hookIndex = -1;
+          state.board.push(lantern);
+        }
+
+        state.board.sort((a, b) => a.ageMin - b.ageMin);
+        updateHUDAndState();
+        if (state.boardOpen) renderBoardList();
+      }
+
+      function ageWallBy(minutes) {
+        let fadedCount = 0;
+        for (let i = 0; i < 16; i++) {
+          const l = state.hooks[i];
+          if (!l) continue;
+          l.ageMin += minutes;
+          if (l.ageMin >= WALL_TTL_MIN) {
+            state.hooks[i] = null;
+            l.hookIndex = -1;
+            fadedCount++;
+            if (state.inspectedHookIndex === i) closeInspectCard();
+          }
+        }
+        state.board.forEach(l => {
+          if (l.hookIndex === -1) l.ageMin += minutes;
+        });
+        state.board = state.board.filter(l => l.ageMin < 24 * 60);
+        if (fadedCount > 0) {
+          setLog(`Aged wall +${minutes}m — ${fadedCount} ember lantern(s) gently faded off the hooks.`);
+        } else {
+          setLog(`Aged wall +${minutes}m — watch lanterns dim toward warm ember.`);
+        }
+        updateHUDAndState();
+        if (state.boardOpen) renderBoardList();
+      }
+
+      // ============================================================
+      // 7. DOM REFERENCES & WHEEL CONSTRUCTION (3 VARIANTS)
+      // ============================================================
+      const viewportFrame = document.getElementById('viewport-frame');
+      const canvas = document.getElementById('scene-canvas');
+      const ctx = canvas.getContext('2d');
+
+      const wheelBackdrop = document.getElementById('wheel-backdrop');
+      const wheelRing = document.getElementById('wheel-ring');
+      const wheelGeoSvg = document.getElementById('wheel-geo-svg');
+      const wheelCenter = document.getElementById('wheel-center');
+      const wheelCenterLabel = document.getElementById('wheel-center-label');
+      const wheelCenterSub = document.getElementById('wheel-center-sub');
+      const wheelTooltipPill = document.getElementById('wheel-tooltip-pill');
+      const wheelTooltipIcon = document.getElementById('wheel-tooltip-icon');
+      const wheelTooltipTitle = document.getElementById('wheel-tooltip-title');
+      const wheelTooltipHint = document.getElementById('wheel-tooltip-hint');
+      const wheelMicroHint = document.getElementById('wheel-micro-hint');
+
+      const inspectCard = document.getElementById('inspect-card');
+      const inspectSil = document.getElementById('inspect-sil');
+      const inspectIntention = document.getElementById('inspect-intention');
+      const inspectWindow = document.getElementById('inspect-window');
+      const inspectGlowTag = document.getElementById('inspect-glow-tag');
+      const inspectAmeenBtn = document.getElementById('inspect-ameen-btn');
+      const inspectBoardLink = document.getElementById('inspect-board-link');
+
+      const boardOverlay = document.getElementById('board-overlay');
+      const boardList = document.getElementById('board-list');
+      const dockLanternBtn = document.getElementById('dock-lantern');
+
+      const ameenWindowEl = document.getElementById('ameen-window');
+      const ameenAvatarEl = document.getElementById('ameen-avatar');
+      const ameenTitleEl = document.getElementById('ameen-title');
+      const ameenSubEl = document.getElementById('ameen-sub');
+      const ameenBtnEl = document.getElementById('ameen-window-btn');
+      const ameenProgressEl = document.getElementById('ameen-progress');
+
+      const cozyToast = document.getElementById('cozy-toast');
+      let toastTimer = null;
+      function showToast(msg) {
+        cozyToast.textContent = msg;
+        cozyToast.classList.add('visible');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => cozyToast.classList.remove('visible'), 2500);
+      }
+
+      function setLog(msg) {
+        state.lastLog = msg;
+        document.getElementById('st-log').textContent = msg;
+      }
+
+      // Build the 8 icon wheel nodes for the active variant
+      function buildWheelForVariant(variant) {
+        wheelBackdrop.className = `wheel-backdrop var-${variant}` + (state.wheelOpen ? ' open' : '');
+        // Remove old nodes
+        wheelRing.querySelectorAll('.wheel-node').forEach(n => n.remove());
+
+        if (variant === 'A') {
+          // 8-pointed Rub el Hizb geometric ring (266x266)
+          wheelGeoSvg.setAttribute('viewBox', '0 0 266 266');
+          wheelGeoSvg.innerHTML = `
+            <circle cx="133" cy="133" r="102" fill="none" stroke="rgba(245,185,99,0.22)" stroke-width="1.2" stroke-dasharray="4 4"/>
+            <rect x="61" y="61" width="144" height="144" rx="8" fill="none" stroke="rgba(245,185,99,0.28)" stroke-width="1.2"/>
+            <rect x="61" y="61" width="144" height="144" rx="8" fill="none" stroke="rgba(245,185,99,0.28)" stroke-width="1.2" transform="rotate(45 133 133)"/>
+          `;
+          INTENTIONS.forEach((intent, i) => {
+            const angle = (-Math.PI / 2) + (i * Math.PI * 2) / 8;
+            const r = 104;
+            const x = 133 + Math.cos(angle) * r;
+            const y = 133 + Math.sin(angle) * r;
+            wheelRing.appendChild(createWheelNode(intent, x, y));
+          });
+        } else if (variant === 'B') {
+          // Lower-middle compact radial wheel (244x244)
+          wheelGeoSvg.setAttribute('viewBox', '0 0 244 244');
+          wheelGeoSvg.innerHTML = `
+            <circle cx="122" cy="122" r="94" fill="rgba(16,13,28,0.44)" stroke="rgba(245,185,99,0.26)" stroke-width="1.3"/>
+            <circle cx="122" cy="122" r="56" fill="none" stroke="rgba(245,185,99,0.14)" stroke-width="1"/>
+          `;
+          INTENTIONS.forEach((intent, i) => {
+            const angle = (-Math.PI / 2) + (i * Math.PI * 2) / 8;
+            const r = 93;
+            const x = 122 + Math.cos(angle) * r;
+            const y = 122 + Math.sin(angle) * r;
+            wheelRing.appendChild(createWheelNode(intent, x, y));
+          });
+        } else {
+          // Variant C: Two concentric 4+4 curved thumb-arcs fanning upward (344x205)
+          wheelGeoSvg.setAttribute('viewBox', '0 0 344 205');
+          wheelGeoSvg.innerHTML = `
+            <path d="M 32 184 A 155 155 0 0 1 312 184" fill="none" stroke="rgba(245,185,99,0.26)" stroke-width="1.3" stroke-dasharray="4 4"/>
+            <path d="M 78 188 A 104 104 0 0 1 266 188" fill="none" stroke="rgba(245,185,99,0.20)" stroke-width="1.2"/>
+          `;
+          // Outer arc: 4 icons; Inner arc: 4 icons (generous >=8px spacing between 52px nodes)
+          const outerAngles = [-148, -114, -66, -32];
+          const innerAngles = [-144, -108, -72, -36];
+          const cx = 172, cy = 204;
+          outerAngles.forEach((deg, idx) => {
+            const rad = (deg * Math.PI) / 180;
+            const x = cx + Math.cos(rad) * 162;
+            const y = cy + Math.sin(rad) * 162;
+            wheelRing.appendChild(createWheelNode(INTENTIONS[idx], x, y));
+          });
+          innerAngles.forEach((deg, idx) => {
+            const rad = (deg * Math.PI) / 180;
+            const x = cx + Math.cos(rad) * 100;
+            const y = cy + Math.sin(rad) * 100;
+            wheelRing.appendChild(createWheelNode(INTENTIONS[idx + 4], x, y));
+          });
+        }
+      }
+
+      function createWheelNode(intent, x, y) {
+        const btn = document.createElement('button');
+        btn.className = 'wheel-node';
+        btn.style.left = `${x}px`;
+        btn.style.top = `${y}px`;
+        btn.style.color = intent.tint;
+        btn.setAttribute('aria-label', intent.label);
+        btn.innerHTML = `<svg viewBox="0 0 24 24">${intent.svg}</svg>`;
+
+        let holdTimer = null;
+        let wasHeld = false;
+
+        const showHoldLabel = () => {
+          wasHeld = true;
+          btn.classList.add('holding');
+          if (state.variant === 'A') {
+            wheelCenterLabel.textContent = intent.label;
+            wheelCenterSub.textContent = intent.subtitle || 'Release to cancel · Tap to light';
+          } else {
+            wheelTooltipIcon.innerHTML = `<svg width="20" height="20" viewBox="0 0 24 24" stroke="${intent.tint}" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${intent.svg}</svg>`;
+            wheelTooltipTitle.textContent = intent.label;
+            wheelTooltipHint.textContent = intent.subtitle || 'Release to cancel · Tap to light';
+            wheelTooltipPill.classList.add('visible');
+            wheelMicroHint.style.opacity = '0';
+          }
+          setLog(`Press-and-hold tooltip preview: "${intent.label}"`);
+        };
+
+        const clearHold = () => {
+          clearTimeout(holdTimer);
+          btn.classList.remove('holding');
+          if (state.variant === 'A') {
+            wheelCenterLabel.textContent = 'Light a Lantern';
+            wheelCenterSub.textContent = 'Tap to light · Hold for label';
+          } else {
+            wheelTooltipPill.classList.remove('visible');
+            wheelMicroHint.style.opacity = '0.85';
+          }
+        };
+
+        btn.addEventListener('pointerdown', (e) => {
+          e.stopPropagation();
+          wasHeld = false;
+          holdTimer = setTimeout(showHoldLabel, 260);
+        });
+
+        btn.addEventListener('pointerup', (e) => {
+          e.stopPropagation();
+          clearTimeout(holdTimer);
+          if (wasHeld) {
+            // Release after hold = safe preview without accidental light
+            clearHold();
+            return;
+          }
+          // Quick tap -> light immediately!
+          const frameRect = viewportFrame.getBoundingClientRect();
+          const btnRect = btn.getBoundingClientRect();
+          const fromPoint = {
+            x: btnRect.left + btnRect.width / 2 - frameRect.left,
+            y: btnRect.top + btnRect.height / 2 - frameRect.top
+          };
+          setWheelOpen(false);
+          hangLantern({ intentionId: intent.id, fromPoint, isSelf: true });
+        });
+
+        btn.addEventListener('pointerleave', clearHold);
+        btn.addEventListener('pointercancel', clearHold);
+        return btn;
+      }
+
+      function setWheelOpen(open) {
+        state.wheelOpen = open;
+        if (open) closeInspectCard();
+        wheelBackdrop.classList.toggle('open', open);
+        dockLanternBtn.classList.toggle('open', open);
+        wheelTooltipPill.classList.remove('visible');
+        wheelMicroHint.style.opacity = '0.85';
+        wheelCenterLabel.textContent = 'Light a Lantern';
+        wheelCenterSub.textContent = 'Tap to light · Hold for label';
+      }
+
+      // ============================================================
+      // 8. TAP-TO-INSPECT CARD & 24H STATION SCROLL BOARD
+      // ============================================================
+      function openInspectCard(hookIndex) {
+        const lantern = state.hooks[hookIndex];
+        if (!lantern) return;
+        state.inspectedHookIndex = hookIndex;
+        setWheelOpen(false);
+
+        inspectCard.className = `inspect-card var-${state.variant} open`;
+        inspectSil.innerHTML = `<svg width="22" height="22" viewBox="0 0 24 24" fill="${lantern.avatar.color}">${lantern.avatar.svg}</svg>`;
+        inspectIntention.innerHTML = `
+          <svg width="15" height="15" viewBox="0 0 24 24" stroke="${lantern.intention.tint}" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${lantern.intention.svg}</svg>
+          <span>${lantern.intention.label}</span>
+        `;
+        inspectWindow.textContent = `Lit during ${lantern.prayerWindow}`;
+        const glowStage = lantern.ageMin < 35 ? 'Radiant glow' : lantern.ageMin < 120 ? 'Warm glow' : 'Soft ember';
+        inspectGlowTag.textContent = glowStage;
+        inspectBoardLink.style.display = state.variant === 'C' ? 'inline-block' : 'none';
+
+        if (state.variant === 'A') {
+          const rect = canvas.getBoundingClientRect();
+          const layout = getHookLayout(rect.width, rect.height, state.variant);
+          const pos = layout[hookIndex];
+          const clampedX = Math.max(134, Math.min(rect.width - 134, pos.x));
+          const cardY = Math.min(rect.height - 210, pos.y + pos.chainLen + 46);
+          inspectCard.style.left = `${clampedX}px`;
+          inspectCard.style.top = `${cardY}px`;
+        } else {
+          inspectCard.style.left = '';
+          inspectCard.style.top = '';
+        }
+
+        // Gentle subtle nudge on inspect
+        lantern.angVel += (Math.random() > 0.5 ? 1 : -1) * 0.65;
+        setLog(`Inspecting hook #${hookIndex + 1}: "${lantern.intention.short}" (Lit during ${lantern.prayerWindow}).`);
+      }
+
+      function closeInspectCard() {
+        state.inspectedHookIndex = null;
+        inspectCard.classList.remove('open');
+      }
+
+      function renderBoardList() {
+        boardList.innerHTML = '';
+        if (state.variant === 'C') {
+          // Variant C groups the 24h Station Scroll Board by prayer window (no timestamps!)
+          const grouped = new Map();
+          state.board.forEach(l => {
+            if (!grouped.has(l.prayerWindow)) grouped.set(l.prayerWindow, []);
+            grouped.get(l.prayerWindow).push(l);
+          });
+          grouped.forEach((items, windowName) => {
+            const hdr = document.createElement('div');
+            hdr.className = 'board-group-header';
+            hdr.textContent = `Lit during ${windowName}`;
+            boardList.appendChild(hdr);
+            items.forEach(l => boardList.appendChild(createBoardRow(l)));
+          });
+        } else {
+          state.board.forEach(l => boardList.appendChild(createBoardRow(l)));
+        }
+      }
+
+      function createBoardRow(lantern) {
+        const onWall = state.hooks.some(h => h && h.id === lantern.id);
+        const row = document.createElement('div');
+        row.className = 'board-row' + (onWall ? ' on-wall' : '');
+        row.innerHTML = `
+          <div class="board-row-sil">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="${lantern.avatar.color}">${lantern.avatar.svg}</svg>
+          </div>
+          <div class="board-row-info">
+            <div class="board-row-title">
+              <svg width="14" height="14" viewBox="0 0 24 24" stroke="${lantern.intention.tint}" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${lantern.intention.svg}</svg>
+              <span>${lantern.intention.label}</span>
+            </div>
+            <div class="board-row-sub">Lit during ${lantern.prayerWindow}${onWall ? ' · Glowing on wall' : ''}</div>
+          </div>
+          <button class="board-row-btn">Say Ameen</button>
+        `;
+        row.querySelector('.board-row-btn').addEventListener('click', () => {
+          rekindleLantern(lantern, true);
+          row.classList.add('rekindled');
+          setTimeout(() => row.classList.remove('rekindled'), 900);
+        });
+        return row;
+      }
+
+      function setBoardOpen(open) {
+        state.boardOpen = open;
+        if (open) {
+          setWheelOpen(false);
+          closeInspectCard();
+          renderBoardList();
+        }
+        boardOverlay.className = `board-overlay var-${state.variant}` + (open ? ' open' : '');
+      }
+
+      // ============================================================
+      // 9. AMEEN WINDOW UI & HUD UPDATES
+      // ============================================================
+      function updateAmeenUI() {
+        const active = state.activeAmeen;
+        if (!active || state.quietMode) {
+          ameenWindowEl.classList.remove('visible');
+        } else {
+          const l = active.lantern;
+          ameenAvatarEl.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="${l.avatar.color}">${l.avatar.svg}</svg>`;
+          ameenTitleEl.textContent = l.intention.label;
+          const qCount = state.ameenQueue.length;
+          ameenSubEl.textContent = qCount > 0
+            ? `Lit during ${l.prayerWindow} · ${qCount} more waiting`
+            : `Lit during ${l.prayerWindow}`;
+          ameenBtnEl.textContent = active.said ? 'Ameen ✦' : 'Say Ameen';
+          ameenBtnEl.classList.toggle('said', active.said);
+          ameenWindowEl.classList.add('visible');
+        }
+        document.getElementById('st-queue').textContent = `${state.ameenQueue.length} waiting`;
+      }
+
+      function triggerAmeenOnActive() {
+        if (state.activeAmeen) {
+          state.activeAmeen.said = true;
+          rekindleLantern(state.activeAmeen.lantern, false);
+          playAmeenChord(state.activeAmeen.lantern.intention.noteHz);
+          // Room-wide warm courtyard ripple from Majlis
+          const rect = canvas.getBoundingClientRect();
+          state.ripples.push({
+            x: rect.width * 0.5,
+            y: rect.height * 0.72,
+            r: 18,
+            maxR: rect.width * 0.85,
+            alpha: 0.55,
+            color: '#f5b963'
+          });
+          updateAmeenUI();
+          setLog(`Collective Ameen resonated for "${state.activeAmeen.lantern.intention.short}".`);
+        } else {
+          // Say Ameen ambiently nudges a random lit lantern
+          const lit = state.hooks.filter(Boolean);
+          if (lit.length > 0) {
+            const pick = lit[Math.floor(Math.random() * lit.length)];
+            rekindleLantern(pick, true);
+          } else {
+            playAmeenChord(392);
+            showToast('Ameen whispered into the quiet Courtyard');
+          }
+        }
+      }
+
+      function updateHUDAndState() {
+        const litCount = state.hooks.filter(Boolean).length;
+        document.getElementById('hud-wall-count').textContent = `${litCount}/16`;
+        document.getElementById('hud-atmosphere-text').textContent = `Station · ${ATMOSPHERES[state.atmo].label}`;
+        document.getElementById('st-variant').textContent = `${state.variant} · ${VARIANTS[state.variant].name}`;
+        document.getElementById('st-hooks').textContent = `${litCount} / 16`;
+        document.getElementById('st-board').textContent = `${state.board.length} / ${BOARD_CAP}`;
+        document.getElementById('st-queue').textContent = `${state.ameenQueue.length} waiting`;
+
+        const onCooldown = state.enforceCooldown && (Date.now() - state.lastPersonalLitAtMs < COOLDOWN_MS);
+        document.getElementById('st-cooldown').textContent = !state.enforceCooldown
+          ? 'Bypassed (dev)'
+          : onCooldown ? 'Active (15m)' : 'Ready';
+      }
+
+      // ============================================================
+      // 10. VARIANT SWITCHING (URL ?variant= + Keyboard ← / →)
+      // ============================================================
+      function applyVariant(vKey, pushUrl = true) {
+        if (!VARIANTS[vKey]) return;
+        state.variant = vKey;
+        const v = VARIANTS[vKey];
+
+        document.getElementById('proto-label').textContent = `${v.key} (${v.name})`;
+        document.getElementById('drawer-variant-title').textContent = `Variant ${v.key} · ${v.name}`;
+        document.getElementById('drawer-variant-desc').textContent = v.desc;
+
+        buildWheelForVariant(vKey);
+        if (state.inspectedHookIndex !== null) openInspectCard(state.inspectedHookIndex);
+        if (state.boardOpen) {
+          boardOverlay.className = `board-overlay var-${vKey} open`;
+          renderBoardList();
+        }
+        updateHUDAndState();
+
+        if (pushUrl) {
+          const url = new URL(window.location.href);
+          url.searchParams.set('variant', vKey);
+          window.history.replaceState({}, '', url);
+        }
+      }
+
+      function cycleVariant(delta) {
+        const idx = VARIANT_ORDER.indexOf(state.variant);
+        const next = VARIANT_ORDER[(idx + delta + VARIANT_ORDER.length) % VARIANT_ORDER.length];
+        applyVariant(next);
+      }
+
+      // ============================================================
+      // 11. CANVAS INTERACTION (TAP LANTERN TO INSPECT, TAP WALL TO LIGHT)
+      // ============================================================
+      canvas.addEventListener('click', (e) => {
+        if (state.wheelOpen || state.boardOpen) return;
+        const rect = canvas.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+        const layout = getHookLayout(rect.width, rect.height, state.variant);
+
+        // Hit-test lit lanterns first (generous touch radius)
+        let bestIdx = -1;
+        let bestDist = 28;
+        for (let i = 0; i < 16; i++) {
+          const l = state.hooks[i];
+          if (!l) continue;
+          const pos = layout[i];
+          const lx = pos.x + Math.sin(l.angle) * (pos.chainLen + 12);
+          const ly = pos.y + Math.cos(l.angle) * (pos.chainLen + 12);
+          const d = Math.hypot(x - lx, y - ly);
+          if (d < bestDist) {
+            bestDist = d;
+            bestIdx = i;
+          }
+        }
+
+        if (bestIdx >= 0) {
+          openInspectCard(bestIdx);
+          return;
+        }
+
+        // If inspecting and tapped elsewhere, close card
+        if (state.inspectedHookIndex !== null) {
+          closeInspectCard();
+          return;
+        }
+
+        // Tap anywhere on the Courtyard lantern wall band -> open 8-icon wheel!
+        if (y >= rect.height * 0.17 && y <= rect.height * 0.49) {
+          setWheelOpen(true);
+          setLog('Tapped Courtyard wall directly — opened 8-icon Dua Lantern wheel.');
+        }
+      });
+
+      // ============================================================
+      // 12. 2.5D ABSTRACT & SILHOUETTES COURTYARD RENDERER (60FPS)
+      // ============================================================
+      const STARS = Array.from({ length: 42 }, () => ({
+        x: Math.random(),
+        y: Math.random() * 0.24,
+        r: 0.6 + Math.random() * 1.2,
+        twinkle: Math.random() * Math.PI * 2
+      }));
+
+      function resizeCanvas() {
+        const rect = viewportFrame.getBoundingClientRect();
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.round(rect.width * dpr);
+        canvas.height = Math.round(rect.height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      let lastTs = performance.now();
+      let timelapseAcc = 0;
+
+      function frame(now) {
+        const dt = Math.min(0.05, (now - lastTs) / 1000);
+        lastTs = now;
+
+        const rect = viewportFrame.getBoundingClientRect();
+        const w = rect.width;
+        const h = rect.height;
+        const t = now / 1000;
+        const atmo = ATMOSPHERES[state.atmo];
+        const phys = PHYSICS_PRESETS[state.physics];
+
+        // 1) Update Time-Lapse (1s = 15m)
+        if (state.timelapse) {
+          timelapseAcc += dt * 15;
+          if (timelapseAcc >= 1) {
+            const stepMin = Math.floor(timelapseAcc);
+            timelapseAcc -= stepMin;
+            ageWallBy(stepMin);
+          }
+        }
+
+        // 2) Update Active Ameen Window FIFO timer
+        if (state.activeAmeen) {
+          const elapsed = now - state.activeAmeen.startedAt;
+          const remain = Math.max(0, 1 - elapsed / state.activeAmeen.durationMs);
+          ameenProgressEl.style.transform = `scaleX(${remain})`;
+          if (elapsed >= state.activeAmeen.durationMs) {
+            const next = state.ameenQueue.shift();
+            state.activeAmeen = next
+              ? { lantern: next, startedAt: now, durationMs: AMEEN_DURATION_MS, said: false }
+              : null;
+            updateAmeenUI();
+          }
+        }
+
+        // 3) Update Pendulum Physics for all 16 hooks
+        for (let i = 0; i < 16; i++) {
+          const l = state.hooks[i];
+          if (!l) continue;
+          const breeze = Math.sin(t * 1.35 + l.phaseOffset) * phys.breezeAmp;
+          const acc = -phys.gravity * Math.sin(l.angle) - phys.damping * l.angVel + breeze;
+          l.angVel += acc * dt;
+          l.angle += l.angVel * dt;
+          if (l.rekindleGlow > 0) l.rekindleGlow = Math.max(0, l.rekindleGlow - dt * 0.65);
+        }
+
+        // 4) Update Flying Sparks
+        for (let i = state.flyingSparks.length - 1; i >= 0; i--) {
+          const s = state.flyingSparks[i];
+          s.t += dt * 2.4;
+          if (s.t >= 1) {
+            s.onArrive();
+            state.flyingSparks.splice(i, 1);
+          }
+        }
+
+        // 5) Update Ripples
+        for (let i = state.ripples.length - 1; i >= 0; i--) {
+          const rp = state.ripples[i];
+          rp.r += (rp.maxR - rp.r) * dt * 3.8 + 18 * dt;
+          rp.alpha -= dt * 0.95;
+          if (rp.alpha <= 0.01) state.ripples.splice(i, 1);
+        }
+
+        // --- DRAW SKY ---
+        const skyGrad = ctx.createLinearGradient(0, 0, 0, h * 0.34);
+        skyGrad.addColorStop(0, atmo.skyTop);
+        skyGrad.addColorStop(0.58, atmo.skyMid);
+        skyGrad.addColorStop(1, atmo.skyHor);
+        ctx.fillStyle = skyGrad;
+        ctx.fillRect(0, 0, w, h * 0.36);
+
+        // Stars
+        if (atmo.starAlpha > 0.05) {
+          STARS.forEach(st => {
+            const a = atmo.starAlpha * (0.45 + 0.55 * Math.sin(t * 2.1 + st.twinkle));
+            ctx.fillStyle = `rgba(255, 245, 224, ${a.toFixed(2)})`;
+            ctx.beginPath();
+            ctx.arc(st.x * w, st.y * h, st.r, 0, Math.PI * 2);
+            ctx.fill();
+          });
+        }
+
+        // Crescent Moon
+        const mx = w * 0.77, my = h * 0.11;
+        ctx.save();
+        ctx.globalAlpha = atmo.moonAlpha;
+        const moonGlow = ctx.createRadialGradient(mx, my, 4, mx, my, 48);
+        moonGlow.addColorStop(0, 'rgba(255, 240, 200, 0.38)');
+        moonGlow.addColorStop(1, 'rgba(255, 240, 200, 0)');
+        ctx.fillStyle = moonGlow;
+        ctx.beginPath();
+        ctx.arc(mx, my, 48, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fff5dc';
+        ctx.beginPath();
+        ctx.arc(mx, my, 12, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = atmo.skyTop;
+        ctx.beginPath();
+        ctx.arc(mx + 5, my - 3, 10.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // Distant Silhouetted Domes & Minarets
+        ctx.fillStyle = 'rgba(13, 10, 24, 0.72)';
+        ctx.beginPath();
+        ctx.moveTo(0, h * 0.24);
+        ctx.lineTo(w * 0.12, h * 0.24);
+        ctx.lineTo(w * 0.13, h * 0.14);
+        ctx.lineTo(w * 0.155, h * 0.115);
+        ctx.lineTo(w * 0.18, h * 0.14);
+        ctx.lineTo(w * 0.19, h * 0.24);
+        ctx.quadraticCurveTo(w * 0.34, h * 0.14, w * 0.49, h * 0.24);
+        ctx.quadraticCurveTo(w * 0.65, h * 0.16, w * 0.80, h * 0.24);
+        ctx.lineTo(w * 0.85, h * 0.24);
+        ctx.lineTo(w * 0.86, h * 0.155);
+        ctx.lineTo(w * 0.88, h * 0.13);
+        ctx.lineTo(w * 0.90, h * 0.155);
+        ctx.lineTo(w * 0.91, h * 0.24);
+        ctx.lineTo(w, h * 0.24);
+        ctx.lineTo(w, h * 0.34);
+        ctx.lineTo(0, h * 0.34);
+        ctx.closePath();
+        ctx.fill();
+
+        // --- DRAW COURTYARD LANTERN WALL (VARIANT-SPECIFIC ARCHITECTURE) ---
+        const wallTop = h * 0.195;
+        const wallBot = h * 0.495;
+        const wallGrad = ctx.createLinearGradient(0, wallTop, 0, wallBot);
+        wallGrad.addColorStop(0, atmo.wallTrim);
+        wallGrad.addColorStop(0.2, atmo.wallBase);
+        wallGrad.addColorStop(1, '#110d1b');
+        ctx.fillStyle = wallGrad;
+        ctx.fillRect(0, wallTop, w, wallBot - wallTop);
+
+        // Top parapet trim line
+        ctx.fillStyle = 'rgba(245, 185, 99, 0.16)';
+        ctx.fillRect(0, wallTop, w, 2);
+
+        const layout = getHookLayout(w, h, state.variant);
+
+        if (state.variant === 'A') {
+          // Twin-tier pointed Islamic arches behind hooks
+          ctx.strokeStyle = 'rgba(255, 224, 178, 0.11)';
+          ctx.lineWidth = 1.4;
+          for (let a = 0; a < 4; a++) {
+            const ax = (w * (a + 0.5)) / 4;
+            const aw = w / 4.3;
+            ctx.beginPath();
+            ctx.moveTo(ax - aw / 2, wallBot);
+            ctx.lineTo(ax - aw / 2, wallTop + 42);
+            ctx.quadraticCurveTo(ax - aw / 2, wallTop + 14, ax, wallTop + 8);
+            ctx.quadraticCurveTo(ax + aw / 2, wallTop + 14, ax + aw / 2, wallTop + 42);
+            ctx.lineTo(ax + aw / 2, wallBot);
+            ctx.stroke();
+          }
+          // Mid cornice molding
+          ctx.fillStyle = 'rgba(255, 224, 178, 0.09)';
+          ctx.fillRect(w * 0.04, h * 0.365, w * 0.92, 2);
+        } else if (state.variant === 'B') {
+          // Two catenary brass suspension cords across the wall
+          ctx.strokeStyle = 'rgba(245, 185, 99, 0.25)';
+          ctx.lineWidth = 1.3;
+          [0, 8].forEach(offset => {
+            ctx.beginPath();
+            for (let i = 0; i < 8; i++) {
+              const p = layout[offset + i];
+              if (i === 0) ctx.moveTo(p.x - 14, p.y - 6);
+              ctx.lineTo(p.x, p.y);
+              if (i === 7) ctx.lineTo(p.x + 14, p.y - 6);
+            }
+            ctx.stroke();
+          });
+        } else {
+          // Variant C: 16 recessed arched stone alcoves / niches
+          layout.forEach((p, idx) => {
+            const nw = Math.min(36, w * 0.092);
+            const nh = 54;
+            const l = state.hooks[idx];
+            ctx.save();
+            ctx.beginPath();
+            ctx.moveTo(p.x - nw / 2, p.y + nh - 8);
+            ctx.lineTo(p.x - nw / 2, p.y + 8);
+            ctx.quadraticCurveTo(p.x - nw / 2, p.y - 8, p.x, p.y - 12);
+            ctx.quadraticCurveTo(p.x + nw / 2, p.y - 8, p.x + nw / 2, p.y + 8);
+            ctx.lineTo(p.x + nw / 2, p.y + nh - 8);
+            ctx.closePath();
+            ctx.fillStyle = 'rgba(7, 5, 13, 0.65)';
+            ctx.fill();
+            ctx.strokeStyle = l
+              ? 'rgba(245, 185, 99, 0.28)'
+              : 'rgba(255, 224, 178, 0.09)';
+            ctx.lineWidth = 1;
+            ctx.stroke();
+            ctx.restore();
+          });
+        }
+
+        // --- DRAW COURTYARD FLOOR, FOUNTAIN & FOREGROUND MAJLIS ---
+        const floorGrad = ctx.createLinearGradient(0, wallBot, 0, h);
+        floorGrad.addColorStop(0, atmo.floorTop);
+        floorGrad.addColorStop(1, atmo.floorBot);
+        ctx.fillStyle = floorGrad;
+        ctx.fillRect(0, wallBot, w, h - wallBot);
+
+        // Subtle Courtyard tile perspective lines
+        ctx.strokeStyle = 'rgba(255, 224, 178, 0.045)';
+        ctx.lineWidth = 1;
+        for (let r = 1; r <= 6; r++) {
+          const ry = wallBot + (h - wallBot) * Math.pow(r / 6, 1.35);
+          ctx.beginPath();
+          ctx.moveTo(0, ry);
+          ctx.lineTo(w, ry);
+          ctx.stroke();
+        }
+
+        // Central Courtyard Fountain (midground)
+        const fx = w * 0.5, fy = h * 0.575;
+        ctx.fillStyle = '#1b172b';
+        ctx.beginPath();
+        ctx.ellipse(fx, fy, 42, 14, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(245, 185, 99, 0.22)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        // Water shimmer
+        const waterR = 14 + Math.sin(t * 2.2) * 5;
+        ctx.strokeStyle = 'rgba(130, 210, 210, 0.25)';
+        ctx.beginPath();
+        ctx.ellipse(fx, fy, waterR, waterR * 0.3, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Foreground Open-Front Hexagonal Majlis (Locked Ticket #10: 5 seats, open front!)
+        const mjx = w * 0.5, mjy = h * 0.725;
+        // Hex rug
+        ctx.fillStyle = 'rgba(46, 30, 58, 0.65)';
+        ctx.strokeStyle = 'rgba(245, 185, 99, 0.24)';
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        for (let k = 0; k < 6; k++) {
+          const a = (k * Math.PI) / 3;
+          const rx = mjx + Math.cos(a) * 86;
+          const ry = mjy + Math.sin(a) * 34;
+          if (k === 0) ctx.moveTo(rx, ry);
+          else ctx.lineTo(rx, ry);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Central Majlis floor lantern
+        const majGlow = ctx.createRadialGradient(mjx, mjy, 2, mjx, mjy, 44);
+        majGlow.addColorStop(0, 'rgba(245, 185, 99, 0.36)');
+        majGlow.addColorStop(1, 'rgba(245, 185, 99, 0)');
+        ctx.fillStyle = majGlow;
+        ctx.beginPath();
+        ctx.arc(mjx, mjy, 44, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 5 Fresnel-rimmed 2.5D Silhouette Avatars around the open-front Majlis
+        const seatAngles = [-Math.PI * 0.85, -Math.PI * 0.62, -Math.PI * 0.38, -Math.PI * 0.15, Math.PI * 0.12];
+        seatAngles.forEach((ang, idx) => {
+          const ax = mjx + Math.cos(ang) * 66;
+          const ay = mjy + Math.sin(ang) * 26 - 6;
+          const bob = Math.sin(t * 1.6 + idx * 1.3) * 1.2;
+          // Contact shadow
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+          ctx.beginPath();
+          ctx.ellipse(ax, ay + 14, 11, 4, 0, 0, Math.PI * 2);
+          ctx.fill();
+          // Silhouette cloak
+          ctx.fillStyle = idx === 2 ? '#231b36' : '#181428';
+          ctx.beginPath();
+          ctx.moveTo(ax - 9, ay + 13);
+          ctx.quadraticCurveTo(ax - 7, ay - 2 + bob, ax, ay - 4 + bob);
+          ctx.quadraticCurveTo(ax + 7, ay - 2 + bob, ax + 9, ay + 13);
+          ctx.closePath();
+          ctx.fill();
+          // Warm Fresnel rim
+          ctx.strokeStyle = idx === 2 ? 'rgba(245, 185, 99, 0.72)' : 'rgba(245, 185, 99, 0.34)';
+          ctx.lineWidth = idx === 2 ? 1.5 : 1.1;
+          ctx.stroke();
+          // Head
+          ctx.fillStyle = idx === 2 ? '#271e3d' : '#1b162c';
+          ctx.beginPath();
+          ctx.arc(ax, ay - 9 + bob, 5.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        });
+
+        // --- DRAW 16 WALL HOOKS & SWINGING DUA LANTERNS ---
+        for (let i = 0; i < 16; i++) {
+          const pos = layout[i];
+          const l = state.hooks[i];
+
+          // Brass wall pin / hook
+          ctx.fillStyle = l ? 'rgba(245, 185, 99, 0.75)' : 'rgba(255, 224, 178, 0.22)';
+          ctx.beginPath();
+          ctx.arc(pos.x, pos.y, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+
+          if (!l) {
+            // Subtle empty hook loop
+            ctx.strokeStyle = 'rgba(255, 224, 178, 0.14)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.arc(pos.x, pos.y + 3.5, 2.5, 0, Math.PI);
+            ctx.stroke();
+            continue;
+          }
+
+          // Compute 3-hour glow-to-ember factor (1.0 fresh -> 0.12 fading ember at 180m)
+          const ageRatio = Math.min(1, Math.max(0, l.ageMin / WALL_TTL_MIN));
+          const baseEnergy = Math.pow(1 - ageRatio, 0.78);
+          const flicker = 0.94 + 0.06 * Math.sin(t * 5.2 + l.phaseOffset * 3);
+          const energy = Math.min(1.25, (baseEnergy * flicker + l.rekindleGlow * 0.75) * atmo.glowBoost);
+          const isInspected = state.inspectedHookIndex === i;
+
+          ctx.save();
+          ctx.translate(pos.x, pos.y);
+          ctx.rotate(l.angle);
+
+          // Short articulated brass chain
+          ctx.strokeStyle = 'rgba(230, 192, 132, 0.65)';
+          ctx.lineWidth = 1.25;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(0, pos.chainLen);
+          ctx.stroke();
+
+          // Chain links detail
+          for (let cy = 4; cy < pos.chainLen; cy += 5) {
+            ctx.fillStyle = 'rgba(245, 208, 150, 0.55)';
+            ctx.fillRect(-1, cy, 2, 2.2);
+          }
+
+          const ly = pos.chainLen + 11;
+
+          // Radial Warm Wall Glow Halo (dims from radiant gold -> deep ember)
+          const haloR = (14 + 26 * baseEnergy + l.rekindleGlow * 18) * (isInspected ? 1.25 : 1);
+          const halo = ctx.createRadialGradient(0, ly, 2, 0, ly, haloR);
+          const alphaCore = Math.min(0.75, 0.14 + 0.55 * energy);
+          if (ageRatio > 0.72 && l.rekindleGlow < 0.2) {
+            // Ember stage (deep warm orange-red)
+            halo.addColorStop(0, `rgba(230, 108, 48, ${alphaCore.toFixed(2)})`);
+            halo.addColorStop(0.5, `rgba(180, 68, 32, ${(alphaCore * 0.42).toFixed(2)})`);
+            halo.addColorStop(1, 'rgba(180, 68, 32, 0)');
+          } else {
+            halo.addColorStop(0, `rgba(255, 214, 138, ${alphaCore.toFixed(2)})`);
+            halo.addColorStop(0.45, `rgba(245, 168, 82, ${(alphaCore * 0.45).toFixed(2)})`);
+            halo.addColorStop(1, 'rgba(245, 168, 82, 0)');
+          }
+          ctx.fillStyle = halo;
+          ctx.beginPath();
+          ctx.arc(0, ly, haloR, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Lantern Body (Silhouetted Moroccan Brass Lantern)
+          // Cap
+          ctx.fillStyle = '#241b2e';
+          ctx.beginPath();
+          ctx.moveTo(-5, pos.chainLen + 3);
+          ctx.lineTo(0, pos.chainLen - 1);
+          ctx.lineTo(5, pos.chainLen + 3);
+          ctx.closePath();
+          ctx.fill();
+
+          // Glowing glass chamber
+          ctx.beginPath();
+          ctx.moveTo(-6, pos.chainLen + 3);
+          ctx.lineTo(6, pos.chainLen + 3);
+          ctx.lineTo(7.5, pos.chainLen + 12);
+          ctx.lineTo(4.5, pos.chainLen + 20);
+          ctx.lineTo(-4.5, pos.chainLen + 20);
+          ctx.lineTo(-7.5, pos.chainLen + 12);
+          ctx.closePath();
+
+          const glassColor = ageRatio > 0.72 && l.rekindleGlow < 0.2
+            ? `rgba(226, 104, 46, ${(0.35 + baseEnergy * 0.65).toFixed(2)})`
+            : l.intention.tint;
+          ctx.fillStyle = glassColor;
+          ctx.globalAlpha = Math.max(0.28, Math.min(1, 0.25 + baseEnergy * 0.75 + l.rekindleGlow * 0.5));
+          ctx.fill();
+          ctx.globalAlpha = 1;
+
+          // Filigree silhouette frame
+          ctx.strokeStyle = isInspected ? '#fff2cc' : '#1b1426';
+          ctx.lineWidth = isInspected ? 1.8 : 1.3;
+          ctx.stroke();
+
+          // Inner flame core
+          ctx.fillStyle = '#fff9e8';
+          ctx.globalAlpha = Math.max(0.18, Math.min(1, baseEnergy + l.rekindleGlow));
+          ctx.beginPath();
+          ctx.ellipse(0, ly, 2.2, 4.2, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.globalAlpha = 1;
+
+          // Bottom tassel finial
+          ctx.fillStyle = '#241b2e';
+          ctx.beginPath();
+          ctx.moveTo(-2.5, pos.chainLen + 20);
+          ctx.lineTo(2.5, pos.chainLen + 20);
+          ctx.lineTo(0, pos.chainLen + 24);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.restore();
+        }
+
+        // --- DRAW FLYING SPARKS (WHEEL -> HOOK ARC) ---
+        state.flyingSparks.forEach(s => {
+          const ease = 1 - Math.pow(1 - s.t, 3);
+          const cx = (s.sx + s.tx) * 0.5;
+          const cy = Math.min(s.sy, s.ty) - 48;
+          const x = (1 - ease) * (1 - ease) * s.sx + 2 * (1 - ease) * ease * cx + ease * ease * s.tx;
+          const y = (1 - ease) * (1 - ease) * s.sy + 2 * (1 - ease) * ease * cy + ease * ease * s.ty;
+
+          const g = ctx.createRadialGradient(x, y, 1, x, y, 16);
+          g.addColorStop(0, '#fff7e0');
+          g.addColorStop(0.4, s.color);
+          g.addColorStop(1, 'rgba(245, 185, 99, 0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(x, y, 16, 0, Math.PI * 2);
+          ctx.fill();
+        });
+
+        // --- DRAW RESONANCE RIPPLES ---
+        state.ripples.forEach(rp => {
+          ctx.save();
+          ctx.strokeStyle = rp.color;
+          ctx.globalAlpha = Math.max(0, rp.alpha);
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(rp.x, rp.y, rp.r, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        });
+
+        // Quiet Mode serene moonlit halo
+        if (state.quietMode) {
+          ctx.save();
+          const qGrad = ctx.createRadialGradient(w / 2, h / 2, w * 0.28, w / 2, h / 2, h * 0.62);
+          qGrad.addColorStop(0, 'rgba(98, 196, 184, 0)');
+          qGrad.addColorStop(1, 'rgba(98, 196, 184, 0.14)');
+          ctx.fillStyle = qGrad;
+          ctx.fillRect(0, 0, w, h);
+          ctx.restore();
+        }
+
+        requestAnimationFrame(frame);
+      }
+
+      // ============================================================
+      // 13. EVENT WIRING
+      // ============================================================
+      // Dock & HUD
+      dockLanternBtn.addEventListener('click', () => setWheelOpen(!state.wheelOpen));
+      document.getElementById('dock-ameen').addEventListener('click', triggerAmeenOnActive);
+      document.getElementById('dock-tea').addEventListener('click', () => {
+        playChime(440, 1.0, 0.055);
+        showToast('Passed warm Tea & Dates across the Courtyard');
+        const rect = canvas.getBoundingClientRect();
+        state.ripples.push({ x: rect.width * 0.5, y: rect.height * 0.72, r: 16, maxR: 150, alpha: 0.55, color: '#62c4b8' });
+      });
+      document.getElementById('dock-state').addEventListener('click', () => {
+        showToast('Avatar State: Reflecting in the Courtyard');
+      });
+
+      document.getElementById('hud-board-pill').addEventListener('click', () => setBoardOpen(true));
+      document.getElementById('hud-quiet-pill').addEventListener('click', (e) => {
+        state.quietMode = !state.quietMode;
+        e.currentTarget.classList.toggle('active', state.quietMode);
+        updateAmeenUI();
+        showToast(state.quietMode ? 'Quiet Mode on — chimes & popups softened' : 'Quiet Mode off');
+      });
+      document.getElementById('hud-station-pill').addEventListener('click', () => {
+        const order = ['iftar', 'isha', 'suhoor', 'fajr'];
+        const next = order[(order.indexOf(state.atmo) + 1) % order.length];
+        setAtmosphere(next);
+      });
+
+      // Wheel backdrop close
+      wheelBackdrop.addEventListener('click', () => setWheelOpen(false));
+      wheelCenter.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setWheelOpen(false);
+      });
+
+      // Inspect card
+      document.getElementById('inspect-close').addEventListener('click', closeInspectCard);
+      inspectAmeenBtn.addEventListener('click', () => {
+        if (state.inspectedHookIndex !== null && state.hooks[state.inspectedHookIndex]) {
+          rekindleLantern(state.hooks[state.inspectedHookIndex], true);
+          inspectAmeenBtn.textContent = 'Ameen ✦';
+          setTimeout(() => { inspectAmeenBtn.textContent = 'Say Ameen'; }, 1000);
+        }
+      });
+      inspectBoardLink.addEventListener('click', () => setBoardOpen(true));
+
+      // Station Scroll Board
+      document.getElementById('board-close').addEventListener('click', () => setBoardOpen(false));
+      boardOverlay.addEventListener('click', (e) => {
+        if (e.target === boardOverlay) setBoardOpen(false);
+      });
+
+      // Ameen Window button
+      ameenBtnEl.addEventListener('click', triggerAmeenOnActive);
+
+      // Dev Controls
+      function setAtmosphere(key) {
+        state.atmo = key;
+        document.querySelectorAll('[data-atmo]').forEach(b => b.classList.toggle('active', b.dataset.atmo === key));
+        document.getElementById('val-atmo').textContent = ATMOSPHERES[key].label;
+        updateHUDAndState();
+      }
+      document.querySelectorAll('[data-atmo]').forEach(btn => {
+        btn.addEventListener('click', () => setAtmosphere(btn.dataset.atmo));
+      });
+
+      document.querySelectorAll('[data-phys]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.physics = btn.dataset.phys;
+          document.querySelectorAll('[data-phys]').forEach(b => b.classList.toggle('active', b.dataset.phys === state.physics));
+          document.getElementById('val-physics').textContent = PHYSICS_PRESETS[state.physics].label;
+          // Give a subtle nudge so user feels the new physics immediately
+          const imp = PHYSICS_PRESETS[state.physics].nudgeImpulse;
+          state.hooks.forEach(l => { if (l) l.angVel += (Math.random() > 0.5 ? 1 : -1) * imp; });
+          setLog(`Switched chain pendulum physics to ${PHYSICS_PRESETS[state.physics].label}.`);
+        });
+      });
+
+      document.getElementById('btn-nudge-all').addEventListener('click', () => {
+        const imp = PHYSICS_PRESETS[state.physics].hangImpulse;
+        state.hooks.forEach((l, i) => {
+          if (l) l.angVel += (i % 2 === 0 ? 1 : -1) * imp * 0.9;
+        });
+        setLog('Nudged all lit wall chains.');
+      });
+
+      document.getElementById('btn-age-30').addEventListener('click', () => ageWallBy(30));
+      document.getElementById('btn-age-90').addEventListener('click', () => ageWallBy(90));
+      document.getElementById('btn-timelapse').addEventListener('click', (e) => {
+        state.timelapse = !state.timelapse;
+        e.currentTarget.classList.toggle('active', state.timelapse);
+        document.getElementById('val-timelapse').textContent = state.timelapse ? '1s = 15m' : 'Real-time';
+      });
+
+      document.getElementById('btn-fill-6').addEventListener('click', () => { seedCourtyard(6); setLog('Seeded Quiet Hour (6/16 lit hooks).'); });
+      document.getElementById('btn-fill-14').addEventListener('click', () => { seedCourtyard(14); setLog('Seeded Warm Gathering (14/16 lit hooks).'); });
+      document.getElementById('btn-fill-16').addEventListener('click', () => { seedCourtyard(16); setLog('Wall saturated (16/16) — next lantern replaces oldest hook!'); });
+
+      document.getElementById('btn-burst').addEventListener('click', () => {
+        for (let k = 0; k < 4; k++) {
+          setTimeout(() => {
+            const intent = INTENTIONS[Math.floor(Math.random() * INTENTIONS.length)];
+            hangLantern({ intentionId: intent.id, isSelf: false });
+          }, k * 240);
+        }
+        setLog('Simulated 4-lantern burst — all hung immediately, Ameen Windows FIFO-queued.');
+      });
+
+      document.getElementById('btn-cross').addEventListener('click', () => {
+        const intent = INTENTIONS[Math.floor(Math.random() * INTENTIONS.length)];
+        hangLantern({ intentionId: intent.id, isSelf: false, silentCrossCourtyard: true });
+      });
+
+      document.getElementById('btn-cooldown').addEventListener('click', (e) => {
+        state.enforceCooldown = !state.enforceCooldown;
+        e.currentTarget.classList.toggle('active', state.enforceCooldown);
+        e.currentTarget.textContent = state.enforceCooldown ? '15m Cooldown: On' : '15m Cooldown: Off';
+        updateHUDAndState();
+      });
+
+      document.getElementById('btn-sound').addEventListener('click', (e) => {
+        state.soundOn = !state.soundOn;
+        e.currentTarget.classList.toggle('active', state.soundOn);
+        e.currentTarget.textContent = state.soundOn ? 'Chimes: On' : 'Chimes: Off';
+      });
+
+      document.getElementById('btn-viewport').addEventListener('click', (e) => {
+        state.desktopMode = !state.desktopMode;
+        viewportFrame.classList.toggle('desktop-mode', state.desktopMode);
+        e.currentTarget.textContent = state.desktopMode ? 'Mobile 390×844' : 'Desktop View';
+        setTimeout(resizeCanvas, 260);
+      });
+
+      document.getElementById('btn-open-wheel').addEventListener('click', () => setWheelOpen(!state.wheelOpen));
+
+      // Floating Variant Switcher + Keyboard Left/Right Arrows
+      document.getElementById('proto-prev').addEventListener('click', () => cycleVariant(-1));
+      document.getElementById('proto-next').addEventListener('click', () => cycleVariant(1));
+      window.addEventListener('keydown', (e) => {
+        const tag = document.activeElement?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || document.activeElement?.isContentEditable) return;
+        if (e.key === 'ArrowLeft') cycleVariant(-1);
+        else if (e.key === 'ArrowRight') cycleVariant(1);
+        else if (e.key === 'Escape') {
+          setWheelOpen(false);
+          closeInspectCard();
+          setBoardOpen(false);
+        }
+      });
+
+      window.addEventListener('resize', resizeCanvas);
+      window.addEventListener('message', (event) => {
+        if (event.origin !== window.location.origin && event.origin !== 'null') return;
+        const data = event.data;
+        if (!data || typeof data !== 'object') return;
+        if (data.type === 'setVariant' && (data.variant === 'A' || data.variant === 'B' || data.variant === 'C')) {
+          applyVariant(data.variant, false);
+        }
+      });
+
+      // ============================================================
+      // 14. INIT
+      // ============================================================
+      resizeCanvas();
+      seedCourtyard(10);
+      applyVariant(state.variant, false);
+      requestAnimationFrame(frame);
+    })();
+  </script>
+</body>
+</html>
